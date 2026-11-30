@@ -150,8 +150,40 @@ public final class AutoActionJob extends Actions.Job {
             + (untilToolsSpent ? "（直到耗尽镐子）" : targetCount > 0 ? "/" + targetCount : "")
             + (toolSwitches > 0 ? " · 换镐 " + toolSwitches : "");
 
+    // The air check must run before the reach search. A fast block (dirt, sand) is gone on the tick
+    // after the swing landed, but the target coordinates stay the same, so an out-of-range player
+    // used to look "unable to reach the block it had just broken": the reach search ran first, found
+    // no line of sight to empty air, and finished with [OUT_OF_REACH] while skipping both the
+    // completed-action count and the rollback record.
+    BlockState state = mc.level.getBlockState(pos);
+    boolean air = state.isAir() || !state.getFluidState().isEmpty();
+    switch (AutoActionVerdict.classify(air, wasBreaking, lastTargetState != null)) {
+      case BROKEN -> {
+        if (lastTargetState != null) RollbackJob.recordBreak(pos, lastTargetState, "AutoActionJob");
+        completedActions++;
+        wasBreaking = false;
+        miningStarted = false;
+        inventoryChecked = false;
+        waitRegenTicks = 0;
+        return;
+      }
+      case NO_TARGET -> {
+        finish(
+            "失败：[NO_TARGET] 目标格 "
+                + pos.toShortString()
+                + " 当前是空气；先放置方块，或把准星对准刷石机。");
+        return;
+      }
+      case WAITING -> {
+        miningStarted = false;
+        if (++waitRegenTicks > 160) finishSummary("目标格超过8秒未刷新出新方块");
+        return;
+      }
+      case PRESENT -> {}
+    }
+
     if (movingToReach) {
-      if (Reach.hit(pos) != null) {
+      if (Reach.mine(pos) != null) {
         nav.stop();
         movingToReach = false;
       } else {
@@ -163,7 +195,7 @@ public final class AutoActionJob extends Actions.Job {
         if (r > 0) movingToReach = false;
         return;
       }
-    } else if (Reach.hit(pos) == null && pos.distSqr(mc.player.blockPosition()) > 12) {
+    } else if (Reach.mine(pos) == null && pos.distSqr(mc.player.blockPosition()) > 12) {
       if (!nav.startForInteraction(pos)) {
         finish("失败：[OUT_OF_REACH] 无法走到目标方块附近：" + nav.error());
         return;
@@ -172,23 +204,6 @@ public final class AutoActionJob extends Actions.Job {
       return;
     }
 
-    BlockState state = mc.level.getBlockState(pos);
-    if (state.isAir() || !state.getFluidState().isEmpty()) {
-      if (wasBreaking) {
-        if (lastTargetState != null) RollbackJob.recordBreak(pos, lastTargetState, "AutoActionJob");
-        completedActions++;
-        wasBreaking = false;
-        miningStarted = false;
-        inventoryChecked = false;
-        waitRegenTicks = 0;
-        return;
-      }
-      miningStarted = false;
-      if (++waitRegenTicks > 160) {
-        finishSummary("目标格超过8秒未刷新出新方块");
-      }
-      return;
-    }
     waitRegenTicks = 0;
     lastTargetState = state;
     lastBrokenId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
@@ -242,7 +257,7 @@ public final class AutoActionJob extends Actions.Job {
     }
     prevSlot = chosenSlot;
 
-    var hit = Reach.hit(pos);
+    var hit = Reach.mine(pos);
     if (hit == null) {
       if (!nav.startForInteraction(pos)) {
         finish("失败：[TARGET_OCCLUDED] 准星无法命中目标：" + pos.toShortString());
@@ -350,7 +365,7 @@ public final class AutoActionJob extends Actions.Job {
     }
 
     if (movingToReach) {
-      if (Reach.hit(pos) != null) {
+      if (Reach.interact(pos) != null) {
         nav.stop();
         movingToReach = false;
       } else {
@@ -363,7 +378,7 @@ public final class AutoActionJob extends Actions.Job {
         return;
       }
     }
-    var hit = Reach.hit(pos);
+    var hit = Reach.interact(pos);
     if (hit == null) {
       if (!nav.startForInteraction(pos)) {
         finish("失败：[OUT_OF_REACH] 无法接近并交互目标：" + pos.toShortString());

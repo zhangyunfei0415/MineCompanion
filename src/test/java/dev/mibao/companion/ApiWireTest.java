@@ -110,4 +110,79 @@ class ApiWireTest {
             "{'role':'assistant','reasoning_content':'provider-required','tool_calls':[{'id':'a','type':'function','function':{'name':'observe','arguments':'{}'}}]}");
     assertEquals("provider-required", ApiWire.message(r).get("reasoning_content").getAsString());
   }
+
+  @Test
+  void strictFinishValidationRejectsLengthFilterInconsistentAndMissingFinish() {
+    var lengthWithValidTools =
+        JsonParser.parseString(
+                "{'choices':[{'finish_reason':'length','message':{'role':'assistant','content':'','tool_calls':[{'id':'a','type':'function','function':{'name':'observe','arguments':'{}'}}]}}]}")
+            .getAsJsonObject();
+    var exLen =
+        assertThrows(
+            IllegalArgumentException.class, () -> ApiWire.parseChat(lengthWithValidTools, true));
+    assertTrue(exLen.getMessage().contains("OUTPUT_LIMIT"));
+    assertThrows(IllegalArgumentException.class, () -> ApiWire.message(lengthWithValidTools));
+
+    var pureReasoning160 =
+        JsonParser.parseString(
+                "{'choices':[{'finish_reason':'length','message':{'role':'assistant','content':'','reasoning_content':'thinking...'}}]}")
+            .getAsJsonObject();
+    var exGuest =
+        assertThrows(
+            IllegalArgumentException.class, () -> ApiWire.parseChat(pureReasoning160, true));
+    assertTrue(exGuest.getMessage().contains("OUTPUT_LIMIT"));
+
+    var filtered =
+        JsonParser.parseString(
+                "{'choices':[{'finish_reason':'content_filter','message':{'role':'assistant','content':'blocked'}}]}")
+            .getAsJsonObject();
+    assertTrue(
+        assertThrows(IllegalArgumentException.class, () -> ApiWire.parseChat(filtered, true))
+            .getMessage()
+            .contains("CONTENT_FILTER"));
+
+    var stopWithTools =
+        JsonParser.parseString(
+                "{'choices':[{'finish_reason':'stop','message':{'role':'assistant','content':'ok','tool_calls':[{'id':'a','type':'function','function':{'name':'observe','arguments':'{}'}}]}}]}")
+            .getAsJsonObject();
+    assertTrue(
+        assertThrows(IllegalArgumentException.class, () -> ApiWire.parseChat(stopWithTools, true))
+            .getMessage()
+            .contains("INCONSISTENT_FINISH"));
+
+    var missingFinish =
+        response("{'role':'assistant','content':'compatible gateway reply'}");
+    assertEquals("compatible gateway reply", ApiWire.parseChat(missingFinish, false).publicMessage().get("content").getAsString());
+    assertTrue(
+        assertThrows(
+                IllegalArgumentException.class, () -> ApiWire.parseChat(missingFinish, true))
+            .getMessage()
+            .contains("MISSING_FINISH"));
+
+    // B4: generic compatible CHAT allows stop + valid tool_calls; strict DeepSeek CHAT rejects it
+    var stopCompatTools =
+        JsonParser.parseString(
+                "{'choices':[{'finish_reason':'stop','message':{'role':'assistant','content':'','tool_calls':[{'id':'a','type':'function','function':{'name':'observe','arguments':'{}'}}]}}]}")
+            .getAsJsonObject();
+    assertEquals(
+        1,
+        ApiWire.parseChat(stopCompatTools, false).publicMessage().getAsJsonArray("tool_calls").size());
+    assertEquals(
+        1, ApiWire.message(stopCompatTools).getAsJsonArray("tool_calls").size());
+  }
+
+  @Test
+  void parseChatSeparatesPublicMessageAndPreservesRawReplayDetails() {
+    var raw =
+        JsonParser.parseString(
+                "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"准备查看\",\"reasoning_content\":\"\\n私密推理\\n\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"observe\",\"arguments\":\"{\\n  \\\"detail\\\" : true}\"}}]}}]}")
+            .getAsJsonObject();
+    var parsed = ApiWire.parseChat(raw, true);
+    assertFalse(parsed.publicMessage().has("reasoning_content"));
+    assertEquals("准备查看", parsed.publicMessage().get("content").getAsString());
+    assertEquals("\n私密推理\n", parsed.replay().reasoningContent());
+    assertTrue(parsed.replay().reasoningPresent());
+    assertEquals("{\n  \"detail\" : true}", parsed.replay().calls().get(0).rawArguments());
+    assertEquals("{\"detail\":true}", parsed.replay().calls().get(0).normalizedArguments());
+  }
 }

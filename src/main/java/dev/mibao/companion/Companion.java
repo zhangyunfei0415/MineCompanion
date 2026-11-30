@@ -114,6 +114,7 @@ public final class Companion {
   public Companion() {
     if (FMLEnvironment.dist != Dist.CLIENT) return;
     Store.init();
+    DismantleCatalog.bind(Store.ROOT.resolve(DismantleCatalog.FILE));
     FMLJavaModLoadingContext.get().getModEventBus().addListener(this::keys);
     FMLJavaModLoadingContext.get().getModEventBus().addListener(this::overlays);
     MinecraftForge.EVENT_BUS.register(this);

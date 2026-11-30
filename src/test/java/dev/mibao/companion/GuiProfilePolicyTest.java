@@ -108,9 +108,9 @@ class GuiProfilePolicyTest {
     assertTrue(h.get("tooltip_probe_tool").getAsBoolean());
     assertTrue(h.get("container_data_sync").getAsBoolean());
 
-    // Ensure farming profile compact menu constraint (<= 36) remains preserved
+    // Ensure farming profile compact menu constraint (<= 38) remains preserved
     var farmingMenu = ToolMenu.select(ToolSchemas.all(), "种植和收割", Set.of("jei", "ae2"));
-    assertTrue(farmingMenu.size() <= 36, "farming menu exceeded 36: " + farmingMenu.size());
+    assertTrue(farmingMenu.size() <= 38, "farming menu exceeded 38: " + farmingMenu.size());
     assertEquals("production", ToolMenu.profile("帮我看下富集仓记忆包并做本地化适配"));
   }
 

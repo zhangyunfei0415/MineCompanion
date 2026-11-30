@@ -69,4 +69,90 @@ class PlanningPolicyTest {
       assertFalse(PlanningPolicy.nativeSupportedProtocol(protocol));
     }
   }
+
+  @Test
+  void deepSeekRequestMatrixRespectsProviderDefaultExplicitModesAliasesAndGuest() {
+    var official =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://api.deepseek.com", "deepseek-flash", "AUTO");
+
+    // Old-save provider default (nativeReasoning=false, thinkingMode=DEFAULT): omit params, keep max_tokens
+    var defOff = body();
+    PlanningPolicy.applyThinking(defOff, official, "DEFAULT", "", "MEDIUM", false, false);
+    assertFalse(defOff.has("thinking"));
+    assertFalse(defOff.has("reasoning_effort"));
+    assertEquals(2400, defOff.get("max_tokens").getAsInt());
+
+    // Old nativeReasoning=true migrated via DEFAULT -> enabled + mapped effort, keep max_tokens
+    var defOn = body();
+    PlanningPolicy.applyThinking(defOn, official, "DEFAULT", "", "LOW", true, false);
+    assertEquals("enabled", defOn.getAsJsonObject("thinking").get("type").getAsString());
+    assertEquals("low", defOn.get("reasoning_effort").getAsString());
+    assertEquals(2400, defOn.get("max_tokens").getAsInt());
+    assertFalse(defOn.has("max_completion_tokens"));
+
+    // Explicit DISABLED -> thinking.type=disabled, no effort
+    var disabled = body();
+    PlanningPolicy.applyThinking(disabled, official, "DISABLED", "high", "HIGH", true, false);
+    assertEquals("disabled", disabled.getAsJsonObject("thinking").get("type").getAsString());
+    assertFalse(disabled.has("reasoning_effort"));
+    assertEquals(2400, disabled.get("max_tokens").getAsInt());
+
+    // Explicit ENABLED with low/high/max + tools + unsupported sampling stripped
+    for (String eff : new String[] {"low", "high", "max"}) {
+      var enabled = body();
+      enabled.addProperty("temperature", 0.7);
+      enabled.addProperty("presence_penalty", 0.2);
+      enabled.addProperty("tool_choice", "required");
+      enabled.getAsJsonArray("tools").add(new JsonObject());
+      PlanningPolicy.applyThinking(enabled, official, "ENABLED", eff, "MEDIUM", false, false);
+      assertEquals("enabled", enabled.getAsJsonObject("thinking").get("type").getAsString());
+      assertEquals(eff, enabled.get("reasoning_effort").getAsString());
+      assertFalse(enabled.has("temperature"));
+      assertFalse(enabled.has("presence_penalty"));
+      assertEquals("auto", enabled.get("tool_choice").getAsString());
+      assertEquals(2400, enabled.get("max_tokens").getAsInt());
+    }
+
+    // Guest short reply (160 tokens) explicitly disables thinking
+    var guest = body();
+    guest.addProperty("max_tokens", 160);
+    guest.remove("tools");
+    PlanningPolicy.applyThinking(guest, official, "ENABLED", "max", "HIGH", true, true);
+    assertEquals("disabled", guest.getAsJsonObject("thinking").get("type").getAsString());
+    assertFalse(guest.has("reasoning_effort"));
+    assertEquals(160, guest.get("max_tokens").getAsInt());
+
+    // Legacy aliases keep model ID and omit toggle fields
+    var legacyChat =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://relay.example.com/v1", "deepseek-chat", "DEEPSEEK_LEGACY_CHAT");
+    var lcBody = body();
+    lcBody.addProperty("model", "deepseek-chat");
+    PlanningPolicy.applyThinking(lcBody, legacyChat, "ENABLED", "high", "HIGH", true, false);
+    assertEquals("deepseek-chat", lcBody.get("model").getAsString());
+    assertFalse(lcBody.has("thinking"));
+    assertFalse(lcBody.has("reasoning_effort"));
+
+    var legacyReasoner =
+        ProviderCapabilities.resolve(
+            "CHAT",
+            "https://relay.example.com/v1",
+            "deepseek-reasoner",
+            "DEEPSEEK_LEGACY_REASONER");
+    var lrBody = body();
+    lrBody.addProperty("model", "deepseek-reasoner");
+    PlanningPolicy.applyThinking(lrBody, legacyReasoner, "DISABLED", "", "LOW", false, false);
+    assertEquals("deepseek-reasoner", lrBody.get("model").getAsString());
+    assertFalse(lrBody.has("thinking"));
+
+    // Same model name on non-official host under AUTO uses generic CHAT contract
+    var relayAuto =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://relay.example.com/v1", "deepseek-flash", "AUTO");
+    var relayBody = body();
+    PlanningPolicy.applyThinking(relayBody, relayAuto, "ENABLED", "max", "HIGH", false, false);
+    assertFalse(relayBody.has("thinking"));
+    assertFalse(relayBody.has("reasoning_effort"));
+  }
 }

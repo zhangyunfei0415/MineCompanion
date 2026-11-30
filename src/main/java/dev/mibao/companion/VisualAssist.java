@@ -13,7 +13,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 
 /** Optional images are proposals. Demonstrations stay local and never replay raw clicks. */
 public final class VisualAssist {
-  private static String reason = "", blockedEndpoint = "";
+  private static String reason = "";
+  private static final VisionPolicy.CapabilityCache CAPABILITY_CACHE =
+      new VisionPolicy.CapabilityCache();
   private static int attempts;
   private static long previous;
   private static JsonObject before;
@@ -58,8 +60,16 @@ public final class VisualAssist {
     return "已请求按需视觉；受每任务2张、15秒间隔和接口能力限制。图片结论待核验。";
   }
 
+  public static ProviderCapabilities.Profile activeProfile() {
+    return ProviderCapabilities.resolve(
+        Store.config.apiProtocol,
+        Store.config.endpoint,
+        Store.config.model,
+        Store.config.providerProfile);
+  }
+
   public static String endpoint() {
-    return Store.config.apiProtocol + "|" + Store.config.endpoint + "|" + Store.config.model;
+    return activeProfile().bindingKey();
   }
 
   public static String worldKey(String signature) {
@@ -67,13 +77,18 @@ public final class VisualAssist {
   }
 
   public static boolean blocked() {
-    return blockedEndpoint.equals(endpoint());
+    return CAPABILITY_CACHE.effectiveSupport(activeProfile())
+        == ProviderCapabilities.VisionSupport.TEXT_ONLY;
   }
 
-  public static void unsupported(String endpoint) {
-    blockedEndpoint = endpoint;
+  public static ProviderCapabilities.VisionSupport currentSupport() {
+    return CAPABILITY_CACHE.effectiveSupport(activeProfile());
+  }
+
+  public static void unsupported(String bindingKey) {
+    CAPABILITY_CACHE.markUnsupported(bindingKey);
     RuntimeStats.add("vision_rejections");
-    Companion.notifyUser("当前模型接口拒绝图片；已自动改用结构化文本。本次会话不再向此接口附图，更换模型后可重新尝试。");
+    Companion.notifyUser("当前模型接口拒绝图片；已自动改用结构化文本。本次会话不再向此接口附图，更换模型或地址后可重新评估。");
   }
 
   public static String portableSignature() {
@@ -144,6 +159,7 @@ public final class VisualAssist {
     o.addProperty("portable_signature", portableSignature());
     o.addProperty("portable_layout_signature", layoutSignature());
     o.addProperty("environment", EnvironmentKey.current());
+    o.addProperty("vision_support", currentSupport().name());
     o.addProperty("images_disabled_for_endpoint", blocked());
     var n = Learning.book.interfaces.get(key);
     if (n != null) o.addProperty("user_confirmed_layout_note", n.confirmed);
@@ -164,10 +180,24 @@ public final class VisualAssist {
         && MenuContext.synchronizedNow()) reason = "unknown_menu";
     String why = reason;
     reason = "";
-    if (blocked()
-        || (mc().screen != null && !(mc().screen instanceof AbstractContainerScreen) && !QuestBookBridge.safeImage())
-        || !VisionPolicy.allowed(
-            mode(), why, known, attempts, System.currentTimeMillis(), previous)) return false;
+    if (mc().screen != null
+        && !(mc().screen instanceof AbstractContainerScreen)
+        && !QuestBookBridge.safeImage()) {
+      return false;
+    }
+    ProviderCapabilities.Profile profile = activeProfile();
+    if (!VisionPolicy.shouldCapture(
+        mode(),
+        why,
+        known,
+        attempts,
+        System.currentTimeMillis(),
+        previous,
+        CAPABILITY_CACHE.effectiveSupport(profile),
+        false,
+        false)) {
+      return false;
+    }
     attempts++;
     previous = System.currentTimeMillis();
     try {

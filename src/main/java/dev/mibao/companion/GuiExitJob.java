@@ -40,9 +40,9 @@ final class GuiExitJob extends Actions.Job {
       if (carried.isEmpty()) {
         stowed = true;
       } else {
-        stowTarget = MenuClickJob.stowTargetSlot(menu, carried);
+        stowTarget = MenuClickJob.stowPlan(menu, carried).slot();
         if (stowTarget < 0) {
-          finish("失败：[INVENTORY_FULL] 鼠标持有物品且没有可完整接收的玩家槽；未丢弃，请先腾出背包空位或手动 stow_cursor。");
+          finish("失败：" + StowLadder.receipt(StowLadder.report(0, false, false, StowLadder.BLOCKED, ""), -1));
           return;
         }
         if (!MenuContext.targetConfirmed(stowTarget)) {
@@ -90,14 +90,53 @@ final class GuiExitJob extends Actions.Job {
     var screen = mc.screen;
     if (screen == null) return "界面已经关闭。";
     if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
-      if (!InventorySession.canClose())
-        return "失败：[SCREEN_BLOCKING] 合成栏或输入槽仍有物品（关闭会退还物品而背包空位不足）；不会自动关闭，请先清理合成栏或手动返回世界。";
+      var step = ScreenCloseLadder.classify(closeFacts(mc));
+      if (!step.mayClose()) {
+        if (step.needsResync()) MenuRefresh.request();
+        return "失败：" + ScreenCloseLadder.refusal(step);
+      }
       mc.player.closeContainer();
       return "物品界面已关闭；服务器结果请重新observe核对。";
     }
     screen.onClose();
     return "界面关闭请求已发送（非物品界面使用Esc/onClose），请重新观察。";
   }
+
+  private static ScreenCloseLadder.Facts closeFacts(Minecraft mc) {
+    var menu = mc.player.containerMenu;
+    var carried = menu.getCarried();
+    var inventory = mc.player.getInventory();
+    int free = 0;
+    for (int i = 0; i < 36; i++) if (inventory.getItem(i).isEmpty()) free++;
+    int pending = 0;
+    boolean returnsOnClose =
+        menu instanceof net.minecraft.world.inventory.ItemCombinerMenu
+            || menu instanceof net.minecraft.world.inventory.GrindstoneMenu
+            || menu instanceof net.minecraft.world.inventory.EnchantmentMenu
+            || menu instanceof net.minecraft.world.inventory.StonecutterMenu
+            || menu instanceof net.minecraft.world.inventory.LoomMenu
+            || menu instanceof net.minecraft.world.inventory.CartographyTableMenu
+            || menu instanceof net.minecraft.world.inventory.MerchantMenu
+            || menu instanceof net.minecraft.world.inventory.BeaconMenu;
+    boolean inputsHold = !InventorySession.canClose();
+    if (returnsOnClose)
+      for (var slot : menu.slots)
+        if (slot.container != inventory
+            && !(slot.container instanceof net.minecraft.world.inventory.ResultContainer)
+            && !(slot instanceof net.minecraft.world.inventory.MerchantResultSlot)
+            && !slot.getItem().isEmpty()) pending++;
+    return new ScreenCloseLadder.Facts(
+        true,
+        true,
+        MenuContext.synchronizedNow(),
+        carried.isEmpty(),
+        inputsHold,
+        menu instanceof net.minecraft.world.inventory.BeaconMenu,
+        returnsOnClose,
+        free,
+        pending);
+  }
+
 
   @Override
   String interrupted() {

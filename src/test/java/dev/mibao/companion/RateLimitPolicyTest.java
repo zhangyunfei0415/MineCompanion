@@ -34,4 +34,27 @@ class RateLimitPolicyTest {
     assertTrue(RateLimitPolicy.quota("{\"code\":\"insufficient_quota\"}"));
     assertFalse(RateLimitPolicy.quota("Channel rate limit reached"));
   }
+
+  @Test
+  void p1JitteredBackoffRetryableStatusesAndPublicErrorCategoriesStayBounded() {
+    assertEquals(1000, RateLimitPolicy.delayMillisWithJitter("0", 0, 0, 0.5, 10000));
+    assertEquals(3750, RateLimitPolicy.delayMillisWithJitter("", 0, 0, 0.0, 10000));
+    assertEquals(6250, RateLimitPolicy.delayMillisWithJitter("", 0, 0, 1.0, 10000));
+    assertEquals(-1, RateLimitPolicy.delayMillisWithJitter("30", 0, 0, 0.5, 10000));
+    assertEquals(-1, RateLimitPolicy.delayMillisWithJitter("", 0, 0, 1.0, 3000));
+
+    assertTrue(RateLimitPolicy.isRetryableServerStatus(500));
+    assertTrue(RateLimitPolicy.isRetryableServerStatus(502));
+    assertTrue(RateLimitPolicy.isRetryableServerStatus(503));
+    assertTrue(RateLimitPolicy.isRetryableServerStatus(504));
+    assertFalse(RateLimitPolicy.isRetryableServerStatus(400));
+
+    assertTrue(RateLimitPolicy.isNonRetryableClientStatus(401));
+    assertTrue(RateLimitPolicy.isNonRetryableClientStatus(402));
+    assertEquals("auth_error", RateLimitPolicy.publicErrorCategory(401, "sk-secret"));
+    assertEquals("insufficient_balance", RateLimitPolicy.publicErrorCategory(402, "no balance"));
+    assertEquals("quota_exceeded", RateLimitPolicy.publicErrorCategory(429, "insufficient_quota"));
+    assertEquals("rate_limit", RateLimitPolicy.publicErrorCategory(429, "slow down"));
+    assertEquals("vision_unsupported", RateLimitPolicy.publicErrorCategory(400, "image not supported"));
+  }
 }

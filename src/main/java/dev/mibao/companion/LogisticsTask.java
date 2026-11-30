@@ -450,6 +450,6 @@ public final class LogisticsTask implements LocalRoutine {
     card.phase = record.summary();
     card.uncertain = record.uncertain;
     Store.save();
-    done.accept((success ? "成功：" : "部分完成：") + record.summary());
+    done.accept(record.receiptJson(success).toString());
   }
 }

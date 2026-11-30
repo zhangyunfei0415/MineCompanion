@@ -3,6 +3,7 @@ package dev.mibao.companion;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
+import java.util.*;
 import org.junit.jupiter.api.Test;
 
 class ProviderWireTest {
@@ -185,5 +186,126 @@ class ProviderWireTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> ProviderWire.endpoint("https://host/v1/messages", "m", "RESPONSES"));
+  }
+
+  @Test
+  void deepSeekCapabilitiesRequireExactHttpsHostOrExplicitProfileAndNeverTrustModelName() {
+    var official =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://api.deepseek.com/v1", "deepseek-flash", "AUTO");
+    assertEquals(ProviderCapabilities.Kind.DEEPSEEK_OFFICIAL, official.kind());
+    assertTrue(official.deepSeekChat());
+    assertTrue(official.supportsExplicitThinking());
+    assertTrue(official.replayReasoningInTools());
+
+    var relaySameName =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://relay.example.com/v1", "deepseek-flash", "AUTO");
+    assertEquals(ProviderCapabilities.Kind.GENERIC_CHAT, relaySameName.kind());
+    assertFalse(relaySameName.deepSeekChat());
+
+    var spoofedHost =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://api.deepseek.com.evil.example/v1", "deepseek-flash", "AUTO");
+    assertEquals(ProviderCapabilities.Kind.GENERIC_CHAT, spoofedHost.kind());
+
+    var insecureScheme =
+        ProviderCapabilities.resolve("CHAT", "http://api.deepseek.com/v1", "deepseek-flash", "AUTO");
+    assertEquals(ProviderCapabilities.Kind.GENERIC_CHAT, insecureScheme.kind());
+
+    var nativeOnDeepSeekHost =
+        ProviderCapabilities.resolve(
+            "RESPONSES", "https://api.deepseek.com/v1", "deepseek-flash", "AUTO");
+    assertEquals(ProviderCapabilities.Kind.RESPONSES, nativeOnDeepSeekHost.kind());
+    assertFalse(nativeOnDeepSeekHost.deepSeekChat());
+
+    var compat =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://relay.example.com/v1", "deepseek-flash", "DEEPSEEK_COMPAT");
+    assertEquals(ProviderCapabilities.Kind.DEEPSEEK_COMPAT, compat.kind());
+    assertTrue(compat.supportsExplicitThinking());
+
+    var legacyReasoner =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://relay.example.com/v1", "deepseek-reasoner", "DEEPSEEK_LEGACY_REASONER");
+    assertTrue(legacyReasoner.replayReasoningInTools());
+    assertFalse(legacyReasoner.supportsExplicitThinking());
+  }
+
+  @Test
+  void crossProtocolAndCrossModelSerializationNeverLeaksForeignPrivateFields() {
+    var deepSeek =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://api.deepseek.com", "deepseek-flash", "AUTO");
+    var vault = new ReasoningVault();
+    String ref =
+        vault.store(
+            "s1",
+            deepSeek,
+            1L,
+            new ReasoningVault.ReplayPayload(true, "PRIVATE_DEEPSEEK_THOUGHT", List.of()));
+
+    var c = body();
+    var foreign = message("assistant", "step");
+    foreign.addProperty(ReasoningVault.TURN_REF_KEY, ref);
+    foreign.addProperty("reasoning_content", "STALE_REASONING");
+    foreign.add("_native_blocks", new JsonArray());
+    c.getAsJsonArray("messages").add(foreign);
+
+    var generic =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://relay.example.com/v1", "gpt-4o-mini", "GENERIC");
+    var genericReq = ProviderWire.request(generic, c, vault, "s1");
+    assertFalse(genericReq.toString().contains("PRIVATE_DEEPSEEK_THOUGHT"));
+    assertFalse(genericReq.toString().contains("STALE_REASONING"));
+    assertFalse(genericReq.toString().contains(ReasoningVault.TURN_REF_KEY));
+    assertFalse(genericReq.toString().contains("_native_blocks"));
+
+    var anthropic =
+        ProviderCapabilities.resolve(
+            "ANTHROPIC", "https://api.anthropic.com", "claude", "AUTO");
+    var anthropicReq = ProviderWire.request(anthropic, c, vault, "s1");
+    assertFalse(anthropicReq.toString().contains("PRIVATE_DEEPSEEK_THOUGHT"));
+    assertFalse(anthropicReq.toString().contains(ReasoningVault.TURN_REF_KEY));
+  }
+
+  @Test
+  void missingReasoningReplayRefusesBrokenHistoryAndBuildsSemanticCheckpoint() {
+    var deepSeek =
+        ProviderCapabilities.resolve(
+            "CHAT", "https://api.deepseek.com", "deepseek-flash", "AUTO");
+    var vault = new ReasoningVault();
+    var msgs = new JsonArray();
+    var assistant = new JsonObject();
+    assistant.addProperty("role", "assistant");
+    assistant.addProperty("content", "");
+    var tc = new JsonObject();
+    tc.addProperty("id", "call_open");
+    tc.addProperty("type", "function");
+    var calls = new JsonArray();
+    calls.add(tc);
+    assistant.add("tool_calls", calls);
+    msgs.add(assistant);
+
+    var unclosed = vault.verifyHistory("s1", deepSeek, msgs, true);
+    assertEquals(ReasoningVault.IntegrityStatus.UNCLOSED_MISSING_REPLAY, unclosed.status());
+
+    var c = body();
+    c.add("messages", msgs);
+    assertThrows(
+        IllegalStateException.class, () -> ProviderWire.request(deepSeek, c, vault, "s1"));
+
+    var res = new JsonObject();
+    res.addProperty("role", "tool");
+    res.addProperty("tool_call_id", "call_open");
+    res.addProperty("content", "done");
+    msgs.add(res);
+    var closed = vault.verifyHistory("s1", deepSeek, msgs, true);
+    assertEquals(ReasoningVault.IntegrityStatus.REBUILD_CHECKPOINT_REQUIRED, closed.status());
+
+    var checkpoint =
+        ReasoningVault.semanticCheckpointMessage("交付8铁锭", "已熔炼5/8", List.of("job_1"), "继续熔炼");
+    assertEquals("user", checkpoint.get("role").getAsString());
+    assertTrue(checkpoint.get("content").getAsString().contains("job_1"));
   }
 }

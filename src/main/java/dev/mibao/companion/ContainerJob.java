@@ -199,7 +199,10 @@ final class ContainerJob extends Actions.Job {
                   || lootrAllowed
                   || MenuContext.isSafeGenericStorageMenu());
       if (!genericStorage && !ModMenuReceipts.supported()) {
-        finish("失败：界面已观察并记忆，但该方块/菜单尚未适配自动取放；请使用 observe 检查槽位，或反馈该机器/仓储界面。");
+        finish(
+            "失败：界面已观察并记忆，但该方块/菜单尚未适配自动取放；"
+                + AdapterHint.sentence(MenuContext.adapterFamily())
+                + "请使用 observe 检查槽位，或反馈该机器/仓储界面。");
         return;
       }
       firstMenu = menuId;
@@ -426,10 +429,11 @@ final class ContainerJob extends Actions.Job {
 
   private void complete(TransferProof.Result proof, boolean reopened) {
     boolean verified = proof.verified() && !cursorAnomaly;
+    String targetKey = WorldMemory.key(dimension, pos.getX(), pos.getY(), pos.getZ());
     if (verified)
       Actions.lastTransfer =
           new TransferReceipt(
-              WorldMemory.key(dimension, pos.getX(), pos.getY(), pos.getZ()),
+              targetKey,
               filter,
               deposit,
               proof.moved(),
@@ -439,21 +443,16 @@ final class ContainerJob extends Actions.Job {
     mc().player.closeContainer();
     Store.save();
     finish(
-        verified
-            ? (proof.moved() >= wanted ? "成功" : "部分完成")
-                + "："
-                + (reopened ? "已重新打开目标并取得服务器同步" : "流畅模式已用服务器槽位更新核对双方库存，无需重复开箱")
-                + "，核实"
-                + (deposit ? "存入" : "取出")
-                + proof.moved()
-                + "/"
-                + wanted
-                + " 个 "
-                + filter
-                + (proof.moved() < wanted ? "；" + shortage : "")
-            : cursorAnomaly
-                ? "失败：[CURSOR_ANOMALY] 批次归还时源槽位已被其他物品占用，鼠标物品未按计划归位；双方库存不确定，请核对。不会继续重试点击。"
-                : "失败：重新打开后的双方库存与计划不符；可能有部分转移或其他玩家同时操作，请核对。不会继续重试点击。");
+        ToolResultLedger.containerReceiptJson(
+            verified,
+            deposit,
+            reopened,
+            cursorAnomaly,
+            proof.moved(),
+            wanted,
+            filter,
+            targetKey,
+            shortage));
   }
 
   @Override

@@ -200,6 +200,59 @@ public final class Reach {
     return mineFrom(pos, Minecraft.getInstance().player.getEyePosition());
   }
 
+  /**
+   * Any visible part of the target, for a right-click that the server accepts from any face.
+   *
+   * <p>{@link #hit} aims at the centre only. A pane, a sign, or a machine panel seen edge-on is
+   * within interaction range while its centre point is not, so callers that already decided the
+   * target is visible with {@link #mineFrom} must use the same rule before interacting.
+   */
+  public static BlockHitResult interact(BlockPos pos) {
+    return mineFrom(pos, Minecraft.getInstance().player.getEyePosition());
+  }
+
+  /**
+   * The block standing between the eye and the target, for a refusal that names the wall.
+   *
+   * <p>Call only after {@link #interact} returned null: a null answer means something was in the
+   * way, and a player who is told "not visible" alone cannot tell a wall from a bad stance. Returns
+   * null when the clip misses every block, so no name is invented.
+   *
+   * @param pos the target that could not be reached
+   * @return the first non-target block on the eye-to-centre ray, or null
+   */
+  public static BlockPos blocker(BlockPos pos) {
+    var mc = Minecraft.getInstance();
+    if (mc.level == null || mc.player == null || !mc.level.hasChunkAt(pos)) return null;
+    var hit =
+        mc.level.clip(
+            new ClipContext(
+                mc.player.getEyePosition(),
+                Vec3.atCenterOf(pos),
+                ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE,
+                mc.player));
+    if (hit.getType() != HitResult.Type.BLOCK || hit.getBlockPos().equals(pos)) return null;
+    return hit.getBlockPos().immutable();
+  }
+
+  /**
+   * The {@link #blocker} sentence for a refusal, or an empty string when the ray is clear.
+   *
+   * @param pos the target that could not be reached
+   * @return one Chinese clause naming the blocking block, or ""
+   */
+  public static String blockedBy(BlockPos pos) {
+    var pos2 = blocker(pos);
+    if (pos2 == null) return "";
+    var mc = Minecraft.getInstance();
+    String id =
+        net.minecraft.core.registries.BuiltInRegistries.BLOCK
+            .getKey(mc.level.getBlockState(pos2).getBlock())
+            .toString();
+    return "；视线被 " + id + " @ " + pos2.toShortString() + " 挡住，换到能看见目标的侧面再试";
+  }
+
   public static BlockHitResult mineFrom(BlockPos pos, Vec3 eye) {
     BlockHitResult direct = hitFrom(pos, eye);
     if (direct != null) return direct;

@@ -132,8 +132,8 @@ class CompanionDutyTest {
         .forEach(e -> followNames.add(e.getAsJsonObject().getAsJsonObject("function").get("name").getAsString()));
     assertTrue(followNames.containsAll(Set.of("duty_status", "duty_set")));
 
-    // ToolMenuTest hard ceiling: COMMON + farming <= 36
-    assertTrue(ToolMenu.select(allTools, "种植和收割", Set.of("jei", "ae2")).size() <= 36);
+    // ToolMenuTest hard ceiling: COMMON + farming <= 38 (COMMON now always carries run_order)
+    assertTrue(ToolMenu.select(allTools, "种植和收割", Set.of("jei", "ae2")).size() <= 38);
   }
 
   @Test

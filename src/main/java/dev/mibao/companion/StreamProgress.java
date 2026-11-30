@@ -9,11 +9,13 @@ public final class StreamProgress {
     final String scope;
     final StreamMailbox mailbox = new StreamMailbox();
     final TaskTimeline.Entry entry;
+    final long startedAt;
     boolean ended;
     long endedAt;
 
     Run(long ticket) {
       this.ticket = ticket;
+      startedAt = System.currentTimeMillis();
       scope = Store.scope();
       entry = TaskTimeline.add("stream", "等待首段回复", "连接中 · 公开工作说明");
     }
@@ -40,8 +42,26 @@ public final class StreamProgress {
                   ? p.stage()
                   : p.text().substring(Math.max(0, p.text().length() - 1400)),
               Store.config.apiKey);
-      run.entry.detail = TaskTimeline.clean(p.stage() + "；文字不是完成证明", Store.config.apiKey);
+      run.entry.detail =
+          TaskTimeline.clean(
+              p.stage()
+                  + thinkingSuffix(run, p.stage())
+                  + "；文字不是完成证明",
+              Store.config.apiKey);
     }
+  }
+
+  /**
+   * Seconds spent in the current wait, so a long silent turn does not look like a hang.
+   *
+   * @param run the active stream
+   * @param stage the stage label just rendered
+   * @return an empty string unless the model is thinking
+   */
+  private static String thinkingSuffix(Run run, String stage) {
+    if (!ProviderStream.THINKING_STAGE.equals(stage)) return "";
+    long seconds = Math.max(0, (System.currentTimeMillis() - run.startedAt) / 1000L);
+    return " · 已用时 " + seconds + " 秒";
   }
 
   public static void tick() {

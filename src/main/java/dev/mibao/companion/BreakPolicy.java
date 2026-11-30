@@ -61,8 +61,12 @@ public final class BreakPolicy {
     if (isSelfRetainingPortableContainer(id)) {
       return confirm ? "" : "[CONFIRM_REQUIRED] 拆收便携背包/潜影盒需要confirm=true";
     }
-    if (!CONTAINERS.contains(id) && !verifiedGenericStorage)
-      return "[UNSUPPORTED_MACHINE] 未识别机器的内容与拆除掉落，请使用已验证技能或人工处理";
+    if (!CONTAINERS.contains(id) && !verifiedGenericStorage) {
+      if (!DismantleCatalog.allows(id))
+        return "[UNSUPPORTED_MACHINE] 未识别机器的内容与拆除掉落，请使用已验证技能或人工处理"
+            + DismantleCatalog.hint(id);
+      return confirm ? "" : "[CONFIRM_REQUIRED] 拆除已登记的机器组件仍需confirm=true";
+    }
     if (!confirm) return "[CONFIRM_REQUIRED] 拆容器需要confirm=true与刚打开核实的空库存";
     return freshEmpty ? "" : "[CONTAINER_OBSERVATION_REQUIRED] 先实际打开并核实空容器，再明确拆除；历史库存不能证明现在为空";
   }

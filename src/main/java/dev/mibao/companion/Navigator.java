@@ -83,6 +83,8 @@ public final class Navigator {
   private boolean allowScaffoldingColumnMine;
   private int scannedCandidates, standCandidates, visibleCandidates, bothCandidates;
   private int visibleOnlyCandidates, blockedCandidates, unloadedCandidates, hazardCandidates;
+  private int sideHitCandidates;
+  private boolean sideHitUsed;
   private BlockPos nearestCandidate, nearestVisibleCandidate;
   private double nearestCandidateDistance = Double.MAX_VALUE;
   private double nearestVisibleDistance = Double.MAX_VALUE;
@@ -131,8 +133,8 @@ public final class Navigator {
   }
 
   public Navigator interactionDy(int minDy, int maxDy) {
-    minInteractionDy = Math.max(-6, Math.min(0, minDy));
-    maxInteractionDy = Math.max(0, Math.min(4, maxDy));
+    minInteractionDy = Math.max(-StanceGeometry.MAX_DOWN, Math.min(0, minDy));
+    maxInteractionDy = Math.max(0, Math.min(StanceGeometry.MAX_UP, maxDy));
     return this;
   }
 
@@ -161,7 +163,9 @@ public final class Navigator {
             nearest == null ? null : nearest.getX(),
             nearest == null ? null : nearest.getY(),
             nearest == null ? null : nearest.getZ(),
-            distance));
+            distance,
+            sideHitCandidates,
+            sideHitUsed));
   }
 
   public String diagnostic() {
@@ -326,6 +330,18 @@ public final class Navigator {
     return begin(goal, true);
   }
 
+  /**
+   * Line of sight to any face of the target, used when its centre is unreachable.
+   *
+   * <p>Vanilla interaction picks the closest hit, so being able to see a side is enough to open a
+   * machine whose front panel faces away.
+   */
+  private boolean visibleByFace(BlockPos goal, Vec3 eye) {
+    for (var dir : net.minecraft.core.Direction.values())
+      if (Reach.faceFrom(goal, eye, dir) != null) return true;
+    return false;
+  }
+
   private boolean visible(BlockPos goal, Vec3 eye) {
     if (placement && !placementStance.test(eye)) return false;
     if (allowScaffoldingColumnMine
@@ -343,7 +359,7 @@ public final class Navigator {
             : placement
                 ? Reach.placementFrom(
                     goal, eye, placementFace, hit -> placementHit.test(hit) && placementHitEye.test(eye, hit))
-                : topFace ? Reach.topFrom(goal, eye) : Reach.hitFrom(goal, eye))
+                : topFace ? Reach.topFrom(goal, eye) : Reach.mineFrom(goal, eye))
         != null;
   }
 
@@ -362,8 +378,9 @@ public final class Navigator {
     standCandidates++;
     Vec3 footAt = foot(at);
     boolean seen = visible(goal, footAt.add(0, player.getEyeHeight(), 0));
-    double dx = footAt.x - player.getX(), dz = footAt.z - player.getZ();
-    double distance = Math.sqrt(dx * dx + dz * dz);
+    double distance =
+        StanceGeometry.distance(
+            footAt.x, footAt.y, footAt.z, player.getX(), player.getY(), player.getZ());
     if (distance < nearestCandidateDistance) {
       nearestCandidateDistance = distance;
       nearestCandidate = at;
@@ -379,6 +396,14 @@ public final class Navigator {
     }
   }
 
+  /** Shape height of the target, used to widen the interaction window for tall machines. */
+  private double shapeHeight(BlockPos goal) {
+    var level = mc().level;
+    if (level == null || !level.hasChunkAt(goal)) return 1.0;
+    var shape = level.getBlockState(goal).getShape(level, goal);
+    return shape.isEmpty() ? 1.0 : shape.max(net.minecraft.core.Direction.Axis.Y);
+  }
+
   private boolean begin(BlockPos goal, boolean use) {
     stop();
     goals = Set.of();
@@ -391,6 +416,8 @@ public final class Navigator {
     ticks = stuck = replans = settling = 0;
     scannedCandidates = standCandidates = visibleCandidates = bothCandidates = 0;
     visibleOnlyCandidates = blockedCandidates = unloadedCandidates = hazardCandidates = 0;
+    sideHitCandidates = 0;
+    sideHitUsed = false;
     nearestCandidate = nearestVisibleCandidate = null;
     nearestCandidateDistance = nearestVisibleDistance = Double.MAX_VALUE;
     blocked.clear();
@@ -496,15 +523,33 @@ public final class Navigator {
     } else if (interaction) {
       if (stand(start) && visible(goal, player.getEyePosition())) options.add(start);
       if (options.isEmpty()) {
+        int[] window = StanceGeometry.verticalRange(minInteractionDy, maxInteractionDy, shapeHeight(goal));
         for (int dx = -maxRadius; dx <= maxRadius; dx++)
           for (int dz = -maxRadius; dz <= maxRadius; dz++)
-            for (int dy = minInteractionDy; dy <= maxInteractionDy; dy++)
+            for (int dy = window[0]; dy <= window[1]; dy++)
               scanCandidate(goal, goal.offset(dx, dy, dz), options);
+        if (options.isEmpty()) {
+          // A tall machine can be reachable from a cell that sees one of its faces but not the
+          // centre of the block above the floor, so try a face hit before giving up.
+          sideHitCandidates = 0;
+          for (int dx = -maxRadius; dx <= maxRadius; dx++)
+            for (int dz = -maxRadius; dz <= maxRadius; dz++)
+              for (int dy = window[0]; dy <= window[1]; dy++) {
+                BlockPos at = goal.offset(dx, dy, dz);
+                if (!stand(at)) continue;
+                Vec3 eye = foot(at).add(0, player.getEyeHeight(), 0);
+                if (visibleByFace(goal, eye)) {
+                  sideHitCandidates++;
+                  options.add(at);
+                }
+              }
+          sideHitUsed = !options.isEmpty();
+        }
         if (options.isEmpty()) {
           // Only pay raycast cost on non-standable cells when failure diagnostics actually need visible_only.
           for (int dx = -maxRadius; dx <= maxRadius; dx++)
             for (int dz = -maxRadius; dz <= maxRadius; dz++)
-              for (int dy = minInteractionDy; dy <= maxInteractionDy; dy++) {
+              for (int dy = window[0]; dy <= window[1]; dy++) {
                 BlockPos at = goal.offset(dx, dy, dz);
                 if (mc().level.hasChunkAt(at)
                     && !stand(at)
@@ -556,6 +601,15 @@ public final class Navigator {
           pickupBox != null
               ? "没有可站立且位于拾取范围的候选：请检查上盖、地面高差或碰撞；不自动拆障碍"
               : interaction ? "没有看得见目标的安全交互站位" : "目标高度附近没有安全站位，不能把隔层靠近视为到达";
+      if (interaction) {
+        String hint =
+            StanceGeometry.failureHint(
+                scannedCandidates, standCandidates, visibleCandidates, maxRadius);
+        if (!hint.isEmpty()) why += "；" + hint;
+        why += Reach.blockedBy(goal);
+        var p = mc().player;
+        if (p != null) why += "；" + StanceGeometry.scaffoldHint(goal.getY(), shapeHeight(goal), p.getBlockY());
+      }
       String candidates = candidateReport();
       error = why + (candidates.isEmpty() ? "" : "；" + candidates);
       return false;

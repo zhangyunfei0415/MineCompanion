@@ -6,6 +6,68 @@ import java.util.*;
 /** Single controller, bounded receipts, renewable timed or explicitly manual lease. */
 public final class HarnessSession {
   public static final long TTL = 60_000;
+
+  /** Replay-dedup window. Long tasks must never lock themselves out of their own client process. */
+  public static final int SEEN_LIMIT = 4096;
+
+  /**
+   * Ids that aged out of the replay window. Keeping them (bounded) means a very late replay is
+   * refused by name instead of silently executing a second time.
+   */
+  public static final int ARCHIVE_LIMIT = 32_768;
+
+  /** Soft watermark reported through receipts; it never blocks. */
+  public static final long ACTIONS_WARN = 8192;
+
+  /** Receipts kept for read-back. Finished ones are dropped first; running ones never are. */
+  public static final int RECEIPT_LIMIT = 256;
+
+  /**
+   * Observation tools that cannot change the world. They are deduplicated per request id like every
+   * other action but do not consume the action budget, so a long read-heavy session cannot exhaust
+   * its own allowance by looking around.
+   */
+  public static final Set<String> READ_ONLY_TOOLS =
+      Set.of(
+          "inspect_block",
+          "observe_compact",
+          "observe",
+          "inspect_gui",
+          "inspect_client",
+          "inspect_landing",
+          "ae_inventory",
+          "rs_inventory",
+          "query_world",
+          "column_probe",
+          "capability_catalog",
+          "capability_probe",
+          "machine_adapters",
+          "permission_status",
+          "task_status",
+          "task_result",
+          "logistics_status",
+          "recovery_status",
+          "inventory_memory",
+          "mining_status",
+          "build_status",
+          "work_session_status",
+          "follow_status",
+          "follow_targets",
+          "duty_status",
+          "decision_status",
+          "integration_status",
+          "vehicle_state",
+          "light_survey",
+          "find_blocks",
+          "explore_query",
+          "command_status",
+          "blueprint_list",
+          "blueprint_inspect",
+          "terraform_preview",
+          "task_timeline",
+          "plan_mining",
+          "preview_mining_route");
+
   private long ttl = TTL;
 
   public void durationSeconds(int seconds) {
@@ -27,7 +89,10 @@ public final class HarnessSession {
   private long inflightEpoch = -1L;
   private long expires;
   private final Map<String, JsonObject> receipts = new LinkedHashMap<>();
-  private final Set<String> seen = new HashSet<>();
+  private final Set<String> seen = new LinkedHashSet<>();
+  private final Set<String> archived = new LinkedHashSet<>();
+  private long actionsTotal;
+  private long archivedRequests;
 
   public String connect(String scope, long now) {
     if (!lease.isEmpty() && now < expires)
@@ -35,7 +100,31 @@ public final class HarnessSession {
     this.scope = scope;
     lease = UUID.randomUUID().toString();
     expires = ttl == 0 ? Long.MAX_VALUE : now + ttl;
+    // A reconnect starts a fresh controller session: old request ids are no longer replay keys, so
+    // releasing them is what lets one client process serve many long tasks.
+    seen.clear();
     return lease;
+  }
+
+  /** Actions that counted against the soft budget so far; observation tools are excluded. */
+  public long actionsTotal() {
+    return actionsTotal;
+  }
+
+  /** Request ids dropped by the replay window. */
+  public long archivedRequests() {
+    return archivedRequests;
+  }
+
+  /** Receipt fragment describing the replay-window budget; never blocks anything. */
+  public JsonObject budgetNote() {
+    var o = new JsonObject();
+    o.addProperty("actions_total", actionsTotal);
+    o.addProperty("replay_window", SEEN_LIMIT);
+    o.addProperty("replay_window_used", seen.size());
+    o.addProperty("actions_warn_at", ACTIONS_WARN);
+    if (actionsTotal >= ACTIONS_WARN) o.addProperty("warning", "[ACTIONS_THRESHOLD]");
+    return o;
   }
 
   public boolean active(long now) {
@@ -107,6 +196,9 @@ public final class HarnessSession {
 
   public JsonObject existing(String id, String signature) {
     var r = receipts.get(id);
+    if (r == null && archived.contains(id))
+      throw new IllegalArgumentException(
+          "[REQUEST_ID_ARCHIVED] 此request_id已超出防重放窗口，无法确认是否执行过；请换一个新的request_id并先重新观察");
     if (r == null && seen.contains(id))
       throw new IllegalArgumentException("此request_id的回执已归档/属于其他世界，不可重放；先重新观察");
     if (r != null && !r.get("signature").getAsString().equals(signature))
@@ -115,10 +207,12 @@ public final class HarnessSession {
   }
 
   public JsonObject begin(String id, String signature, long epoch, String tool) {
-    if (id.isBlank() || id.length() > 100 || seen.contains(id))
+    if (id.isBlank() || id.length() > 100 || seen.contains(id) || receipts.containsKey(id))
       throw new IllegalArgumentException("request_id须为1..100字符且不能重复");
-    if (seen.size() >= 8192) throw new IllegalArgumentException("单次游戏已达8192动作上限，请先导出记录");
-    if (receipts.size() >= 256) {
+    if (archived.contains(id))
+      throw new IllegalArgumentException(
+          "[REQUEST_ID_ARCHIVED] 此request_id已超出防重放窗口，请换一个新的request_id");
+    if (receipts.size() >= RECEIPT_LIMIT) {
       String old =
           receipts.entrySet().stream()
               .filter(e -> !e.getValue().get("state").getAsString().equals("running"))
@@ -135,8 +229,44 @@ public final class HarnessSession {
     r.addProperty("tool", tool);
     r.addProperty("state", "running");
     receipts.put(id, r);
-    seen.add(id);
+    remember(id, tool);
     return r;
+  }
+
+  /**
+   * Keeps the replay window bounded while still refusing ids that provably existed: the id enters
+   * {@code seen}, and when it ages out it moves to {@code archived} rather than vanishing, so a late
+   * replay gets a clear error instead of a silent second execution. Receipts survive several times
+   * longer than the replay window so callers can still read back what they ran.
+   */
+  private void remember(String id, String tool) {
+    seen.add(id);
+    if (!READ_ONLY_TOOLS.contains(tool)) actionsTotal++;
+    while (seen.size() > SEEN_LIMIT) {
+      var it = seen.iterator();
+      String oldest = it.next();
+      it.remove();
+      archived.add(oldest);
+    }
+    while (receipts.size() > RECEIPT_LIMIT) {
+      var it = receipts.entrySet().iterator();
+      boolean dropped = false;
+      while (it.hasNext()) {
+        var e = it.next();
+        if (!e.getValue().get("state").getAsString().equals("running")) {
+          it.remove();
+          dropped = true;
+          break;
+        }
+      }
+      if (!dropped) break;
+    }
+    while (archived.size() > ARCHIVE_LIMIT) {
+      var it = archived.iterator();
+      it.next();
+      it.remove();
+      archivedRequests++;
+    }
   }
 
   public JsonObject receipt(String id) {

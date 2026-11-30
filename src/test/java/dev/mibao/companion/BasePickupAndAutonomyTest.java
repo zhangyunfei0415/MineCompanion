@@ -197,12 +197,12 @@ class BasePickupAndAutonomyTest {
     assertFalse(PickupGeometry.preferredCloseTouches(11.75, 64.0, 10.5, 0.6, 1.8, item));
     assertTrue(PickupGeometry.preferredCloseTouches(10.95, 64.0, 10.5, 0.6, 1.8, item));
 
-    // Verify new tools registered cleanly without breaking ToolMenu farming cap (<= 36).
+    // Verify new tools registered cleanly without breaking ToolMenu farming cap (<= 38).
     var all = ToolSchemas.all();
     assertTrue(Rules.TOOLS.containsAll(Set.of("observe_owner_focus", "handoff_to_owner", "auto_action")));
     assertTrue(Rules.WRITE.containsAll(Set.of("handoff_to_owner", "auto_action")));
     assertFalse(Rules.WRITE.contains("observe_owner_focus"));
-    assertTrue(ToolMenu.select(all, "种植和收割", Set.of("jei", "ae2")).size() <= 36);
+    assertTrue(ToolMenu.select(all, "种植和收割", Set.of("jei", "ae2")).size() <= 38);
 
     // Verify StatusFeed classifies auto-action, pickup, handoff, and auto-eat into proper avatar states.
     assertEquals(

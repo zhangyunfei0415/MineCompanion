@@ -24,6 +24,7 @@ public final class Agent {
   private static Runnable approval;
   private static Object approvedTask;
   private static long approvedEpoch = -1;
+  private static PreDispatchGate.Env liveGateEnv;
 
   public static void approveTask() {
     if ((session != null || routine != null) && !pendingTool.isBlank()) {
@@ -61,12 +62,62 @@ public final class Agent {
   private record QueuedTask(String text, boolean local) {}
 
   private static final Deque<QueuedTask> queuedTasks = new ArrayDeque<>();
+  private static final ReasoningVault reasoningVault = new ReasoningVault();
+  private static final ModelContext.StageToolSnapshot stageTools =
+      new ModelContext.StageToolSnapshot();
+  private static final ToolDispatchPipeline dispatchPipeline = new ToolDispatchPipeline();
+  private static String logicalSessionId = UUID.randomUUID().toString();
+  private static JsonObject taskInitialFacts = null;
+  private static String lastObservedFingerprint = "";
+  private static long stateRevision = 0L;
+  private static String lastChangedEvidence = "";
   private static long nextRun, pickupAfter;
   private static int turns;
   private static Future<?> request;
   private static boolean oldPause;
   private static String runningSkill = "", controlDimension = "";
   private static String activeCallId = "";
+
+  static void clearPrivateSessionState() {
+    ToolMenu.clearTaskOverride(logicalSessionId);
+    reasoningVault.clear();
+    stageTools.reset();
+    dispatchPipeline.cancelAllPending();
+    logicalSessionId = UUID.randomUUID().toString();
+    dispatchPipeline.reset(logicalSessionId, "", epoch);
+    lastObservedFingerprint = "";
+    stateRevision = 0L;
+    lastChangedEvidence = "";
+    taskInitialFacts = null;
+  }
+
+  private static void pauseForCapacityLimit(String errorCode, List<String> pendingRefs) {
+    busy = false;
+    paused = true;
+    PauseControl.source = PauseControl.Source.SYSTEM;
+    state = "上下文超过硬上限(" + errorCode + ") · 已保留历史与未决回执；请查看回执后决定继续或新开任务";
+    Companion.notifyUser(
+        "上下文超过硬上限("
+            + errorCode
+            + ")，已保留协议原文与私有缓存未截断；可用 task_result 查询未决回执："
+            + pendingRefs);
+    Store.saveSoon();
+  }
+
+  private static JsonObject buildTaskInitialFacts(String userGoal) {
+    return StablePromptLayout.taskInitialFactsMessage(
+        new StablePromptLayout.TaskFacts(
+            Store.config.name,
+            Store.config.owner,
+            Store.scope(),
+            Store.config.goal,
+            RuntimeStrategy.instruction(),
+            Store.data.skills.keySet(),
+            recall(""),
+            CompanionIdentity.context(),
+            CommunityTasks.context(),
+            userGoal));
+  }
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -132,6 +183,7 @@ public final class Agent {
     abandonPendingCalls("人工暂停，本步骤未执行；继续后先重新观察");
     clearPendingApproval();
     epoch++;
+    dispatchPipeline.advanceEpoch(epoch);
     busy = false;
     calls.clear();
     skillSteps.clear();
@@ -156,6 +208,7 @@ public final class Agent {
     ActionTrace.interrupted(why);
     StreamProgress.cancel(why);
     epoch++;
+    dispatchPipeline.cancelAllPending();
     cancelActiveJobs();
     if (request != null) request.cancel(true);
     request = null;
@@ -210,6 +263,7 @@ public final class Agent {
     paused = false;
     PauseControl.source = PauseControl.Source.NONE;
     history.removeIf(m -> !"system".equals(str(m, "role", "")));
+    taskInitialFacts = retained.isBlank() ? null : buildTaskInitialFacts(retained);
     if (!retained.isBlank() && history.isEmpty()) history.add(message("system", taskSystem()));
     if (!retained.isBlank())
       history.add(
@@ -261,6 +315,7 @@ public final class Agent {
     runningSkill = "";
     task = "";
     turns = 0;
+    clearPrivateSessionState();
     Actions.cancel();
     state = why;
     Companion.notifyUser(why);
@@ -299,6 +354,41 @@ public final class Agent {
     pendingArgs = "";
     approvedTask = null;
     approvedEpoch = -1;
+  }
+
+  /**
+   * Stops the rest of the current batch and answers its calls so the next request stays valid.
+   *
+   * <p>Phase C2: an {@code unverified} or failed step hands control back to the model instead of
+   * continuing down a plan that may no longer be true.
+   *
+   * @param failedTool the tool whose receipt was not confirmed
+   */
+  private static void stopBatch(String failedTool) {
+    stopBatch(failedTool, "未确认成功，请先核对现状");
+  }
+
+  /**
+   * Stops the rest of the current batch and tells the model why each remaining call did not run.
+   *
+   * <p>Phase C2 requires the whole batch to be all-or-nothing: a call refused before dispatch (no
+   * permission, already busy, a shape the gate rejects) must not leave the calls behind it running
+   * against a world the model no longer has evidence for.
+   *
+   * @param failedTool the tool whose receipt was not confirmed, or whose dispatch was refused
+   * @param reason what the model should check before deciding the next step
+   */
+  private static void stopBatch(String failedTool, String reason) {
+    if (calls.isEmpty()) return;
+    Companion.log("[BATCH_STOPPED] " + failedTool + " " + reason + "，本批剩余 " + calls.size() + " 条动作未执行");
+    for (JsonObject pending : new ArrayList<>(calls)) {
+      String id = str(pending, "id", "");
+      if (id.isBlank() || hasToolResult(id)) continue;
+      JsonObject r = message("tool", "未执行：[BATCH_STOPPED] 同一批里的 " + failedTool + " " + reason);
+      r.addProperty("tool_call_id", id);
+      history.add(r);
+    }
+    calls.clear();
   }
 
   private static boolean hasToolResult(String id) {
@@ -362,6 +452,7 @@ public final class Agent {
     skillSteps.clear();
     queuedTasks.clear();
     history.clear();
+    clearPrivateSessionState();
     runningSkill = "";
     task = "";
     turns = 0;
@@ -432,6 +523,7 @@ public final class Agent {
     }
     paused = value;
     PauseControl.source = value ? owner : PauseControl.Source.NONE;
+    if (!value) dispatchPipeline.syncEpochOnResume(epoch);
     if (value && Actions.job instanceof UseHandJob use) use.suspend();
     Navigator.release();
     state = value ? "已暂停；继续后从当前步骤核实" : "已继续，正在核实现状";
@@ -450,6 +542,7 @@ public final class Agent {
       turns = usedTurns;
       controlDimension = mc().level.dimension().location().toString();
       history.removeIf(m -> !str(m, "role", "").equals("system"));
+      taskInitialFacts = retained.isBlank() ? null : buildTaskInitialFacts(retained);
       if (!retained.isBlank())
         history.add(message("user", "维度已改变，先读取当前世界和库存，重新绑定设施；已发动作不重放。保留目标：" + retained));
       Perception.reset();
@@ -537,7 +630,7 @@ public final class Agent {
       return;
     }
     if (!calls.isEmpty()) {
-      process(calls.removeFirst());
+      process(calls, calls.removeFirst());
       return;
     }
     if (routine != null) {
@@ -705,6 +798,7 @@ public final class Agent {
     CompanionIdentity.record("user", task);
     turns = 0;
     history.clear();
+    clearPrivateSessionState();
     VisualAssist.newTask();
     TaskTimeline.begin(task);
     if (allowLocalShortcuts && local(task)) return;
@@ -716,6 +810,7 @@ public final class Agent {
     }
     history.add(message("system", taskSystem()));
     history.add(message("user", task));
+    taskInitialFacts = buildTaskInitialFacts(task);
     Companion.log("任务：" + task);
     state = "准备观察现场；关闭面板后开始";
   }
@@ -1186,6 +1281,7 @@ public final class Agent {
     turns = 0;
     busy = false;
     calls.clear();
+    clearPrivateSessionState();
     nextRun = System.currentTimeMillis() + Math.max(15, Store.config.idleSeconds) * 1000L;
     state = "任务结束 / 待命";
     Store.save();
@@ -1232,6 +1328,29 @@ public final class Agent {
     return s.length() > 14000 ? s.substring(s.length() - 14000) : s;
   }
 
+  /**
+   * The per-request policy note: the fixed runtime strategy plus, when the request names an intent
+   * an existing high-level skill already implements, the one tool that should be called instead of
+   * a hand-built plan.
+   *
+   * <p>This lives on the latest scene rather than the fixed system rules: the suggestion changes
+   * with the request, and putting it in the byte-stable prefix would invalidate the KV cache.
+   *
+   * @return the note appended to the latest observation message
+   */
+  private static String runtimeNote(JsonArray availableTools) {
+    String base = RuntimeStrategy.instruction();
+    var announced = new java.util.LinkedHashSet<String>();
+    if (availableTools != null)
+      for (JsonElement el : availableTools)
+        if (el.isJsonObject() && el.getAsJsonObject().has("function")) {
+          String name = str(el.getAsJsonObject().getAsJsonObject("function"), "name", "");
+          if (!name.isBlank()) announced.add(name);
+        }
+    String hint = IntentRouter.hint(IntentRouter.route(task, announced));
+    return hint.isBlank() ? base : base + " " + hint;
+  }
+
   private static JsonObject message(String role, String content) {
     JsonObject m = new JsonObject();
     m.addProperty("role", role);
@@ -1257,57 +1376,195 @@ public final class Agent {
       return;
     }
     if (++turns > RuntimeStrategy.rounds()) {
-      Companion.notifyUser("达到单任务推理轮数上限，已停止；请查看日志后继续。");
+      Companion.notifyUser(verifyOutboundReport("", true).outboundText());
       complete();
       return;
     }
     busy = true;
     state = Store.config.model + " 正在规划（第 " + turns + " 轮）";
     long ticket = epoch;
-    String observed =
-        "当前真实游戏状态："
-            + (Store.config.compactObservation ? AgentObservation.current() : Actions.observe());
-    JsonObject observation = message("user", observed);
+    final String endpoint = Store.config.endpoint,
+        key = Store.config.apiKey,
+        protocol = ProviderWire.protocol(Store.config.apiProtocol),
+        model = Store.config.model,
+        providerProfile = Store.config.providerProfile,
+        thinkingMode = Store.config.thinkingMode,
+        thinkingEffort = Store.config.thinkingEffort,
+        planningEffort = Store.config.planningEffort;
+    final boolean legacyNative = Store.config.nativeReasoning;
+    final ProviderCapabilities.Profile profile =
+        ProviderCapabilities.resolve(protocol, endpoint, model, providerProfile);
+    // Resolve the menu before the observation so the scene never advertises a tool this turn omits.
+    java.util.function.Supplier<Set<String>> installedMods =
+        () -> {
+          var installed = new java.util.HashSet<String>();
+          net.minecraftforge.fml.ModList.get().getMods().forEach(m -> installed.add(m.getModId()));
+          return installed;
+        };
+    final Set<String> installedSnapshot = installedMods.get();
+    final boolean compactMenu = Store.config.compactToolMenu;
+    final int menuSwitchBefore = stageTools.switchCount();
+    var availableTools =
+        profile.deepSeekChat()
+            ? stageTools.resolve(
+                logicalSessionId,
+                compactMenu,
+                task,
+                () -> installedSnapshot,
+                Agent::schemas,
+                true)
+            : (compactMenu
+                ? ToolMenu.select(schemas(), logicalSessionId, task, installedSnapshot, false)
+                : schemas());
+    // A profile switch mid-task invalidates any tool the model was told about last turn.
+    final String menuSwitchNote =
+        stageTools.switchCount() != menuSwitchBefore ? stageTools.switchNote() : "";
+    if (!menuSwitchNote.isBlank()) {
+      Companion.log("[TOOL_MENU_SWITCH] " + menuSwitchNote);
+      TaskTimeline.add("note", menuSwitchNote, "工具菜单在本任务内切换，旧工具名可能已失效");
+    }
+    final Set<String> announcedNames = new LinkedHashSet<>();
+    for (JsonElement e : availableTools) {
+      if (e == null || !e.isJsonObject()) continue;
+      JsonObject fn = e.getAsJsonObject().getAsJsonObject("function");
+      if (fn != null && fn.has("name")) announcedNames.add(str(fn, "name", ""));
+    }
+    JsonObject observation;
+    if (profile.deepSeekChat() && Store.config.compactObservation) {
+      JsonObject rawObs = AgentObservation.current();
+      var itemHints =
+          ObservationCompactor.extractTaskItemHints(
+              task, routine instanceof LogisticsTask lt ? lt.record : null);
+      var compacted =
+          ObservationCompactor.compact(
+              rawObs,
+              task,
+              state,
+              itemHints,
+              lastChangedEvidence,
+              ObservationCompactor.legalNextActions(announcedNames),
+              lastObservedFingerprint,
+              stateRevision);
+      lastObservedFingerprint = compacted.domainFingerprint();
+      stateRevision = compacted.revision();
+      observation = message("user", "当前真实游戏状态：" + compacted.scene());
+    } else {
+      String observed =
+          "当前真实游戏状态："
+              + (Store.config.compactObservation ? AgentObservation.current() : Actions.observe());
+      observation = message("user", observed);
+    }
     boolean withImage = VisualAssist.attach(observation);
     String interfaceKey = VisualAssist.signature(),
         visionEndpoint = VisualAssist.endpoint(),
         observedScope = Store.scope(),
         observedDimension = mc().level.dimension().location().toString();
     // Keep historical observations textual, and only attach the current screenshot to this request.
-    JsonArray messages =
-        ModelContext.build(history, Math.max(12000, Math.min(200000, Store.config.contextChars)));
-    messages.add(observation);
-    messages.add(message("system", RuntimeStrategy.instruction() + CommunityTasks.context()));
-    JsonObject body = new JsonObject();
-    body.addProperty("model", Store.config.model);
-    body.add("messages", messages);
-    var availableTools = schemas();
-    if (Store.config.compactToolMenu) {
-      var installed = new java.util.HashSet<String>();
-      net.minecraftforge.fml.ModList.get().getMods().forEach(m -> installed.add(m.getModId()));
-      availableTools = ToolMenu.select(availableTools, task, installed);
-    }
-    body.add("tools", availableTools);
-    body.addProperty("tool_choice", "auto");
-    body.addProperty("max_tokens", Rules.bounded(Store.config.maxOutput, 256, 12000));
-    body.addProperty("stream", false);
-    // Current scene is request-local. Only goals, tool results and dialogue persist in history.
-    final String endpoint = Store.config.endpoint,
-        key = Store.config.apiKey,
-        protocol = ProviderWire.protocol(Store.config.apiProtocol),
-        model = Store.config.model;
-    final JsonObject wireBody = ProviderWire.request(protocol, body);
-    PlanningPolicy.applyNative(
-        wireBody, protocol, Store.config.planningEffort, Store.config.nativeReasoning);
-    final boolean requestedNative =
-        Store.config.nativeReasoning && PlanningPolicy.nativeSupportedProtocol(protocol);
-    final java.net.URI uri = ProviderWire.endpoint(endpoint, model, protocol);
+    final int maxOutTokens = Rules.bounded(Store.config.maxOutput, 256, 12000);
+    final int softBudget = Math.max(12000, Math.min(200000, Store.config.contextChars));
+    final int hardBudget = softBudget + 24000;
+
+    final Map<String, JsonObject> announcedSchemas =
+        (profile.deepSeekChat() || compactMenu)
+            ? ToolContractValidator.indexAnnouncedSchemas(availableTools)
+            : Map.of();
+
+    final String requestSessionId;
+    final JsonObject wireBody;
+    final PlanningPolicy.ThinkingContract thinkingContract;
     final boolean streaming = Store.config.apiStreaming;
+    if (profile.deepSeekChat()) {
+      if (taskInitialFacts == null) taskInitialFacts = buildTaskInitialFacts(task);
+      JsonObject fixedSystem = StablePromptLayout.fixedSystemMessage(true);
+      JsonObject latestScene =
+          StablePromptLayout.latestSceneMessage(
+              observation, runtimeNote(availableTools), CommunityTasks.context());
+      String advisoryPlan = ProgressBoard.snapshot().toString();
+      ModelContext.PreparedWire prepared =
+          ModelContext.prepareFinalDeepSeekWire(
+              new ModelContext.StableRequest(
+                  fixedSystem,
+                  taskInitialFacts,
+                  history,
+                  latestScene,
+                  availableTools,
+                  maxOutTokens,
+                  softBudget,
+                  hardBudget,
+                  reasoningVault,
+                  profile,
+                  logicalSessionId,
+                  task,
+                  ToolResultLedger.shared(),
+                  observedScope,
+                  advisoryPlan),
+              model,
+              thinkingMode,
+              thinkingEffort,
+              planningEffort,
+              legacyNative,
+              streaming);
+      if (!prepared.ok()) {
+        if ("CONTEXT_OVER_BUDGET".equals(prepared.errorCode())) {
+          pauseForCapacityLimit(prepared.errorCode(), prepared.pendingReceiptRefs());
+          return;
+        }
+        throw new IllegalStateException(
+            "[" + prepared.errorCode() + "] 思考工具历史不完整，拒绝发送残缺历史");
+      }
+      if (prepared.rebuiltCheckpoint()) {
+        reasoningVault.clearSession(logicalSessionId);
+        logicalSessionId = prepared.sessionId();
+        if (prepared.updatedHistory() != null) {
+          history.clear();
+          history.addAll(prepared.updatedHistory());
+        }
+      }
+      requestSessionId = prepared.sessionId();
+      wireBody = prepared.wireBody();
+      thinkingContract = prepared.thinkingContract();
+    } else {
+      JsonArray messages = ModelContext.build(history, softBudget);
+      messages.add(observation);
+      messages.add(message("system", RuntimeStrategy.instruction() + CommunityTasks.context()));
+      JsonObject body = new JsonObject();
+      body.addProperty("model", Store.config.model);
+      body.add("messages", messages);
+      body.add("tools", availableTools);
+      body.addProperty("tool_choice", "auto");
+      body.addProperty("max_tokens", maxOutTokens);
+      body.addProperty("stream", false);
+      requestSessionId = logicalSessionId;
+      wireBody = ProviderWire.request(profile, body, reasoningVault, requestSessionId);
+      thinkingContract =
+          PlanningPolicy.applyThinking(
+              wireBody,
+              profile,
+              thinkingMode,
+              thinkingEffort,
+              planningEffort,
+              legacyNative,
+              false);
+    }
+
+    final boolean requestedNative =
+        (legacyNative && PlanningPolicy.nativeSupportedProtocol(protocol))
+            || (profile.supportsExplicitThinking()
+                && !"DISABLED".equals(PlanningPolicy.thinkingMode(thinkingMode)));
+    final java.net.URI uri = ProviderWire.endpoint(endpoint, model, protocol);
+    final boolean strictFinish = profile.strictFinishReason();
     final var streamRun = streaming ? StreamProgress.begin(ticket) : null;
     request =
         IO.submit(
             () -> {
               RuntimeStats.add("model_requests");
+              mc().execute(
+                      () -> {
+                        if (observedScope.equals(Store.scope())) {
+                          UsageStats.recordLogicalCall(
+                              Store.data.usageStats, protocol, model, uri.getHost());
+                        }
+                      });
               try {
                 var exchange =
                     ModelRequest.exchange(
@@ -1323,29 +1580,29 @@ public final class Agent {
                                     }),
                         protocol,
                         streaming,
-                        p -> StreamProgress.publish(streamRun, p));
-                mc().execute(
-                        () -> {
-                          if (observedScope.equals(Store.scope())) {
-                            for (var a : exchange.attempts()) {
-                              RuntimeStats.add("model_http_attempts");
-                              UsageStats.add(
-                                  Store.data.usageStats,
-                                  protocol,
-                                  model,
-                                  uri.getHost(),
-                                  a.status(),
-                                  a.latency(),
-                                  a.usage());
-                              Store.data.requests++;
-                              if (a.usage().input() != null)
-                                Store.data.inputTokens += a.usage().input();
-                              if (a.usage().output() != null)
-                                Store.data.outputTokens += a.usage().output();
-                            }
-                            Store.saveSoon();
-                          }
-                        });
+                        p -> StreamProgress.publish(streamRun, p),
+                        attempt ->
+                            mc().execute(
+                                    () -> {
+                                      if (!observedScope.equals(Store.scope())) return;
+                                      RuntimeStats.add("model_http_attempts");
+                                      UsageStats.add(
+                                          Store.data.usageStats,
+                                          protocol,
+                                          model,
+                                          uri.getHost(),
+                                          attempt.status(),
+                                          attempt.latency(),
+                                          attempt.usage(),
+                                          attempt.outcome());
+                                      Store.data.requests++;
+                                      if (attempt.usage().input() != null)
+                                        Store.data.inputTokens += attempt.usage().input();
+                                      if (attempt.usage().output() != null)
+                                        Store.data.outputTokens += attempt.usage().output();
+                                      Store.saveSoon();
+                                    }),
+                        strictFinish);
                 var r = exchange.response();
                 boolean imageAccepted = exchange.usedImage();
                 if (r.statusCode() != 200)
@@ -1362,10 +1619,16 @@ public final class Agent {
                 RuntimeStats.add("model_responses_accepted");
                 if (imageAccepted) RuntimeStats.add("image_responses_accepted");
                 JsonObject response = JsonParser.parseString(r.body()).getAsJsonObject();
-                JsonObject normalized = ProviderWire.response(protocol, response);
+                ProviderWire.ParsedTurn parsed =
+                    ProviderWire.parseResponse(profile, response, thinkingContract);
+                JsonObject normalized = parsed.publicMessage();
                 final boolean visualResponse = imageAccepted;
                 mc().execute(
                         () -> {
+                          if (observedScope.equals(Store.scope())) {
+                            UsageStats.recordProtocolCompleted(
+                                Store.data.usageStats, protocol, model, uri.getHost());
+                          }
                           if (ticket != epoch) return;
                           if (visualResponse
                               && !interfaceKey.isBlank()
@@ -1386,7 +1649,15 @@ public final class Agent {
                                   ? normalized.get("content").getAsString()
                                   : "工具参数已完整接收",
                               true);
-                          acceptResponse(normalized, ticket, streaming);
+                          acceptResponse(
+                              parsed,
+                              profile,
+                              thinkingContract,
+                              requestSessionId,
+                              ticket,
+                              streaming,
+                              announcedSchemas,
+                              installedSnapshot);
                         });
               } catch (Exception e) {
                 mc().execute(
@@ -1405,18 +1676,109 @@ public final class Agent {
             });
   }
 
-  private static void acceptResponse(JsonObject response, long ticket, boolean streamed) {
+  private static void acceptResponse(
+      ProviderWire.ParsedTurn parsed,
+      ProviderCapabilities.Profile profile,
+      PlanningPolicy.ThinkingContract thinkingContract,
+      String requestSessionId,
+      long ticket,
+      boolean streamed,
+      Map<String, JsonObject> announcedSchemas,
+      Set<String> installedMods) {
     if (ticket != epoch) return;
     try {
       busy = false;
-      JsonObject msg = response;
-      history.add(msg.deepCopy());
+      JsonObject msg = parsed.publicMessage().deepCopy();
+      if (profile.replayReasoningInTools() && requestSessionId.equals(logicalSessionId)) {
+        boolean hasTools =
+            msg.has("tool_calls")
+                && msg.get("tool_calls").isJsonArray()
+                && !msg.getAsJsonArray("tool_calls").isEmpty();
+        boolean requireReasoning =
+            hasTools && thinkingContract != null && thinkingContract.requireReasoningOnToolReply();
+        String turnRef =
+            reasoningVault.store(
+                requestSessionId, profile, ticket, parsed.replay(), requireReasoning);
+        msg.addProperty(ReasoningVault.TURN_REF_KEY, turnRef);
+      }
+      history.add(msg);
       if (msg.has("content") && !msg.get("content").isJsonNull()) {
         Companion.log("AI：" + Rules.clean(msg.get("content").getAsString(), 1000));
         if (!streamed) TaskTimeline.add("note", msg.get("content").getAsString(), "模型工作说明，非执行证明");
       }
       if (msg.has("tool_calls") && !msg.getAsJsonArray("tool_calls").isEmpty()) {
         var arr = msg.getAsJsonArray("tool_calls");
+        ToolContractValidator.ValidationResult batchCheck =
+            ToolContractValidator.validateBatch(
+                arr, announcedSchemas, installedMods, profile.deepSeekChat());
+        if (!batchCheck.ok()) {
+          Companion.log(
+              "[P1-1_BATCH_REJECTED:" + batchCheck.errorCode() + "] " + batchCheck.message());
+          for (JsonElement c : arr) {
+            JsonObject cObj = c.getAsJsonObject();
+            String callId = str(cObj, "id", "");
+            var cFn = cObj.has("function") && cObj.get("function").isJsonObject()
+                ? cObj.getAsJsonObject("function")
+                : null;
+            String itemTool = cFn != null ? str(cFn, "name", "") : "";
+            JsonObject rejected = batchCheck.toRejectedReceipt(callId, itemTool);
+            String historyContent =
+                ToolResultSummary.formatToolResultForHistory(
+                    itemTool,
+                    callId,
+                    rejected.toString(),
+                    ToolResultLedger.shared(),
+                    Store.scope(),
+                    logicalSessionId,
+                    profile.deepSeekChat());
+            JsonObject m = message("tool", historyContent);
+            m.addProperty("tool_call_id", callId);
+            history.add(m);
+          }
+          Store.saveSoon();
+          return;
+        }
+        String gateRefusal = firstRefusedCall(arr);
+        if (!gateRefusal.isBlank()) {
+          Companion.log("[C2_BATCH_REFUSED] " + gateRefusal);
+          for (JsonElement c : arr) {
+            JsonObject cObj = c.getAsJsonObject();
+            if (cObj.has("function") && cObj.get("function").isJsonObject()) {
+              JsonObject cFn = cObj.getAsJsonObject("function");
+              JsonObject args = new JsonObject();
+              if (cFn.has("arguments") && cFn.get("arguments").isJsonPrimitive()) {
+                try {
+                  args = JsonParser.parseString(cFn.get("arguments").getAsString()).getAsJsonObject();
+                } catch (RuntimeException ignored) {
+                  args = new JsonObject();
+                }
+              }
+              String refusal = checkCall(cFn, args);
+              if (!refusal.isBlank()) {
+                String callId = str(cObj, "id", "");
+                JsonObject rejected = new JsonObject();
+                rejected.addProperty("source", "pre_dispatch_gate");
+                rejected.addProperty("status", "rejected");
+                rejected.addProperty("message", refusal);
+                rejected.addProperty("replay_safe", false);
+                String historyContent =
+                    ToolResultSummary.formatToolResultForHistory(
+                        str(cFn, "name", ""),
+                        callId,
+                        rejected.toString(),
+                        ToolResultLedger.shared(),
+                        Store.scope(),
+                        logicalSessionId,
+                        profile.deepSeekChat());
+                JsonObject m = message("tool", historyContent);
+                m.addProperty("tool_call_id", callId);
+                history.add(m);
+              }
+            }
+          }
+          Store.saveSoon();
+          return;
+        }
         for (JsonElement c : arr) calls.add(c.getAsJsonObject());
         if (!localConversation
             && !CommunityTasks.recipient().isBlank()
@@ -1432,9 +1794,10 @@ public final class Agent {
             }
           }
           if (!preface.isBlank() && !callsSay && !CommunityTasks.ackSent()) {
+            String safePreface = verifyProgressOrAckOutbound(preface).outboundText();
             Messages.mentionReply(
                 CommunityTasks.recipient(),
-                preface,
+                safePreface,
                 MentionPolicy.ReplyPhase.ACK,
                 CommunityTasks.reportMode(),
                 false,
@@ -1445,17 +1808,18 @@ public final class Agent {
       } else {
         if (msg.has("content") && !msg.get("content").isJsonNull()) {
           String replyText = msg.get("content").getAsString();
+          String outbound = verifyOutboundReport(replyText, false).outboundText();
           if (!localConversation && !CommunityTasks.recipient().isBlank()) {
             Messages.mentionReply(
                 CommunityTasks.recipient(),
-                replyText,
+                outbound,
                 MentionPolicy.ReplyPhase.FINAL,
                 CommunityTasks.reportMode(),
                 CommunityTasks.ackSent(),
                 true);
             CommunityTasks.markNaturalReplySent();
           } else {
-            Messages.reply(replyText);
+            Messages.reply(outbound);
           }
         }
         complete();
@@ -1467,30 +1831,163 @@ public final class Agent {
     }
   }
 
-  private static void process(JsonObject c) {
+  private static void process(Deque<JsonObject> batch, JsonObject c) {
     try {
       JsonObject f = c.getAsJsonObject("function");
       String name = f.get("name").getAsString();
       JsonObject args = JsonParser.parseString(f.get("arguments").getAsString()).getAsJsonObject();
       long t = epoch;
-      activeCallId = str(c, "id", "");
+      String callId = str(c, "id", "");
+      var activeProfile =
+          ProviderCapabilities.resolve(
+              Store.config.apiProtocol,
+              Store.config.endpoint,
+              Store.config.model,
+              Store.config.providerProfile);
+      Collection<LogisticsRecord> existingOrders =
+          Store.data != null && Store.data.logisticsRecords != null
+              ? Store.data.logisticsRecords.values()
+              : List.of();
+      String currentDim =
+          mc().level != null ? mc().level.dimension().location().toString() : "";
+      JsonObject effectiveArgs =
+          "run_order".equals(name)
+              ? ToolDispatchPipeline.resolveEffectiveOrderArgs(
+                  name, args, LogisticsRuntime.defaultDeliveryTarget())
+              : args;
+      ToolDispatchPipeline.DispatchOutcome decision =
+          dispatchPipeline.beforeDispatch(
+              callId,
+              name,
+              effectiveArgs,
+              t,
+              currentDim,
+              lastObservedFingerprint,
+              existingOrders,
+              probe -> resolveCanonicalContainerTarget(probe, currentDim));
+      if (!decision.shouldExecute()) {
+        if (!hasToolResult(callId)) {
+          String payload =
+              ToolResultSummary.formatToolResultForHistory(
+                  name,
+                  callId,
+                  decision.blockedPayload(),
+                  ToolResultLedger.shared(),
+                  Store.scope(),
+                  logicalSessionId,
+                  activeProfile.deepSeekChat());
+          JsonObject m = message("tool", payload);
+          m.addProperty("tool_call_id", callId);
+          history.add(m);
+        }
+        // A refusal before dispatch leaves the world unchanged, so the rest of the batch has no
+        // evidence to act on either. Answer every remaining call instead of running it.
+        stopBatch(name, "未通过派发前检查（" + decision.code() + "），请先核对现状");
+        return;
+      }
+      activeCallId = callId;
       execute(
           name,
-          args,
+          effectiveArgs,
           result -> {
             if (t != epoch) return;
-            if (activeCallId.equals(str(c, "id", ""))) activeCallId = "";
-            if (hasToolResult(c.get("id").getAsString())) return;
+            if (activeCallId.equals(callId)) activeCallId = "";
+            if (hasToolResult(callId)) return;
             if (Rules.actionFailed(result)) VisualAssist.request("execution_failed");
-            JsonObject m = message("tool", result);
-            m.addProperty("tool_call_id", c.get("id").getAsString());
+            String historyContent =
+                ToolResultSummary.formatToolResultForHistory(
+                    name,
+                    callId,
+                    result,
+                    ToolResultLedger.shared(),
+                    Store.scope(),
+                    logicalSessionId,
+                    activeProfile.deepSeekChat());
+            String receiptRef = "";
+            if (historyContent.startsWith("{")) {
+              try {
+                JsonObject hObj = JsonParser.parseString(historyContent).getAsJsonObject();
+                receiptRef = str(hObj, "receipt_ref", "");
+              } catch (Exception ignored) {
+              }
+            }
+            if (!dispatchPipeline.onSettled(
+                callId,
+                t,
+                name,
+                effectiveArgs,
+                currentDim,
+                lastObservedFingerprint,
+                result,
+                receiptRef,
+                probe -> resolveCanonicalContainerTarget(probe, currentDim))) {
+              return;
+            }
+            if (CapabilityCatalog.mutates(name)) {
+              lastChangedEvidence = name + ":" + Rules.clean(LogisticsRecord.displaySummary(result), 140);
+            }
+            JsonObject m = message("tool", historyContent);
+            m.addProperty("tool_call_id", callId);
             history.add(m);
             Companion.log(name + "：" + Rules.clean(result, 600));
+            if (Rules.actionFailed(result)) {
+              // A partial or failed action stops the rest of the batch: the model decides what is
+              // still true before anything else is dispatched.
+              stopBatch(name);
+            }
           });
     } catch (Exception e) {
       Companion.notifyUser("模型工具格式错误，任务暂停");
       complete();
     }
+  }
+
+  private static CompletionVerifier.VerifiedReport verifyOutboundReport(
+      String claimedText, boolean budgetExhausted) {
+    ToolResultLedger.Receipt latestMut = latestSessionMutatingReceipt();
+    LogisticsRecord activeOrder = currentSessionOrder(latestMut);
+    boolean activeRunning =
+        routine != null || Actions.job != null || session != null || production != null;
+    return CompletionVerifier.verify(
+        task,
+        claimedText,
+        budgetExhausted,
+        activeRunning,
+        activeOrder,
+        latestMut,
+        TaskGateway.activeReceipt());
+  }
+
+  private static CompletionVerifier.VerifiedReport verifyProgressOrAckOutbound(String claimedText) {
+    ToolResultLedger.Receipt latestMut = latestSessionMutatingReceipt();
+    LogisticsRecord activeOrder = currentSessionOrder(latestMut);
+    boolean activeRunning =
+        routine != null || Actions.job != null || session != null || production != null;
+    return CompletionVerifier.verifyProgressOrAck(
+        task, claimedText, activeRunning, activeOrder, latestMut, TaskGateway.activeReceipt());
+  }
+
+  private static ToolResultLedger.Receipt latestSessionMutatingReceipt() {
+    ToolResultLedger.Receipt latestMut = null;
+    for (String ref :
+        ToolResultLedger.shared()
+            .summarizeEvidence(Store.scope(), logicalSessionId, List.of())
+            .receiptRefs()) {
+      ToolResultLedger.Receipt r = ToolResultLedger.shared().lookup(Store.scope(), ref);
+      if (r != null && r.mayMutate()) latestMut = r;
+    }
+    return latestMut;
+  }
+
+  private static LogisticsRecord currentSessionOrder(ToolResultLedger.Receipt latestMut) {
+    if (routine instanceof LogisticsTask lt) return lt.record;
+    if (latestMut != null
+        && !latestMut.jobId().isBlank()
+        && Store.data != null
+        && Store.data.logisticsRecords != null) {
+      return Store.data.logisticsRecords.get(latestMut.jobId());
+    }
+    return null;
   }
 
   public static void execute(
@@ -1502,88 +1999,124 @@ public final class Agent {
       String tool, JsonObject args, java.util.function.Consumer<String> callback, Runnable preflight) {
     final java.util.function.Consumer<String> done = ActionTrace.wrap(tool, args, callback);
     if (Rules.WRITE.contains(tool)) DecisionService.invalidate();
-    if (!Rules.TOOLS.contains(tool)) {
-      done.accept("错误：未知工具");
+    JsonObject safeArgs = args == null ? new JsonObject() : args;
+    PreDispatchGate.Verdict verdict = PreDispatchGate.check(tool, safeArgs, liveGateEnv());
+    if (verdict.kind() == PreDispatchGate.Kind.REFUSED) {
+      done.accept(verdict.message());
       return;
     }
-    if (!enabled) {
-      done.accept("失败：AI 没有控制权");
+    if (verdict.kind() == PreDispatchGate.Kind.NEEDS_APPROVAL) {
+      pendingTool = tool;
+      pendingArgs = safeArgs.toString();
+      long t = epoch;
+      approval =
+          () -> {
+            if (t == epoch) perform(tool, safeArgs, done, preflight);
+          };
+      rejection =
+          () -> {
+            if (t == epoch) done.accept("失败：操作审批被拒绝");
+          };
+      state = "等待面板审批：" + tool;
+      Companion.notifyUser(
+          "待审批："
+              + tool
+              + "。打开面板 "
+              + Companion.PANEL.getTranslatedKeyMessage().getString()
+              + " → 权限 → 批准一次。");
       return;
-    }
-    if (HealthRecovery.restricted()
-        && !HealthRecovery.allowed(tool)
-            && !java.util.Set.of("task_cancel", "decision_status", "permission_status")
-            .contains(tool)) {
-      done.accept("失败：[RECOVERY_REQUIRED] 生命恢复中，请先观察、进食或等待恢复。");
-      return;
-    }
-    boolean writeGated =
-        Rules.WRITE.contains(tool)
-            && !("terraform_control".equals(tool)
-                && Set.of("", "status")
-                    .contains(str(args, "action", "status").strip().toLowerCase(Locale.ROOT)));
-    if (writeGated
-        && !Store.config.fullGameControl
-        && !Store.config.permission.equals("FULL")
-        && !(Store.config.permission.equals("ASK")
-            && approvedTask != null
-            && (approvedTask == session || approvedTask == routine)
-            && approvedEpoch == epoch)) {
-      var cfg = Store.config;
-      String familyDenial =
-          PermissionPolicy.denial(
-              tool,
-              new PermissionPolicy.Grants(
-                  cfg.permission,
-                  cfg.allowContainers,
-                  cfg.allowGui,
-                  cfg.allowDrop,
-                  cfg.allowEntityUse));
-      if (!familyDenial.isBlank()) {
-        done.accept(familyDenial);
-        return;
-      }
-      boolean limited = Store.config.permission.equals("LIMITED");
-      if (limited && ControlPolicy.needsInputPermission(tool) && !Store.config.allowInput) {
-        done.accept("失败：有限模式尚未允许通用按键，请在背包与操作页授权");
-        return;
-      }
-      if (limited) {
-        String denial =
-            Rules.limitedDenial(
-                tool, args, Store.config.allowMine, Store.config.allowPlace, Store.config.allowHunt);
-        if (!denial.isEmpty()
-            && !(tool.equals("game_command")
-                && GameCommandPolicy.playerCommand(
-                    str(args, "command", ""), CommandSettings.profile()))) {
-          done.accept(denial);
-          return;
-        }
-      }
-      if (!limited) {
-        pendingTool = tool;
-        pendingArgs = args.toString();
-        long t = epoch;
-        approval =
-            () -> {
-              if (t == epoch) perform(tool, args, done, preflight);
-            };
-        rejection =
-            () -> {
-              if (t == epoch) done.accept("失败：操作审批被拒绝");
-            };
-        state = "等待面板审批：" + tool;
-        Companion.notifyUser(
-            "待审批："
-                + tool
-                + "。打开面板 "
-                + Companion.PANEL.getTranslatedKeyMessage().getString()
-                + " → 权限 → 批准一次。");
-        return;
-      }
     }
     ProgressBoard.action(tool);
-    perform(tool, args, done, preflight);
+    perform(tool, safeArgs, done, preflight);
+  }
+
+  /**
+   * Answers a call's pre-dispatch verdict as receipt text, or an empty string when it may run.
+   *
+   * @param fn the call's function object, holding the tool name and its JSON arguments
+   * @param args the parsed arguments, or an empty object when they did not parse
+   * @return the refusal text, or "" when the gate allows the call
+   */
+  private static String checkCall(JsonObject fn, JsonObject args) {
+    PreDispatchGate.Verdict verdict =
+        PreDispatchGate.check(str(fn, "name", ""), args, liveGateEnv());
+    return verdict.kind() == PreDispatchGate.Kind.REFUSED ? verdict.message() : "";
+  }
+
+  /**
+   * Reads the whole batch before anything in it runs.
+   *
+   * @param calls the tool calls the model asked for in this turn
+   * @return the first refusal in batch order, or "" when every call may run
+   */
+  private static String firstRefusedCall(com.google.gson.JsonArray calls) {
+    for (JsonElement c : calls) {
+      if (!c.isJsonObject()) continue;
+      JsonObject cObj = c.getAsJsonObject();
+      if (!cObj.has("function") || !cObj.get("function").isJsonObject()) continue;
+      JsonObject fn = cObj.getAsJsonObject("function");
+      JsonObject args = new JsonObject();
+      if (fn.has("arguments") && fn.get("arguments").isJsonPrimitive()) {
+        try {
+          args = JsonParser.parseString(fn.get("arguments").getAsString()).getAsJsonObject();
+        } catch (RuntimeException ignored) {
+          // Arguments that do not parse cannot be judged here; the call's own receipt reports it.
+        }
+      }
+      String refusal = checkCall(fn, args);
+      if (!refusal.isBlank()) return str(fn, "name", "") + "：" + refusal;
+    }
+    return "";
+  }
+
+  private static PreDispatchGate.Env liveGateEnv() {
+    if (liveGateEnv == null) {
+      liveGateEnv =
+          new PreDispatchGate.Env() {
+            @Override
+            public boolean enabled() {
+              return Agent.enabled;
+            }
+
+            @Override
+            public boolean recovering() {
+              return HealthRecovery.restricted();
+            }
+
+            @Override
+            public Store.Config config() {
+              return Store.config;
+            }
+
+            @Override
+            public CommandProfile commands() {
+              return CommandSettings.profile();
+            }
+
+            @Override
+            public boolean recoveryAllows(String tool) {
+              return HealthRecovery.allowed(tool);
+            }
+
+            @Override
+            public boolean needsInputPermission(String tool) {
+              return ControlPolicy.needsInputPermission(tool);
+            }
+
+            @Override
+            public boolean playerCommand(String command, CommandProfile profile) {
+              return GameCommandPolicy.playerCommand(command, profile);
+            }
+
+            @Override
+            public boolean askApproved() {
+              return approvedTask != null
+                  && (approvedTask == session || approvedTask == routine)
+                  && approvedEpoch == epoch;
+            }
+          };
+    }
+    return liveGateEnv;
   }
 
   private static void perform(
@@ -1661,8 +2194,9 @@ public final class Agent {
               && Set.of("status", "abort")
                   .contains(str(a, "action", "status").strip().toLowerCase(Locale.ROOT));
       if (requiresClearWorldUi && !scaffoldBypassPrecheck) {
-        if (!mc().player.containerMenu.getCarried().isEmpty())
-          throw new IllegalArgumentException("[CURSOR_OCCUPIED] 鼠标持有物品，请先stow_cursor再开始世界作业");
+        var cursorVerdict = CursorEvidence.current(mc().player.containerMenu.getCarried());
+        if (!cursorVerdict.mayProceed())
+          throw new IllegalArgumentException(CursorAuthority.refusal(cursorVerdict));
         if (mc().screen != null) {
           if (mc().screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) {
             if (!InventorySession.canClose())
@@ -1670,6 +2204,8 @@ public final class Agent {
                   "[SCREEN_BLOCKING] 背包界面已打开且合成栏仍有物品；不会自动关闭，请先清空合成栏或人工关闭。");
             mc().player.closeContainer();
           } else {
+            String redirect = AdapterHint.terminalRedirect(MenuContext.adapterFamily(), tool);
+            if (!redirect.isEmpty()) throw new IllegalArgumentException(redirect);
             throw new IllegalArgumentException(
                 "[SCREEN_BLOCKING] 当前有界面打开（"
                     + mc().screen.getClass().getSimpleName()
@@ -1786,8 +2322,26 @@ public final class Agent {
                         : CommandSettings.details())
                     .toString());
         case "task_submit" -> done.accept(TaskGateway.submit(a).toString());
-        case "task_status", "task_result" ->
-            done.accept(TaskGateway.receipt(SkillCatalog.required(a, "task_id")).toString());
+        case "task_status", "task_result" -> {
+          String tid = SkillCatalog.required(a, "task_id");
+          if (TaskGateway.exists(tid)) {
+            done.accept(TaskGateway.receipt(tid).toString());
+          } else {
+            JsonObject ledgerView =
+                ToolResultLedger.shared()
+                    .receiptView(
+                        Store.scope(),
+                        tid,
+                        number(a, "offset", 0),
+                        number(a, "limit", ToolResultLedger.DEFAULT_PAGE_LIMIT));
+            if (ledgerView != null) {
+              dispatchPipeline.onReceiptQueried(
+                  tid, ToolResultLedger.shared().lookup(Store.scope(), tid));
+            }
+            done.accept(
+                ledgerView != null ? ledgerView.toString() : TaskGateway.receipt(tid).toString());
+          }
+        }
         case "task_cancel" -> {
           String tid = SkillCatalog.required(a, "task_id");
           var route =
@@ -2102,7 +2656,9 @@ public final class Agent {
         }
         case "integration_status" -> done.accept(IntegrationStatus.view().toString());
         case "select_tool_profile" ->
-            done.accept(ToolMenu.use(SkillCatalog.required(a, "profile"), task).toString());
+            done.accept(
+                ToolMenu.use(SkillCatalog.required(a, "profile"), logicalSessionId, task)
+                    .toString());
         case "ae_workflow_state" -> done.accept(AeWorkflowBridge.observe().toString());
         case "ae_pattern_action" -> {
           String operation = SkillCatalog.required(a, "operation");
@@ -2463,9 +3019,27 @@ public final class Agent {
           TaskTimeline.add("note", SkillCatalog.required(a, "message"), "模型工作说明");
           done.accept("工作说明已显示");
         }
-        case "task_timeline" ->
+        case "task_timeline" -> {
+          String ref = str(a, "receipt_ref", "").trim();
+          if (!ref.isEmpty()) {
+            JsonObject ledgerView =
+                ToolResultLedger.shared()
+                    .receiptView(
+                        Store.scope(),
+                        ref,
+                        number(a, "offset", 0),
+                        number(a, "limit", ToolResultLedger.DEFAULT_PAGE_LIMIT));
+            done.accept(
+                ledgerView != null
+                    ? ledgerView.toString()
+                    : ToolResultLedger.shared()
+                        .listReceipts(Store.scope(), number(a, "offset", 0), number(a, "limit", 20))
+                        .toString());
+          } else {
             done.accept(
                 TaskTimeline.view(number(a, "offset", 0), number(a, "limit", 20)).toString());
+          }
+        }
         case "resume_order" -> LogisticsRuntime.resume(SkillCatalog.required(a, "record_id"), done);
         case "write_sign" ->
             done.accept(SignEditor.write(a.has("lines") ? a.getAsJsonArray("lines") : null));
@@ -2945,7 +3519,8 @@ public final class Agent {
           done.accept("已发送");
         }
         case "finish" -> {
-          String summary = str(a, "summary", "任务结束");
+          String rawSummary = str(a, "summary", "任务结束");
+          String summary = verifyOutboundReport(rawSummary, false).outboundText();
           if (!localConversation && !CommunityTasks.recipient().isBlank()) {
             Messages.mentionReply(
                 CommunityTasks.recipient(),
@@ -3157,6 +3732,7 @@ public final class Agent {
   }
 
   private static void say(String text) {
+    String safe = verifyProgressOrAckOutbound(text).outboundText();
     if (!localConversation && !CommunityTasks.recipient().isBlank()) {
       var phase =
           CommunityTasks.ackSent()
@@ -3164,7 +3740,7 @@ public final class Agent {
               : MentionPolicy.ReplyPhase.ACK;
       Messages.mentionReply(
           CommunityTasks.recipient(),
-          text,
+          safe,
           phase,
           CommunityTasks.reportMode(),
           CommunityTasks.ackSent(),
@@ -3172,7 +3748,7 @@ public final class Agent {
       CommunityTasks.markAckSent();
       return;
     }
-    Messages.reply(text);
+    Messages.reply(safe);
   }
 
   /** Isolated zero-tool LLM chat responder for unprivileged GUEST @mentions in API mode. */
@@ -3231,18 +3807,70 @@ public final class Agent {
     final String key = Store.config.apiKey;
     final String protocol = ProviderWire.protocol(Store.config.apiProtocol);
     final String model = Store.config.model;
-    final JsonObject wireBody = ProviderWire.request(protocol, body);
+    final ProviderCapabilities.Profile profile =
+        ProviderCapabilities.resolve(protocol, endpoint, model, Store.config.providerProfile);
+    final JsonObject wireBody = ProviderWire.request(profile, body, null, "");
+    final PlanningPolicy.ThinkingContract guestContract =
+        PlanningPolicy.applyThinking(
+            wireBody,
+            profile,
+            Store.config.thinkingMode,
+            Store.config.thinkingEffort,
+            Store.config.planningEffort,
+            Store.config.nativeReasoning,
+            true);
     final java.net.URI uri = ProviderWire.endpoint(endpoint, model, protocol);
 
+    final String guestWorldScope = Store.scope();
+    final boolean strictGuestFinish = profile.strictFinishReason();
     GUEST_IO.submit(
         () -> {
           try {
+            mc().execute(
+                    () -> {
+                      if (guestWorldScope.equals(Store.scope())) {
+                        UsageStats.recordLogicalCall(
+                            Store.data.usageStats, protocol, model, uri.getHost());
+                      }
+                    });
             var ex =
                 ModelRequest.exchange(
-                    HTTP, uri, key, wireBody, false, () -> {}, protocol, false, p -> {});
+                    HTTP,
+                    uri,
+                    key,
+                    wireBody,
+                    false,
+                    () -> {},
+                    protocol,
+                    false,
+                    p -> {},
+                    attempt ->
+                        mc().execute(
+                                () -> {
+                                  if (!guestWorldScope.equals(Store.scope())) return;
+                                  UsageStats.add(
+                                      Store.data.usageStats,
+                                      protocol,
+                                      model,
+                                      uri.getHost(),
+                                      attempt.status(),
+                                      attempt.latency(),
+                                      attempt.usage(),
+                                      attempt.outcome());
+                                  Store.saveSoon();
+                                }),
+                    strictGuestFinish);
             if (ex.response().statusCode() != 200) return;
             JsonObject raw = JsonParser.parseString(ex.response().body()).getAsJsonObject();
-            JsonObject normalized = ProviderWire.response(protocol, raw);
+            JsonObject normalized =
+                ProviderWire.parseResponse(profile, raw, guestContract).publicMessage();
+            mc().execute(
+                    () -> {
+                      if (guestWorldScope.equals(Store.scope())) {
+                        UsageStats.recordProtocolCompleted(
+                            Store.data.usageStats, protocol, model, uri.getHost());
+                      }
+                    });
             if (!normalized.has("content") || normalized.get("content").isJsonNull()) return;
             String reply = Rules.clean(normalized.get("content").getAsString(), 180).trim();
             if (reply.isBlank() || MentionPolicy.isSlashCommand(reply)) return;
@@ -3312,6 +3940,28 @@ public final class Agent {
 
   public static JsonObject obj(JsonObject o, String key) {
     return o.has(key) && o.get(key).isJsonObject() ? o.getAsJsonObject(key) : new JsonObject();
+  }
+
+  private static String resolveCanonicalContainerTarget(JsonObject args, String currentDim) {
+    if (args == null) return "";
+    String fallbackDest =
+        !args.has("place") && !args.has("object") && !args.has("x") && args.has("destination")
+            ? str(args, "destination", "").trim()
+            : "";
+    if (Store.data == null) return fallbackDest;
+    try {
+      JsonObject probe = args;
+      if (!fallbackDest.isEmpty()) {
+        probe = new JsonObject();
+        probe.addProperty("place", fallbackDest);
+      }
+      var pos = Actions.target(probe);
+      if (pos == null) return fallbackDest;
+      String dim = currentDim == null ? "" : currentDim.trim();
+      return WorldMemory.key(dim, pos.getX(), pos.getY(), pos.getZ());
+    } catch (RuntimeException ignored) {
+      return fallbackDest;
+    }
   }
 
   public static JsonArray schemas() {

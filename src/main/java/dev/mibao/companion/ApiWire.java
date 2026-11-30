@@ -41,25 +41,103 @@ public final class ApiWire {
       throw new IllegalArgumentException("远程API使用HTTPS；本机兼容接口可使用HTTP");
   }
 
+  public static final int MAX_REASONING_CHARS = ReasoningVault.MAX_REASONING_CHARS;
+
+  public record ParsedChat(
+      JsonObject publicMessage, ReasoningVault.ReplayPayload replay, String finishReason) {}
+
+  public static void validateFinish(
+      String finishReason,
+      boolean hasTools,
+      boolean hasContent,
+      boolean hasReasoning,
+      boolean strictFinishReason) {
+    String reason = finishReason == null ? "" : finishReason.trim();
+    if (reason.isEmpty()) {
+      if (strictFinishReason) {
+        throw new IllegalArgumentException("[MISSING_FINISH] 缺少正常结束标记finish_reason，整批未执行工具");
+      }
+      return;
+    }
+    if ("length".equals(reason)) {
+      if (!hasTools && !hasContent && hasReasoning) {
+        throw new IllegalArgumentException(
+            "[OUTPUT_LIMIT] 模型输出预算在思考阶段耗尽(length)，未产生可用正文或工具，整批未执行");
+      }
+      throw new IllegalArgumentException("[OUTPUT_LIMIT] 模型输出达到上限(length)，整批未执行工具");
+    }
+    if ("content_filter".equals(reason)) {
+      throw new IllegalArgumentException("[CONTENT_FILTER] 模型回复被内容过滤，整批未执行工具");
+    }
+    if ("tool_calls".equals(reason)) {
+      if (!hasTools) {
+        throw new IllegalArgumentException("[INCONSISTENT_FINISH] 终态为tool_calls但缺少有效工具调用，整批未执行");
+      }
+      return;
+    }
+    if ("stop".equals(reason)) {
+      if (strictFinishReason && hasTools) {
+        throw new IllegalArgumentException("[INCONSISTENT_FINISH] 终态为stop却返回了工具调用，整批未执行");
+      }
+      return;
+    }
+    throw new IllegalArgumentException(
+        "[ABNORMAL_FINISH:" + Rules.clean(reason, 48) + "] 模型未正常结束，整批未执行工具");
+  }
+
   public static JsonObject message(JsonObject response) {
+    ParsedChat parsed = parseChat(response, false, false);
+    JsonObject out = parsed.publicMessage().deepCopy();
+    if (parsed.replay().reasoningPresent()) {
+      out.addProperty("reasoning_content", parsed.replay().reasoningContent());
+    }
+    return out;
+  }
+
+  public static ParsedChat parseChat(JsonObject response, boolean strictFinishReason) {
+    return parseChat(response, strictFinishReason, false);
+  }
+
+  public static ParsedChat parseChat(
+      JsonObject response, boolean strictFinishReason, boolean requireReasoningOnToolReply) {
     if (response.has("error") && !response.get("error").isJsonNull())
       throw new IllegalArgumentException("提供商返回error字段，未执行工具；请核对接口协议和模型");
     if (!response.has("choices")
         || !response.get("choices").isJsonArray()
         || response.getAsJsonArray("choices").isEmpty())
       throw new IllegalArgumentException("接口未返回Chat Completions choices；请核对协议");
+    JsonObject choice;
     JsonObject msg;
     try {
-      msg =
-          response
-              .getAsJsonArray("choices")
-              .get(0)
-              .getAsJsonObject()
-              .getAsJsonObject("message")
-              .deepCopy();
+      choice = response.getAsJsonArray("choices").get(0).getAsJsonObject();
+      msg = choice.getAsJsonObject("message").deepCopy();
     } catch (Exception e) {
       throw new IllegalArgumentException("接口缺少assistant message");
     }
+    String finishReason = "";
+    if (choice.has("finish_reason") && !choice.get("finish_reason").isJsonNull()) {
+      if (!choice.get("finish_reason").isJsonPrimitive()
+          || !choice.getAsJsonPrimitive("finish_reason").isString()) {
+        throw new IllegalArgumentException("[ABNORMAL_FINISH] finish_reason格式无效，整批未执行工具");
+      }
+      finishReason = choice.get("finish_reason").getAsString();
+    }
+
+    boolean reasoningPresent =
+        msg.has("reasoning_content") && !msg.get("reasoning_content").isJsonNull();
+    String reasoningContent = null;
+    if (reasoningPresent) {
+      if (!msg.get("reasoning_content").isJsonPrimitive()
+          || !msg.getAsJsonPrimitive("reasoning_content").isString()) {
+        throw new IllegalArgumentException("[INVALID_REASONING] 推理字段格式无效，整批未执行");
+      }
+      reasoningContent = msg.get("reasoning_content").getAsString();
+      if (reasoningContent.length() > MAX_REASONING_CHARS) {
+        throw new IllegalArgumentException("[REASONING_OVER_LIMIT] 推理内容超过传输上限，整批未执行工具");
+      }
+    }
+    msg.remove("reasoning_content");
+
     if (msg.has("content") && !msg.get("content").isJsonNull()) {
       var content = msg.get("content");
       if (content.isJsonArray()) {
@@ -81,6 +159,7 @@ public final class ApiWire {
     }
     if (msg.has("tool_calls") && msg.get("tool_calls").isJsonNull()) msg.remove("tool_calls");
     boolean tools = msg.has("tool_calls");
+    var replayCalls = new ArrayList<ReasoningVault.ReplayCall>();
     if (tools) {
       if (!msg.get("tool_calls").isJsonArray() || msg.getAsJsonArray("tool_calls").size() > 16)
         throw new IllegalArgumentException("单轮工具调用须为数组且不超过16项");
@@ -93,12 +172,16 @@ public final class ApiWire {
         if (!"function".equals(string(c, "type")))
           throw new IllegalArgumentException("只支持function工具调用");
         var f = c.getAsJsonObject("function");
-        if (f == null || !Rules.TOOLS.contains(string(f, "name")))
+        String toolName = f == null ? "" : string(f, "name");
+        if (f == null || !Rules.TOOLS.contains(toolName))
           throw new IllegalArgumentException("接口返回未知游戏工具，整批未执行");
-        JsonElement args = f.has("arguments") ? f.get("arguments") : new JsonObject();
+        JsonElement origArgs = f.has("arguments") ? f.get("arguments") : new JsonObject();
+        JsonElement args = origArgs;
         if (args.isJsonNull()) args = new JsonObject();
+        String rawArgs = null;
         if (args.isJsonPrimitive() && args.getAsJsonPrimitive().isString()) {
-          String raw = args.getAsString().trim();
+          rawArgs = args.getAsString();
+          String raw = rawArgs.trim();
           try {
             args = raw.isEmpty() ? new JsonObject() : JsonParser.parseString(raw);
           } catch (Exception e) {
@@ -107,16 +190,29 @@ public final class ApiWire {
         }
         if (!args.isJsonObject() || args.toString().length() > 20000)
           throw new IllegalArgumentException("工具参数必须为有界JSON对象");
-        f.addProperty("arguments", args.toString());
+        String normalizedArgs = args.toString();
+        if (rawArgs == null) rawArgs = normalizedArgs;
+        replayCalls.add(new ReasoningVault.ReplayCall(id, toolName, rawArgs, normalizedArgs));
+        f.addProperty("arguments", normalizedArgs);
       }
       tools = !msg.getAsJsonArray("tool_calls").isEmpty();
     }
-    if (!tools
-        && (!msg.has("content")
-            || msg.get("content").isJsonNull()
-            || msg.get("content").getAsString().isBlank()))
+    boolean hasContent =
+        msg.has("content")
+            && !msg.get("content").isJsonNull()
+            && !msg.get("content").getAsString().isBlank();
+    validateFinish(finishReason, tools, hasContent, reasoningPresent, strictFinishReason);
+    if (requireReasoningOnToolReply && tools && !reasoningPresent) {
+      throw new IllegalArgumentException(
+          "[MISSING_REASONING_CONTENT] 思考模式下返回工具调用但缺少reasoning_content，整批未执行工具");
+    }
+    if (!tools && !hasContent)
       throw new IllegalArgumentException("接口没有返回可用文本或工具调用；推理内容不能作为执行结果");
-    return msg;
+    return new ParsedChat(
+        msg,
+        new ReasoningVault.ReplayPayload(
+            reasoningPresent, reasoningContent, List.copyOf(replayCalls)),
+        finishReason);
   }
 
   private static String string(JsonObject o, String key) {

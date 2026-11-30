@@ -29,7 +29,7 @@ class ExplorationToolPolicyTest {
     assertTrue(names(ToolMenu.select(ToolSchemas.all(), "探路再回来", Set.of())).containsAll(MAP));
     assertTrue(names(ToolMenu.select(ToolSchemas.all(), "搬运", Set.of())).containsAll(MAP));
     var farming = names(ToolMenu.select(ToolSchemas.all(), "种植和收割", Set.of()));
-    assertTrue(farming.size() <= 36);
+    assertTrue(farming.size() <= 38);
     assertTrue(java.util.Collections.disjoint(farming, MAP));
   }
 

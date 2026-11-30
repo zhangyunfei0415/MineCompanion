@@ -55,5 +55,17 @@ class ArrivalReceiptTest {
     var stance = ArrivalReceipt.stance(3, false, 196, 0, 0, 0, 0, 196, 0, 0, null, null, null, 0);
     assertTrue(stance.get("nearest") instanceof JsonNull);
     assertFalse(stance.get("exact_stance").getAsBoolean());
+    assertEquals(0, stance.get("side_hit_cells").getAsInt());
+    assertFalse(stance.get("side_hit_used").getAsBoolean());
+  }
+
+  @Test
+  void sideFaceFallbackIsVisibleInTheCandidateReport() {
+    var stance =
+        ArrivalReceipt.stance(3, false, 392, 28, 0, 0, 0, 300, 0, 0, -667, 21, -831, 3.15, 6, true);
+    assertEquals(392, stance.get("scanned").getAsInt());
+    assertEquals(6, stance.get("side_hit_cells").getAsInt());
+    assertTrue(stance.get("side_hit_used").getAsBoolean());
+    assertEquals(3.15, stance.getAsJsonObject("nearest").get("distance").getAsDouble(), 1e-9);
   }
 }

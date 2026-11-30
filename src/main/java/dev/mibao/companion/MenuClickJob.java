@@ -173,6 +173,7 @@ public final class MenuClickJob extends Actions.Job {
               : same
                   ? (type == ClickType.QUICK_MOVE
                       ? "部分完成：[QUICK_MOVE_NO_EFFECT] 服务器确认快捷转移未生效（目标模组容器可能未实现 Shift 转移），建议改用 deposit/fetch 或普通 PICKUP 点击。"
+                          + AdapterHint.sentence(MenuContext.adapterFamily())
                       : "部分完成：服务器确认槽位没有变化，请检查物品、槽位条件或机器适配。")
                   : observed
                       ? "成功：已取得服务器同步，目标槽或鼠标确有变化；异步结果不同于预测，须重新观察实际数量，不代表生产已完成。"
@@ -216,9 +217,9 @@ public final class MenuClickJob extends Actions.Job {
         finish("失败：[MENU_UNCONFIRMED] 菜单尚无稳定服务器快照，请等候再观察。");
         return;
       }
-      stowTarget = stowTargetSlot(m, carried);
+      stowTarget = stowPlan(m, carried).slot();
       if (stowTarget < 0) {
-        finish("失败：[INVENTORY_FULL] 鼠标持有物品且没有可完整接收的玩家槽；未丢弃，请先腾出背包空位或手动 stow_cursor。");
+        finish("失败：" + StowLadder.receipt(StowLadder.report(0, false, false, StowLadder.BLOCKED, ""), -1));
         return;
       }
       stowBefore = MenuContext.revision();
@@ -247,8 +248,37 @@ public final class MenuClickJob extends Actions.Job {
 
   /** First player slot that can take the whole cursor stack, preferring a mergeable slot. */
   static int stowTargetSlot(AbstractContainerMenu menu, ItemStack carried) {
+    return stowPlan(menu, carried).slot();
+  }
+
+  /**
+   * Picks where to put the held stack, preferring a slot that takes all of it.
+   *
+   * <p>When no slot can take the whole stack the largest partial merge is still progress: a vanilla
+   * left click moves as much as fits and leaves the rest on the cursor, so a retry finishes rather
+   * than repeating the same refusal.
+   *
+   * @param menu the open container menu
+   * @param carried the held stack
+   * @return the chosen option; {@code slot() < 0} means nothing can receive the item
+   */
+  static StowLadder.Option stowPlan(AbstractContainerMenu menu, ItemStack carried) {
+    var options = stowOptions(menu, carried);
+    var whole = StowLadder.choose(options, carried.getCount(), false);
+    return whole.slot() >= 0 ? whole : StowLadder.bestEffort(options, false);
+  }
+
+  /**
+   * Player slots that can accept part of the cursor stack, merge targets first.
+   *
+   * @param menu the open container menu
+   * @param carried the held stack
+   * @return candidates in ladder order; empty when no player slot may receive the item
+   */
+  static List<StowLadder.Option> stowOptions(AbstractContainerMenu menu, ItemStack carried) {
     var inventory = Minecraft.getInstance().player.getInventory();
-    int empty = -1;
+    var merges = new ArrayList<StowLadder.Option>();
+    var empties = new ArrayList<StowLadder.Option>();
     for (int i = 0; i < menu.slots.size(); i++) {
       var s = menu.getSlot(i);
       if (s.container != inventory
@@ -257,14 +287,16 @@ public final class MenuClickJob extends Actions.Job {
           || !s.mayPlace(carried)) continue;
       ItemStack existing = s.getItem();
       if (existing.isEmpty()) {
-        if (empty < 0) empty = i;
-      } else if (ItemStack.isSameItemSameTags(existing, carried)
-          && existing.getCount() + carried.getCount() <= existing.getMaxStackSize()) {
-        return i;
+        empties.add(new StowLadder.Option(StowLadder.EMPTY_SLOT, i, s.getMaxStackSize(carried)));
+      } else if (ItemStack.isSameItemSameTags(existing, carried)) {
+        int room = s.getMaxStackSize(carried) - existing.getCount();
+        if (room > 0) merges.add(new StowLadder.Option(StowLadder.MERGE, i, room));
       }
     }
-    return empty;
+    merges.addAll(empties);
+    return merges;
   }
+
 
   @Override
   String interrupted() {

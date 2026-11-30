@@ -306,6 +306,16 @@ public final class MenuContext {
         : "unclassified";
   }
 
+  /**
+   * Storage-mod family of the menu currently open, for redirecting generic tool failures.
+   *
+   * @return {@link AdapterHint#AE2}, {@link AdapterHint#REFINED_STORAGE}, or an empty string
+   */
+  public static String adapterFamily() {
+    var player = Minecraft.getInstance().player;
+    return player == null ? "" : AdapterHint.familyFor(player.containerMenu.getClass().getName());
+  }
+
   public static long capture(int offset, int limit) {
     var m = Minecraft.getInstance().player.containerMenu;
     Map<Integer, ItemStack> slots = new HashMap<>();

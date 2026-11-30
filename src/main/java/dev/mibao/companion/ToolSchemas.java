@@ -6,7 +6,13 @@ import com.google.gson.*;
  * Pure tool descriptions, shared by API/Harness and checked against the actual dispatch allowlist.
  */
 public final class ToolSchemas {
+  private static final JsonArray BASE_ALL = buildAll();
+
   public static JsonArray all() {
+    return BASE_ALL.deepCopy();
+  }
+
+  private static JsonArray buildAll() {
     JsonArray out = new JsonArray();
     schema(out, "follow_targets", "观察其他玩家。仅已追踪玩家有位置", "");
     schema(out, "explore_mark", "登记当前位置、指定可见XYZ或重命名当前维度已有node_id。kind=entry/safe_point/junction/stairs/work_face/hazard；坐标必须成组", "node_id:s,x:i,y:i,z:i,kind:s,name:s");
@@ -129,8 +135,8 @@ public final class ToolSchemas {
           name,
           name.equals("task_cancel")
               ? "取消当前任务并释放执行占用，保留连接及原有暂停；旧任务不影响新任务"
-              : "按本世界task_id查原任务回执/阶段；重启后未知任务不重放",
-          "task_id:s!");
+              : "按本世界task_id或账本回执引用(rcpt_*)查原任务/工具完整回执与分页详情；重启后未知任务不重放",
+          name.equals("task_cancel") ? "task_id:s!" : "task_id:s!,offset:i,limit:i");
     schema(out, "observe_compact", "短现场：当前目标/阶段/背包指纹/菜单摘要；完整NBT和槽位按需读取", " ".strip());
     schema(
         out,
@@ -283,7 +289,11 @@ public final class ToolSchemas {
         "attack_block",
         "break_block的同义入口，仍按拆除策略和权限核验；drop_policy=allow_ground默认允许满包拆除后留地，require_capacity要求容量；未知掉落不猜数量",
         "object:s,place:s,x:i,y:i,z:i,confirm:b,max_radius:i,drop_policy:s,allow_fluid_neighbor:b");
-    schema(out, "task_timeline", "只读当前世界任务过程摘要，分页；模型说明与工具事实分开", "offset:i,limit:i");
+    schema(
+        out,
+        "task_timeline",
+        "只读当前世界任务过程摘要或按receipt_ref查工具回执，分页；模型说明与工具事实分开",
+        "offset:i,limit:i,receipt_ref:s");
     schema(out, "report_progress", "公开工作说明或方案调整，一两句；不代替执行结果", "message:s!");
     schema(out, "resume_order", "明确请求续做历史统一委托；先复核剩余目标，不重放旧点击", "record_id:s!");
     var sign = schema(out, "write_sign", "向当前告示牌编辑器提交1..4行文字，缺行补空，正常玩家界面；持久化须重新观察确认", "");
@@ -1025,6 +1035,166 @@ public final class ToolSchemas {
         "查询或控制地形工程：action=status(只读查询，可省job_id) | pause/resume/abort(需job_id)；忙碌时仅status/pause/abort可用，resume需空闲且重验现场与权限",
         "action:s!,job_id:s");
     return out;
+  }
+
+  /**
+   * Returns a fresh read-only schema snapshot with tightened DeepSeek parameter contracts on the
+   * 10 high-frequency / error-prone tools, leaving BASE_ALL untouched for generic compatibility.
+   */
+  public static JsonArray deepSeekContractView(JsonArray tools) {
+    JsonArray out = new JsonArray();
+    if (tools == null) return out;
+    for (JsonElement el : tools) {
+      JsonObject copy = el.getAsJsonObject().deepCopy();
+      JsonObject fn = copy.getAsJsonObject("function");
+      if (fn != null && fn.has("name") && fn.get("name").isJsonPrimitive()) {
+        applyDeepSeekContract(fn.get("name").getAsString(), fn);
+      }
+      out.add(copy);
+    }
+    return out;
+  }
+
+  private static void applyDeepSeekContract(String name, JsonObject fn) {
+    JsonObject params = fn.getAsJsonObject("parameters");
+    if (params == null) return;
+    JsonObject props = params.getAsJsonObject("properties");
+    if (props == null) return;
+    switch (name) {
+      case "observe_compact" -> params.addProperty("additionalProperties", false);
+      case "fetch", "deposit" -> {
+        params.addProperty("additionalProperties", false);
+        propStringDesc(
+            props,
+            "place",
+            "已记住地点名，与 object 二选一；优先使用 scan_world/query_world 返回的 object");
+        propStringDesc(props, "object", "场景对象ID（由 query_world/scan_world 返回），与 place 二选一");
+        propStringDesc(
+            props,
+            "item",
+            "目标物品注册ID或完整NBT指纹（例如 minecraft:iron_ingot 或 *）");
+        propIntRange(props, "count", 1, 2304, "搬运物品总数量（1..2304，非组数）");
+      }
+      case "run_order" -> {
+        params.addProperty("additionalProperties", false);
+        propEnum(
+            props,
+            "kind",
+            java.util.List.of("supply", "craft", "smelt", "deliver", "stock"),
+            "委托类型：默认 supply；smelt 必须同时传 input；supply/stock 必须传 source；source 与 destination 不能相同");
+        propStringDesc(props, "item", "目标产物注册ID（如 minecraft:iron_ingot）");
+        propStringDesc(props, "input", "熔炼原料注册ID（仅 kind=smelt 必填，如 minecraft:raw_iron）");
+        propIntRange(props, "count", 1, 256, "数量：supply/craft/smelt/deliver 为 1..64，stock 为 1..256（默认 32）");
+        propIntRange(props, "low", 0, 256, "库存补货阈值（0..count，默认 0，stock 模式默认等于 count）");
+      }
+      case "task_result", "task_status" -> {
+        params.addProperty("additionalProperties", false);
+        propStringDesc(props, "task_id", "本世界任务ID或账本回执引用(rcpt_*)");
+        propIntRange(props, "offset", 0, Integer.MAX_VALUE, "分页字符偏移（>=0，默认 0）");
+        propIntRange(props, "limit", 64, 4000, "每页最大字符数（64..4000，默认 800）");
+      }
+      case "mine_expedition" -> {
+        params.addProperty("additionalProperties", false);
+        propIntRange(props, "count", 1, 4096, "目标计数：goal=blocks 为方块数，goal=items 为新增产物数，goal=deliver 为交付数");
+        propIntRange(props, "radius", 2, 32, "水平采掘半径 2..32");
+        propIntRange(props, "vertical_range", 1, 64, "垂直范围 1..64");
+        propIntRange(props, "max_blocks", 1, 4096, "最大方块预算 1..4096");
+        propIntRange(props, "seconds", 30, 7200, "时间上限 30..7200 秒");
+        propIntRange(props, "min_durability", 1, 2000, "最低保留工具耐久 1..2000");
+        propIntRange(props, "free_slots", 0, 36, "保留背包空槽 0..36");
+      }
+      case "go_to" -> {
+        params.addProperty("additionalProperties", false);
+        propStringDesc(props, "place", "已记住地点名（与 object 或 x+z 三选一）");
+        propStringDesc(props, "object", "场景对象ID（与 place 或 x+z 三选一）");
+        propIntRange(props, "x", -30_000_000, 30_000_000, "目标整数 X（需与 z 成对）");
+        propIntRange(props, "y", -64, 320, "可选高度 Y（省略则自动探测支撑面）");
+        propIntRange(props, "z", -30_000_000, 30_000_000, "目标整数 Z（需与 x 成对）");
+      }
+      case "click_slot" -> {
+        params.addProperty("additionalProperties", false);
+        if (params.has("required") && params.get("required").isJsonArray()) {
+          JsonArray filteredReq = new JsonArray();
+          for (JsonElement reqEl : params.getAsJsonArray("required")) {
+            if (!"view_id".equals(reqEl.getAsString())) {
+              filteredReq.add(reqEl);
+            }
+          }
+          params.add("required", filteredReq);
+        }
+        propIntRange(props, "slot", 0, 256, "容器槽位索引（>=0）");
+        propIntRange(props, "menu_id", 0, Integer.MAX_VALUE, "来自最新 inspect_menu/inspect_gui 的 menu_id");
+        propIntRange(props, "menu_state_id", 0, Integer.MAX_VALUE, "来自最新 inspect_menu 的 menu_state_id");
+        propIntRange(props, "view_id", 0, Integer.MAX_VALUE, "最新视图编号(与 gui_view 同源，一次观察仅一次有效)");
+        if (!props.has("gui_view")) {
+          var gv = new JsonObject();
+          gv.addProperty("type", "integer");
+          props.add("gui_view", gv);
+        }
+        propIntRange(props, "gui_view", 0, Integer.MAX_VALUE, "inspect_gui 视图编号（与 view_id 等效）");
+        propIntRange(props, "button", 0, 1, "鼠标键：0=左键（默认），1=右键");
+        propEnum(
+            props,
+            "type",
+            java.util.List.of("PICKUP", "QUICK_MOVE", "SWAP"),
+            "点击类型（默认 PICKUP）");
+      }
+      case "gui_put_role" -> {
+        params.addProperty("additionalProperties", false);
+        propStringDesc(props, "item", "待放入物品注册ID（如 minecraft:raw_iron）");
+        propIntRange(props, "count", 1, 64, "放入数量（1..64）");
+        propIntRange(props, "slot_index", 0, 256, "指定角色内多槽时的偏移（>=0）");
+      }
+      case "gui_take_role" -> {
+        params.addProperty("additionalProperties", false);
+        propIntRange(props, "min_count", 1, 2304, "期待取出的最少数量（>=1）");
+        propIntRange(props, "slot_index", 0, 256, "指定角色内多槽时的偏移（>=0）");
+      }
+      case "select_tool_profile" -> {
+        params.addProperty("additionalProperties", false);
+        propEnum(
+            props,
+            "profile",
+            java.util.List.of(
+                "auto",
+                "follow",
+                "logistics",
+                "farming",
+                "production",
+                "construction",
+                "gathering",
+                "combat",
+                "gui",
+                "commands",
+                "all"),
+            "目标工具组名；仅影响本任务后续请求");
+      }
+      default -> {}
+    }
+  }
+
+  private static void propStringDesc(JsonObject props, String key, String desc) {
+    if (props.has(key) && props.get(key).isJsonObject()) {
+      props.getAsJsonObject(key).addProperty("description", desc);
+    }
+  }
+
+  private static void propIntRange(JsonObject props, String key, long min, long max, String desc) {
+    if (props.has(key) && props.get(key).isJsonObject()) {
+      JsonObject p = props.getAsJsonObject(key);
+      p.addProperty("minimum", min);
+      if (max < Integer.MAX_VALUE) p.addProperty("maximum", max);
+      p.addProperty("description", desc);
+    }
+  }
+
+  private static void propEnum(
+      JsonObject props, String key, java.util.List<String> values, String desc) {
+    if (props.has(key) && props.get(key).isJsonObject()) {
+      JsonObject p = props.getAsJsonObject(key);
+      p.add("enum", new com.google.gson.Gson().toJsonTree(values));
+      p.addProperty("description", desc);
+    }
   }
 
   private static JsonObject schema(JsonArray list, String name, String description, String fields) {

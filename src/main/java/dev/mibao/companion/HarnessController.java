@@ -740,9 +740,11 @@ public final class HarnessController {
   private static JsonObject publicReceipt(JsonObject r) {
     var o = r.deepCopy();
     o.remove("signature");
+    o.add("budget", session.budgetNote());
     if (o.has("state") && o.get("state").getAsString().equals("blocked") && o.has("result"))
       o.add("advice", FailureAdvice.json(o.get("result").getAsString()));
-    return ReasonCodes.enrich(o);
+    return ReasonCodes.enrich(o, MenuContext.adapterFamily());
+
   }
 
   private static JsonObject ok(String text) {

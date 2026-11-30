@@ -60,13 +60,106 @@ public final class ProviderWire {
     };
   }
 
+  public record ParsedTurn(
+      JsonObject publicMessage, ReasoningVault.ReplayPayload replay, String finishReason) {}
+
   public static JsonObject request(String protocol, JsonObject canonical) {
     return switch (protocol(protocol)) {
       case "RESPONSES" -> responsesRequest(canonical);
       case "ANTHROPIC" -> anthropicRequest(canonical);
       case "GEMINI" -> geminiRequest(canonical);
-      default -> canonical.deepCopy();
+      default -> sanitizeChatCopy(canonical);
     };
+  }
+
+  public static JsonObject request(
+      ProviderCapabilities.Profile profile,
+      JsonObject canonical,
+      ReasoningVault vault,
+      String sessionId) {
+    if (profile == null) return request("CHAT", canonical);
+    if (!"CHAT".equals(profile.protocol())) {
+      return request(profile.protocol(), canonical);
+    }
+    JsonObject out = sanitizeChatCopy(canonical);
+    boolean hasTools =
+        out.has("tools")
+            && out.get("tools").isJsonArray()
+            && !out.getAsJsonArray("tools").isEmpty();
+    JsonArray rawMessages =
+        canonical != null && canonical.has("messages") && canonical.get("messages").isJsonArray()
+            ? canonical.getAsJsonArray("messages")
+            : new JsonArray();
+    if (vault != null && profile.replayReasoningInTools() && hasTools) {
+      var report = vault.verifyHistory(sessionId, profile, rawMessages, true);
+      if (report.status() != ReasoningVault.IntegrityStatus.OK) {
+        throw new IllegalStateException(
+            "[" + report.reasonCode() + "] 思考工具历史不完整，拒绝发送残缺历史");
+      }
+    }
+    if (!out.has("messages") || !out.get("messages").isJsonArray()) return out;
+    JsonArray outMessages = out.getAsJsonArray("messages");
+    for (int i = 0; i < outMessages.size(); i++) {
+      if (!outMessages.get(i).isJsonObject()) continue;
+      JsonObject m = outMessages.get(i).getAsJsonObject();
+      String turnRef =
+          i < rawMessages.size() && rawMessages.get(i).isJsonObject()
+              ? str(rawMessages.get(i).getAsJsonObject(), ReasoningVault.TURN_REF_KEY)
+              : "";
+      if (!"assistant".equals(str(m, "role"))) continue;
+      m.remove("reasoning_content");
+      if (profile.replayReasoningInTools() && hasTools && vault != null && !turnRef.isBlank()) {
+        ReasoningVault.Entry entry = vault.lookup(sessionId, profile, turnRef);
+        if (entry != null) {
+          applyReplayPayload(m, entry.payload());
+        }
+      }
+    }
+    return out;
+  }
+
+  private static JsonObject sanitizeChatCopy(JsonObject canonical) {
+    JsonObject out = canonical == null ? new JsonObject() : canonical.deepCopy();
+    if (out.has("messages") && out.get("messages").isJsonArray()) {
+      for (var el : out.getAsJsonArray("messages")) {
+        if (!el.isJsonObject()) continue;
+        JsonObject m = el.getAsJsonObject();
+        m.remove(ReasoningVault.TURN_REF_KEY);
+        m.remove("_native_output");
+        m.remove("_native_blocks");
+        m.remove("_native_content");
+        if ("assistant".equals(str(m, "role"))) {
+          m.remove("reasoning_content");
+        }
+      }
+    }
+    return out;
+  }
+
+  private static void applyReplayPayload(
+      JsonObject assistantMsg, ReasoningVault.ReplayPayload payload) {
+    if (payload.reasoningPresent()) {
+      assistantMsg.addProperty("reasoning_content", payload.reasoningContent());
+    }
+    if (payload.calls() != null
+        && !payload.calls().isEmpty()
+        && assistantMsg.has("tool_calls")
+        && assistantMsg.get("tool_calls").isJsonArray()) {
+      Map<String, ReasoningVault.ReplayCall> byId = new HashMap<>();
+      for (var rc : payload.calls()) {
+        byId.put(rc.id(), rc);
+      }
+      for (var el : assistantMsg.getAsJsonArray("tool_calls")) {
+        if (!el.isJsonObject()) continue;
+        JsonObject c = el.getAsJsonObject();
+        ReasoningVault.ReplayCall rc = byId.get(str(c, "id"));
+        if (rc != null && c.has("function") && c.get("function").isJsonObject()) {
+          JsonObject fn = c.getAsJsonObject("function");
+          fn.addProperty("name", rc.name());
+          fn.addProperty("arguments", rc.rawArguments());
+        }
+      }
+    }
   }
 
   private static JsonObject base(JsonObject c) {
@@ -320,6 +413,38 @@ public final class ProviderWire {
     tools.add(tool);
     o.add("tools", tools);
     return o;
+  }
+
+  public static ParsedTurn parseResponse(
+      ProviderCapabilities.Profile profile, JsonObject response) {
+    return parseResponse(profile, response, null);
+  }
+
+  public static ParsedTurn parseResponse(
+      ProviderCapabilities.Profile profile,
+      JsonObject response,
+      PlanningPolicy.ThinkingContract thinkingContract) {
+    String proto = profile == null ? "CHAT" : profile.protocol();
+    if ("CHAT".equals(proto)) {
+      boolean strictFinish = profile != null && profile.strictFinishReason();
+      boolean requireReasoning =
+          thinkingContract != null && thinkingContract.requireReasoningOnToolReply();
+      var parsed = ApiWire.parseChat(response, strictFinish, requireReasoning);
+      return new ParsedTurn(parsed.publicMessage(), parsed.replay(), parsed.finishReason());
+    }
+    JsonObject publicMsg = response(proto, response);
+    String finish = "";
+    if ("RESPONSES".equals(proto)) {
+      finish = str(response, "status");
+    } else if ("ANTHROPIC".equals(proto)) {
+      finish = str(response, "stop_reason");
+    } else if ("GEMINI".equals(proto)
+        && response.has("candidates")
+        && response.get("candidates").isJsonArray()
+        && !response.getAsJsonArray("candidates").isEmpty()) {
+      finish = str(response.getAsJsonArray("candidates").get(0).getAsJsonObject(), "finishReason");
+    }
+    return new ParsedTurn(publicMsg, new ReasoningVault.ReplayPayload(false, null, List.of()), finish);
   }
 
   public static JsonObject response(String protocol, JsonObject response) {

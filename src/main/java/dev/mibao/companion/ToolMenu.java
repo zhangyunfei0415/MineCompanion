@@ -1,10 +1,13 @@
 package dev.mibao.companion;
 
 import com.google.gson.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 
 /** Task-sized API menus. Changing a menu never changes permissions or Harness capabilities. */
 public final class ToolMenu {
+  public record MenuMetrics(String profile, int toolCount, int serializedBytes, String signature) {}
   private static final Set<String> COMMON =
       Set.of(
           "decision_select",
@@ -21,6 +24,7 @@ public final class ToolMenu {
           "task_cancel",
           "report_plan",
           "report_progress",
+          "run_order",
           "finish",
           "say",
           "go_to",
@@ -52,6 +56,9 @@ public final class ToolMenu {
                   "inventory_memory",
                   "organize_inventory",
                   "restock",
+                  "run_order",
+                  "logistics_status",
+                  "resume_order",
                   "transport",
                   "fetch",
                   "deposit",
@@ -114,6 +121,9 @@ public final class ToolMenu {
                   "ae_craft_plan",
                   "ae_craft_confirm",
                   "auto_action",
+                  "run_order",
+                  "logistics_status",
+                  "resume_order",
                   "policy_whitelist",
                   "resync_inventory"),
           "construction",
@@ -233,10 +243,33 @@ public final class ToolMenu {
                   "inventory_memory",
                   "inspect_client"));
   private static String override = "", overrideTask = "";
+  private static final int MAX_INSTANCE_OVERRIDES = 64;
+  /**
+   * Access-ordered LRU of per-task-instance profile overrides. Ordering matters: the eviction victim
+   * must be the least recently used task, which an unordered map cannot express.
+   */
+  private static final Map<String, String> INSTANCE_OVERRIDES =
+      Collections.synchronizedMap(
+          new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+              return size() > MAX_INSTANCE_OVERRIDES;
+            }
+          });
 
   public static String profile(String task) {
+    return profile("", task);
+  }
+
+  public static String profile(String taskInstanceId, String task) {
     String text = (task == null ? "" : task).toLowerCase(Locale.ROOT);
-    if (!override.isBlank() && overrideTask.equals(text)) return override;
+    if (taskInstanceId != null && !taskInstanceId.isBlank()) {
+      String inst = INSTANCE_OVERRIDES.get(taskInstanceId);
+      if (inst != null && !inst.isBlank()) return inst;
+    }
+    if (!override.isBlank() && overrideTask.equals(text)) {
+      return override;
+    }
     if (text.matches("(?s).*(跟随|陪伴|跟着|守护|值守|驻守|护卫|陪同|带我回|领路回|带路回|带玩家回|一起去下界|一起去末地).*")) return "follow";
     if (text.matches("(?s).*(探路|开图|漫游|回程|岔口|迷宫|后室|工作面|探索地图|记住.{0,8}入口|explor).*"))
       return "gathering";
@@ -245,9 +278,10 @@ public final class ToolMenu {
       return "gathering";
     if (text.matches("(?s).*(指令|创造|/give|/home|传送).*")) return "commands";
     if (text.matches("(?s).*(任务书|gui|界面|按钮|tooltip).*")) return "gui";
-    if (text.matches("(?s).*(ae|rs|样板|配方|合成|做饭|烹饪|生产|熔炼|酿造|抗火药水|治疗药水|机器|附魔|铁砧|改名|修理|记忆包|本地化|适配).*"))
-      return "production";
+    if (text.matches("(?s).*(整平|平地|填平|区域填充|水田开荒|terraform).*")) return "construction";
     if (text.matches("(?s).*(平台|搭建|建造|蓝图|litematic|schematic|回滚|撤销|恢复方块|桥|照明|火把).*")) return "construction";
+    if (text.matches("(?s).*(ae|rs|样板|配方|合成|制作|做饭|烹饪|生产|熔炼|酿造|抗火药水|治疗药水|机器|附魔|铁砧|改名|修理|记忆包|本地化|适配).*"))
+      return "production";
     if (text.matches("(?s).*(农|种|收割|骨粉|田|作物|甘蔗|竹子|仙人掌|南瓜|西瓜).*")) return "farming";
     if (text.matches("(?s).*(战斗|攻击|防身|怪).*")) return "combat";
     if (text.matches("(?s).*(采|挖|矿|砍|木|拾取|收集|钓鱼|fishing).*")) return "gathering";
@@ -255,33 +289,105 @@ public final class ToolMenu {
   }
 
   public static JsonObject use(String requested, String task) {
+    return use(requested, "", task);
+  }
+
+  public static JsonObject use(String requested, String taskInstanceId, String task) {
     if (!requested.equals("all") && !requested.equals("auto") && !PROFILES.containsKey(requested))
       throw new IllegalArgumentException(
           "[INVALID_ARGUMENT]"
               + " profile=auto/follow/logistics/farming/production/construction/gathering/combat/gui/commands/all");
-    override = requested.equals("auto") ? "" : requested;
-    overrideTask = (task == null ? "" : task).toLowerCase(Locale.ROOT);
+    String previous = profile(taskInstanceId, task);
+    if (taskInstanceId != null && !taskInstanceId.isBlank()) {
+      if (requested.equals("auto")) {
+        INSTANCE_OVERRIDES.remove(taskInstanceId);
+      } else {
+        INSTANCE_OVERRIDES.put(taskInstanceId, requested);
+      }
+    } else {
+      override = requested.equals("auto") ? "" : requested;
+      overrideTask = (task == null ? "" : task).toLowerCase(Locale.ROOT);
+    }
     var out = new JsonObject();
-    out.addProperty("profile", profile(task));
-    out.addProperty("rule", "下一次模型请求切换工具说明；完整Harness不变，权限不变；新任务按目标选择");
+    String resolved = profile(taskInstanceId, task);
+    out.addProperty("profile", resolved);
+    out.addProperty("previous_profile", previous);
+    out.addProperty("changed", !previous.equals(resolved));
+    if (taskInstanceId != null && !taskInstanceId.isBlank()) {
+      out.addProperty("task_instance_id", taskInstanceId);
+    }
+    out.addProperty("rule", "下一次模型请求切换工具说明；完整Harness不变，权限不变；不同任务实例隔离");
     return out;
   }
 
+  public static void clearTaskOverride(String taskInstanceId) {
+    if (taskInstanceId != null && !taskInstanceId.isBlank()) {
+      INSTANCE_OVERRIDES.remove(taskInstanceId);
+    }
+  }
+
   public static JsonArray select(JsonArray all, String task, Set<String> installed) {
-    String profile = profile(task);
+    return select(all, "", task, installed, false);
+  }
+
+  public static JsonArray select(
+      JsonArray all,
+      String taskInstanceId,
+      String task,
+      Set<String> installed,
+      boolean deepSeekContractView) {
+    String profile = profile(taskInstanceId, task);
     var allowed = PROFILES.getOrDefault(profile, Set.of());
     boolean columnCrops = profile.equals("farming") && task != null
         && task.matches("(?is).*(甘蔗|竹子|仙人掌|南瓜|西瓜|非耕地|sugar_cane|bamboo|cactus|pumpkin|melon).*");
+    Set<String> safeInstalled = installed == null ? Set.of() : installed;
     var out = new JsonArray();
     for (var el : all) {
       String tool = el.getAsJsonObject().getAsJsonObject("function").get("name").getAsString();
       if (!profile.equals("all") && !COMMON.contains(tool) && !allowed.contains(tool)
           && !(columnCrops && tool.equals("harvest_plants"))) continue;
       String dep = CapabilityCatalog.dependency(tool);
-      if (!dep.isBlank() && !installed.contains(dep)) continue;
+      if (!dep.isBlank() && !safeInstalled.contains(dep)) continue;
       out.add(el.deepCopy());
     }
-    return out;
+    return deepSeekContractView ? ToolSchemas.deepSeekContractView(out) : out;
+  }
+
+  public static String signature(JsonArray tools) {
+    if (tools == null) return "";
+    try {
+      byte[] digest =
+          MessageDigest.getInstance("SHA-256")
+              .digest(tools.toString().getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(digest);
+    } catch (Exception e) {
+      return Integer.toHexString(tools.toString().hashCode());
+    }
+  }
+
+  public static MenuMetrics measure(String profile, JsonArray tools) {
+    int count = tools == null ? 0 : tools.size();
+    int bytes = tools == null ? 0 : tools.toString().getBytes(StandardCharsets.UTF_8).length;
+    return new MenuMetrics(profile == null ? "" : profile, count, bytes, signature(tools));
+  }
+
+  public static String entryHintForTool(String toolName, Set<String> installedMods) {
+    if (toolName == null || !Rules.TOOLS.contains(toolName)) {
+      return "未知工具，请先调用 capability_catalog 查询可用能力";
+    }
+    String dep = CapabilityCatalog.dependency(toolName);
+    if (!dep.isBlank() && (installedMods == null || !installedMods.contains(dep))) {
+      return "缺少前置模组依赖 " + dep + "，当前环境无法启用 " + toolName;
+    }
+    List<String> matchingProfiles = new ArrayList<>();
+    for (Map.Entry<String, Set<String>> e : PROFILES.entrySet()) {
+      if (e.getValue().contains(toolName)) {
+        matchingProfiles.add(e.getKey());
+      }
+    }
+    Collections.sort(matchingProfiles);
+    String target = matchingProfiles.isEmpty() ? "all" : matchingProfiles.get(0);
+    return "可通过 select_tool_profile(profile=\"" + target + "\") 切换工具组后调用 " + toolName;
   }
 
   private ToolMenu() {}

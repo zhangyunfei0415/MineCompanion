@@ -101,33 +101,31 @@ public final class LogisticsRuntime {
   }
 
   public static void resume(String id, Consumer<String> done) {
-    var r = Store.data.logisticsRecords.get(id);
-    if (r == null
-        || !r.dimension.equals(dimension())
-        || r.continuedBy != null && !r.continuedBy.isBlank()
-        || Set.of("RUNNING", "COMPLETE").contains(r.state))
-      throw new IllegalArgumentException("记录不可续接或已创建续接任务");
-    if (!r.plan.has("item") || r.plan.get("kind").getAsString().equals("stock"))
-      throw new IllegalArgumentException("首版仅续接普通物品委托");
-    if (r.uncertain)
-      throw new IllegalArgumentException("[REOBSERVE_REQUIRED] 存在未核实操作，先对照当前背包与目的箱结清证据，不自动续取");
-    var args = r.plan.deepCopy();
-    int remaining = r.target - r.delivered;
-    if (remaining <= 0) throw new IllegalArgumentException("无剩余交付量");
-    args.addProperty("count", remaining);
-    start(args, done);
-    if (Agent.routine instanceof LogisticsTask t) {
-      r.continuedBy = t.record.id;
-      r.note = "续接至 " + r.continuedBy;
+    LogisticsRecord child =
+        LogisticsRecord.resumeOrder(
+            Store.data.logisticsRecords,
+            id,
+            dimension(),
+            args -> {
+              start(args, done);
+              return Agent.routine instanceof LogisticsTask t ? t.record : null;
+            });
+    if (child != null) {
       Store.save();
     }
+  }
+
+  static String defaultDeliveryTarget() {
+    if (Store.data == null || Store.data.community == null) return "";
+    return Optional.ofNullable(Store.data.community.active())
+        .map(t -> t.delivery == null ? "" : t.delivery.trim())
+        .orElse("");
   }
 
   public static void start(JsonObject args, Consumer<String> done) {
     if (Agent.routine != null || HarnessController.busy())
       throw new IllegalArgumentException("已有作业，先结算当前动作");
-    String fallback =
-        Optional.ofNullable(Store.data.community.active()).map(t -> t.delivery).orElse("");
+    String fallback = defaultDeliveryTarget();
     Agent.routine = new LogisticsTask(LogisticsPlan.from(args, fallback), done);
   }
 
@@ -176,8 +174,8 @@ public final class LogisticsRuntime {
                     Store.save();
                     return;
                   }
-                  boolean success = result.startsWith("成功：");
-                  target.state = Rules.clean(result, 220);
+                  boolean success = LogisticsRecord.isReceiptSuccess(result);
+                  target.state = Rules.clean(LogisticsRecord.displaySummary(result), 220);
                   target.settled(success, System.currentTimeMillis());
                   Store.save();
                 });

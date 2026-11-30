@@ -185,7 +185,10 @@ public final class WorldSense {
     out.addProperty("breakable", s.getDestroySpeed(mc().level, pos) >= 0);
     out.addProperty(
         "fluid", BuiltInRegistries.FLUID.getKey(s.getFluidState().getType()).toString());
-    out.addProperty("can_interact_now", Reach.hit(pos) != null);
+    // 右键服务端接受任意可见面；这里与 Actions.open、AutoActionJob.tickUse 用同一条判据，
+    // 否则索引说「可以交互」而真正点击时又判不可见。
+    out.addProperty("can_interact_now", Reach.interact(pos) != null);
+    out.addProperty("can_hit_centre", Reach.hit(pos) != null);
     out.addProperty("collision_empty", s.getCollisionShape(mc().level, pos).isEmpty());
     JsonArray tags = new JsonArray();
     s.getTags().limit(32).forEach(t -> tags.add(t.location().toString()));

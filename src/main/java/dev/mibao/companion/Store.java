@@ -90,10 +90,13 @@ public final class Store {
     public String permission = "ASK", theme = "霓虹", trusted = "";
     public String teamReport = "BRIEF";
     public boolean playerAutonomy = false, nearbySupplyPickup = false;
-    public boolean compactToolMenu = false;
+    public boolean compactToolMenu = true;
     public boolean compactObservation = true;
     public int contextChars = 80000;
     public String planningEffort = "MEDIUM";
+    public String providerProfile = "AUTO";
+    public String thinkingMode = "DEFAULT";
+    public String thinkingEffort = "";
     public boolean nativeReasoning = false, adaptiveVerification = true;
     public String executionStyle = "FLUENT";
     public String libraryFolder = "";
@@ -369,6 +372,9 @@ public final class Store {
     presetsWritten = false;
     lastSavedSkillsJson = null;
     config.visionMode = VisionPolicy.mode(config.visionMode, config.vision);
+    config.providerProfile = ProviderCapabilities.normalizeProfile(config.providerProfile);
+    config.thinkingMode = PlanningPolicy.thinkingMode(config.thinkingMode);
+    config.thinkingEffort = PlanningPolicy.normalizeDeepSeekEffort(config.thinkingEffort);
     Learning.init();
     if (config.hudVersion < 1) {
       config.publicReply = false;
@@ -468,6 +474,8 @@ public final class Store {
                     .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT))
             : WorldScope.key(server);
     if (next.equals(worldKey)) return;
+    Agent.clearPrivateSessionState();
+    ToolResultLedger.shared().clearScope(worldKey);
     save();
     worldKey = next;
     data = new Data();
@@ -570,6 +578,23 @@ public final class Store {
     }
     if (d.usageStats == null) d.usageStats = new LinkedHashMap<>();
     d.usageStats.entrySet().removeIf(e -> e.getValue() == null);
+    for (var t : d.usageStats.values()) {
+      if (t.requests < 0) t.requests = 0;
+      if (t.failed < 0) t.failed = 0;
+      if (t.usageReported < 0) t.usageReported = 0;
+      if (t.cacheMiss < 0) t.cacheMiss = 0;
+      if (t.cacheMissReported < 0) t.cacheMissReported = 0;
+      if (t.pairedCacheHit < 0) t.pairedCacheHit = 0;
+      if (t.pairedCacheMiss < 0) t.pairedCacheMiss = 0;
+      if (t.pairedCacheSamples < 0) t.pairedCacheSamples = 0;
+      if (t.cacheConflictSamples < 0) t.cacheConflictSamples = 0;
+      if (t.cacheInvalidSamples < 0) t.cacheInvalidSamples = 0;
+      if (t.logicalCalls < 0) t.logicalCalls = 0;
+      if (t.httpSucceeded < 0) t.httpSucceeded = 0;
+      if (t.interrupted < 0) t.interrupted = 0;
+      if (t.protocolCompleted < 0) t.protocolCompleted = 0;
+      if (t.actionsCompleted < 0) t.actionsCompleted = 0;
+    }
     d.resourceDelivery = Rules.clean(d.resourceDelivery, 128);
     d.productionSource = Rules.clean(d.productionSource, 128);
     if (d.duty == null) d.duty = new CompanionDuty();
@@ -631,6 +656,8 @@ public final class Store {
   }
 
   public static void disconnect() {
+    Agent.clearPrivateSessionState();
+    ToolResultLedger.shared().clearScope(worldKey);
     save();
     worldKey = "disconnected";
     data = new Data();

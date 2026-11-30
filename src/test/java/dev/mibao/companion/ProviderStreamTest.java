@@ -192,4 +192,207 @@ class ProviderStreamTest {
     assertEquals("9999", mailbox.drain().text());
     assertNull(mailbox.drain());
   }
+
+  @Test
+  void chatStreamAssemblesReasoningAndInterleavedToolsVerbatimAndIsolatesPreview() {
+    var previews = new ArrayList<ProviderStream.Preview>();
+    var s = new ProviderStream("CHAT", previews::add);
+    event(
+        s,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\",\"tool_calls\":[{\"index\":0,\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"observe\",\"arguments\":\"{\"}}]}}]}");
+    event(
+        s,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"STEP1\\n私有深度思考 🚀\",\"tool_calls\":[{\"index\":1,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"fetch\",\"arguments\":\"{\\\"count\\\":\"}}]}}]}");
+    event(
+        s,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\\nSTEP2\",\"content\":\"正在拿取铁锭\",\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"}\"}},{\"index\":1,\"function\":{\"arguments\":\"8}\"}}]}}]}");
+    event(
+        s,
+        "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":25,\"prompt_cache_hit_tokens\":40,\"prompt_cache_miss_tokens\":20}}");
+    event(s, "[DONE]");
+
+    var envelope = s.finish();
+    assertEquals(
+        "tool_calls",
+        envelope.getAsJsonArray("choices").get(0).getAsJsonObject().get("finish_reason").getAsString());
+    var profile =
+        ProviderCapabilities.resolve("CHAT", "https://api.deepseek.com", "deepseek-flash", "AUTO");
+    var parsed = ProviderWire.parseResponse(profile, envelope);
+    assertFalse(parsed.publicMessage().has("reasoning_content"));
+    assertEquals("STEP1\n私有深度思考 🚀\nSTEP2", parsed.replay().reasoningContent());
+    assertEquals("call_0", parsed.replay().calls().get(0).id());
+    assertEquals("call_1", parsed.replay().calls().get(1).id());
+    assertTrue(previews.stream().noneMatch(p -> p.text().contains("私有") || p.text().contains("STEP")));
+  }
+
+  @Test
+  void reasoningOnlyDeltasShowAThinkingStageUntilRealTextArrives() {
+    var previews = new ArrayList<ProviderStream.Preview>();
+    var s = new ProviderStream("CHAT", previews::add);
+    event(
+        s,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"私有推理第一段\"}}]}");
+    assertTrue(
+        previews.stream().anyMatch(p -> ProviderStream.THINKING_STAGE.equals(p.stage())),
+        "a reasoning-only delta reports 正在思考");
+    assertTrue(
+        previews.stream().noneMatch(p -> p.text().contains("私有推理")),
+        "private reasoning never becomes visible text");
+
+    int before = previews.size();
+    event(s, "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"正在拿取铁锭\"}}]}");
+    assertTrue(previews.size() > before, "answer text still publishes");
+    assertEquals(
+        "正在拿取铁锭",
+        previews.get(previews.size() - 1).text(),
+        "the newest preview carries the answer, not the private text");
+  }
+
+  @Test
+  void chatStreamRejectsLengthWithCompleteToolsContentFilterAndInconsistentFinish() {
+    var lenWithTools = stream("CHAT");
+    event(
+        lenWithTools,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"observe\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"length\"}]}");
+    event(lenWithTools, "[DONE]");
+    assertTrue(
+        assertThrows(IllegalArgumentException.class, lenWithTools::finish)
+            .getMessage()
+            .contains("OUTPUT_LIMIT"));
+
+    var filtered = stream("CHAT");
+    event(
+        filtered,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"abc\"},\"finish_reason\":\"content_filter\"}]}");
+    event(filtered, "[DONE]");
+    assertTrue(
+        assertThrows(IllegalArgumentException.class, filtered::finish)
+            .getMessage()
+            .contains("CONTENT_FILTER"));
+
+    var inconsistent = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        inconsistent,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"observe\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"stop\"}]}");
+    event(inconsistent, "[DONE]");
+    assertTrue(
+        assertThrows(IllegalArgumentException.class, inconsistent::finish)
+            .getMessage()
+            .contains("INCONSISTENT_FINISH"));
+  }
+
+  @Test
+  void chatStreamRejectsOverLimitReasoningWithoutLeakingContent() {
+    var s = stream("CHAT");
+    String huge = "S".repeat(ReasoningVault.MAX_REASONING_CHARS + 1);
+    var ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                event(
+                    s,
+                    "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\""
+                        + huge
+                        + "\"}}]}"));
+    assertTrue(ex.getMessage().contains("REASONING_OVER_LIMIT"));
+    assertFalse(ex.getMessage().contains("SSSS"));
+  }
+
+  @Test
+  void chatStreamLocksFirstFinishRejectsPostFinishDeltasAndPreservesGenericCompat() {
+    // Generic compatible stream (default non-strict) allows stop + valid tool_calls
+    var compat = stream("CHAT");
+    event(
+        compat,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c_ok\",\"type\":\"function\",\"function\":{\"name\":\"observe\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"stop\"}]}");
+    event(compat, "[DONE]");
+    assertEquals(
+        1,
+        ProviderWire.response("CHAT", compat.finish()).getAsJsonArray("tool_calls").size());
+
+    // Strict DeepSeek stream rejects stop + tool_calls
+    var strictStopTools = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        strictStopTools,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c_bad\",\"type\":\"function\",\"function\":{\"name\":\"observe\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"stop\"}]}");
+    event(strictStopTools, "[DONE]");
+    assertTrue(
+        assertThrows(IllegalArgumentException.class, strictStopTools::finish)
+            .getMessage()
+            .contains("INCONSISTENT_FINISH"));
+
+    // Bad stream #1: length followed by tool_calls -> CONFLICTING_FINISH, 0 tools
+    var conflicting = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        conflicting,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"half\"},\"finish_reason\":\"length\"}]}");
+    var exConflict =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                event(
+                    conflicting,
+                    "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}"));
+    assertTrue(exConflict.getMessage().contains("CONFLICTING_FINISH"));
+
+    // Bad stream #2: delta after finish_reason -> POST_FINISH_DELTA
+    var postFinish = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        postFinish,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}");
+    assertTrue(
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                    event(
+                        postFinish,
+                        "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"x\",\"function\":{\"name\":\"observe\",\"arguments\":\"{}\"}}]}}]}"))
+            .getMessage()
+            .contains("POST_FINISH_DELTA"));
+
+    // Bad stream #3: frame after [DONE] carrying choices alongside usage -> POST_TERMINAL_DATA
+    var postDoneChoices = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        postDoneChoices,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}");
+    event(postDoneChoices, "[DONE]");
+    assertTrue(
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                    event(
+                        postDoneChoices,
+                        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"inject\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}"))
+            .getMessage()
+            .contains("POST_TERMINAL_DATA"));
+
+    // Legal pure usage tail after [DONE] succeeds and records usage once
+    var legalDoneTail = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        legalDoneTail,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}");
+    event(legalDoneTail, "[DONE]");
+    event(
+        legalDoneTail,
+        "{\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":8,\"prompt_cache_hit_tokens\":30,\"prompt_cache_miss_tokens\":10}}");
+    var env = legalDoneTail.finish();
+    assertEquals(30L, UsageStats.parse("CHAT", env).cached());
+    assertEquals(10L, UsageStats.parse("CHAT", env).cacheMiss());
+
+    // B4 mixed post-[DONE] frame with empty choices + usage + extra top-level delta -> rejected
+    var mixedPostDone = new ProviderStream("CHAT", p -> {}, true);
+    event(
+        mixedPostDone,
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}");
+    event(mixedPostDone, "[DONE]");
+    assertTrue(
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                    event(
+                        mixedPostDone,
+                        "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2},\"delta\":{\"content\":\"sneaky\"}}"))
+            .getMessage()
+            .contains("POST_TERMINAL_DATA"));
+  }
 }

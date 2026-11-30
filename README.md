@@ -4,7 +4,7 @@
 
 MineCompanion 是面向 **Minecraft Java 1.20.1 · Forge 47.4.x · Java 17** 的客户端模组。AI 操作安装模组的客户端账号，可以陪你探索，也能接手采矿、熔炼、补给、基地驻守与挂机生产。双人陪玩时，让主号和伙伴账号进入同一个世界，并支持同目录双开零串台与伴侣状态/地图实时联动。
 
-[下载 0.8.8 正式版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.8.8) · [快速开始](#快速开始) · [Harness 接入](#接入外部-harness) · [版本与贡献](VERSION-HISTORY.md) · [发布档案](docs/releases/README.md) · [English](#english)
+[下载 0.8.9 正式版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.8.9) · [快速开始](#快速开始) · [Harness 接入](#接入外部-harness) · [版本与贡献](VERSION-HISTORY.md) · [发布档案](docs/releases/README.md) · [English](#english)
 
 ## 它能帮你做什么
 
@@ -17,7 +17,7 @@ MineCompanion 是面向 **Minecraft Java 1.20.1 · Forge 47.4.x · Java 17** 的
 
 ## 快速开始
 
-1. 从发布页下载 **`MineCompanion-0.8.8.zip`**。关闭游戏，将其中的 `logistics-companion-0.8.8.jar` 放进对应实例的 `mods` 目录。升级时先在其他目录备份旧 JAR 和配置。
+1. 从发布页下载 **`MineCompanion-0.8.9.zip`**。关闭游戏，将其中的 `logistics-companion-0.8.9.jar` 放进对应实例的 `mods` 目录。升级时先在其他目录备份旧 JAR 和配置。
 2. 进入世界，按 **F8** 打开工作台。配置模型 API，或启用本机 Harness。开启 AI 接管后，按 **Home** 打开本地对话。
 3. 可直接在 F8 工作台「蓝图与建造」「历史与回滚」「跟随与陪同」启用蓝图施工、三档地形开垦预设、女仆值守或一键挂机，双人陪玩时主号发 `@小勤 跟着我` 即可同行。
 4. 通过实际位置、菜单和库存变化确认结果。服务端权限与整合包变化会影响能够执行的操作。
@@ -35,11 +35,11 @@ python -X utf8 harness-client.py --connection $connection capabilities
 
 根据当前 `capabilities` 和工具说明调用。网络超时后，先查询原请求回执。用 `list_library` 查可用技能，通过 `run_library_skill` 执行。共享包里的轨道 A 需要拿到生产成功回执，轨道 B 复用还会检查晋级状态及当前环境。
 
-## 0.8.8 正式版与贡献
+## 0.8.9 正式版与贡献
 
-**0.8.8 汇总 `rc1`–`rc17` 迭代成果，正式上线统一三维整地/筑造/灌溉开垦系统、纯 Java `.nbt`/`.litematic` 蓝图与 3D 脚手架 LIFO 拆架、诚实版破坏回滚日志、声音避险与自维护白名单、Storage Drawers 局部 UV 精操、多人 `@` 收件箱与工作台方案 A 重构。** 感谢项目维护者、Muse、Hydrogen、Codex/Carbon/Neon/DeepSeek、Astra (`gpt-6.2-astra`)、Claude Opus 与 Gemini 的分工协同与多轮实机验证。 [完整版本与贡献记录](VERSION-HISTORY.md) · [0.8.8 发布说明](docs/releases/RELEASE-0.8.8-20261127.md)
+**0.8.9 是面向 DeepSeek 协议与上下文工程的专项更新：精简工具菜单让每次请求的输入从 32,082 token 降到 15,740（−50.9%），整批动作在派发前一次读完，拒一条即整批不执行；并修掉连挖读格顺序、墙后右键拒绝不点名遮挡、断点跨进程续建、蓝图逐格比对与远端 API 的 HTTPS 校验等实机阻塞。** 感谢项目维护者、Muse、Hydrogen、Codex/Carbon/Neon/DeepSeek、Astra (`gpt-6.2-astra`)、Claude Opus 与 Gemini 的分工协同与多轮实机验证。 [完整版本与贡献记录](VERSION-HISTORY.md) · [0.8.9 发布说明](docs/releases/RELEASE-0.8.9-20261130.md)
 
-本版通过离线构建和 **160 个测试套件 / 799 项自动化测试**（0 失败 / 0 错误 / 0 跳过）。
+本版通过离线构建和 **179 个测试套件 / 980 项自动化测试**（0 失败 / 0 错误 / 0 跳过），另完成 §7 实机验收与一轮只针对生存模式的运行验收。
 
 ## 开发与反馈
 
@@ -58,4 +58,4 @@ Linux 或 macOS 可运行 `bash gradlew build`。产物在 `build/libs`。离线
 
 ## English
 
-MineCompanion is a client-side AI player companion for **Minecraft Java 1.20.1 on Forge**, running on Java 17. **0.8.8** is the official release introducing a unified 3D terraforming/fill/irrigated farm reclamation engine (`terraform_preview`/`terraform_run`/`terraform_control`, `/fly` safe landing, 9×9 segmented waterlogged-slab irrigation, `pool_2x2` auto-refill, and checkpoint resume), pure-Java `.nbt`/`.litematic` blueprint building with 3D scaffolding & LIFO drop-collecting teardown, 500-entry honest rollback journal, 0ms sound danger reflex & daytime/phantom watch, agent-maintained `policy_whitelist`, Storage Drawers sub-slot UV targeting, two-phase `@` mention inbox with `GUEST` sandbox, and Workbench Studio light/dark polish (160 test suites / 799 tests passing). [Download 0.8.8](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.8.8) · [Version history and credits](VERSION-HISTORY.md)
+MineCompanion is a client-side AI player companion for **Minecraft Java 1.20.1 on Forge**, running on Java 17. **0.8.9** is the official release for DeepSeek protocol and context engineering, building on **0.8.8**, which introduced a unified 3D terraforming/fill/irrigated farm reclamation engine (`terraform_preview`/`terraform_run`/`terraform_control`, `/fly` safe landing, 9×9 segmented waterlogged-slab irrigation, `pool_2x2` auto-refill, and checkpoint resume), pure-Java `.nbt`/`.litematic` blueprint building with 3D scaffolding & LIFO drop-collecting teardown, 500-entry honest rollback journal, 0ms sound danger reflex & daytime/phantom watch, agent-maintained `policy_whitelist`, Storage Drawers sub-slot UV targeting, two-phase `@` mention inbox with `GUEST` sandbox, and Workbench Studio light/dark polish (160 test suites / 799 tests passing). [Download 0.8.8](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.8.8) · [Version history and credits](VERSION-HISTORY.md)

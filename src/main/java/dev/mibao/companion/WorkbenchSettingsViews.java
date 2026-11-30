@@ -103,6 +103,17 @@ final class WorkbenchSettingsViews {
                   + Store.config.apiProtocol
                   + ") · 游戏控制："
                   + (Agent.enabled ? (Agent.paused ? "已暂停" : "AI 接管中") : "人工控制"));
+          ui.mutedText(ModelTier.effectiveSummary());
+          ui.segmentRow(
+              ModelTier.PRESETS.stream()
+                  .map(
+                      p ->
+                          new WorkbenchScreen.SegmentOption(
+                              p.label(),
+                              Store.config.model.equals(p.model())
+                                  && Store.config.thinkingMode.equals(p.thinkingMode()),
+                              () -> ui.openNotice(ModelTier.apply(p.id()))))
+                  .toList());
           ui.row(
               "编辑 API 参数与密钥",
               () -> ui.section(4, true),

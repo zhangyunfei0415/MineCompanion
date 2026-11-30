@@ -9,6 +9,23 @@ public final class ReasonCodes {
   private static final Pattern EXPLICIT = Pattern.compile("\\[([A-Z][A-Z0-9_]+)]");
 
   public static JsonObject describe(String text) {
+    return describe(text, "", "");
+  }
+
+  /**
+   * Adds dedicated-adapter alternatives when the failure came from a storage-mod terminal.
+   *
+   * @param text result text being classified
+   * @param adapterFamily family from {@link MenuContext#adapterFamily()}; blank means "not a terminal"
+   * @param tool the tool that produced the result, used to decide whether a dedicated tool exists
+   * @return reason-code object, enriched with redirect hints when the family matches
+   */
+  public static JsonObject describe(String text, String adapterFamily, String tool) {
+    JsonObject o = classify(text);
+    return AdapterHint.enrich(o, adapterFamily, tool);
+  }
+
+  private static JsonObject classify(String text) {
     String raw = text == null ? "" : text, code = "NONE";
     var matcher = EXPLICIT.matcher(raw);
     boolean nominal =
@@ -111,10 +128,23 @@ public final class ReasonCodes {
   }
 
   public static JsonObject enrich(JsonObject receipt) {
-    if (receipt.has("result") && receipt.get("result").isJsonPrimitive())
-      describe(receipt.get("result").getAsString())
+    return enrich(receipt, "");
+  }
+
+  /**
+   * Classifies a receipt's result text and adds adapter redirect hints when a terminal is open.
+   *
+   * @param receipt receipt to classify in place
+   * @param adapterFamily family from {@link MenuContext#adapterFamily()}; blank keeps the plain codes
+   * @return the same receipt, for call chaining
+   */
+  public static JsonObject enrich(JsonObject receipt, String adapterFamily) {
+    if (receipt.has("result") && receipt.get("result").isJsonPrimitive()) {
+      String tool = receipt.has("tool") ? receipt.get("tool").getAsString() : "";
+      describe(receipt.get("result").getAsString(), adapterFamily, tool)
           .entrySet()
           .forEach(e -> receipt.add(e.getKey(), e.getValue()));
+    }
     return receipt;
   }
 

@@ -51,7 +51,7 @@ class ToolMenuTest {
             Set.of(
                 "farm_cycle", "task_submit", "task_status", "select_tool_profile", "stow_cursor")));
     assertFalse(tools.contains("hunt_mobs"));
-    assertTrue(tools.size() <= 36);
+    assertTrue(tools.size() <= 38);
   }
 
   @Test
@@ -72,5 +72,105 @@ class ToolMenuTest {
     assertEquals("logistics", ToolMenu.profile("搬运铁锭"));
     assertThrows(IllegalArgumentException.class, () -> ToolMenu.use("root", "profile-test-task"));
     ToolMenu.use("auto", "profile-test-task");
+  }
+
+  @Test
+  void p1CraftAndDeliverEightIronIngotsRoutesToProductionWithOrders() {
+    String taskText = "制作并交付八块铁锭";
+    assertEquals("production", ToolMenu.profile("sess_craft_deliver", taskText));
+    var tools = names(ToolMenu.select(ToolSchemas.all(), "sess_craft_deliver", taskText, Set.of(), true));
+    assertTrue(
+        tools.containsAll(
+            Set.of(
+                "run_order",
+                "logistics_status",
+                "resume_order",
+                "craft_item",
+                "smelt_item",
+                "fetch",
+                "deposit",
+                "observe_compact",
+                "task_result")));
+    assertFalse(tools.contains("hunt_mobs"));
+  }
+
+  @Test
+  void p1LevelFarmlandRoutesToConstructionWithTerraformTools() {
+    String taskText = "把农田整平";
+    assertEquals("construction", ToolMenu.profile("sess_terraform", taskText));
+    var tools = names(ToolMenu.select(ToolSchemas.all(), "sess_terraform", taskText, Set.of(), true));
+    assertTrue(
+        tools.containsAll(
+            Set.of("terraform_preview", "terraform_run", "terraform_control", "observe_compact")));
+    assertFalse(tools.contains("farm_cycle"));
+  }
+
+  @Test
+  void p1BuildPlatformThenFarmStartsConstructionAndSwitchesExplicitly() {
+    String taskId = "sess_platform_then_farm";
+    String taskText = "先搭平台再农作";
+    assertEquals("construction", ToolMenu.profile(taskId, taskText));
+    var stage1 = names(ToolMenu.select(ToolSchemas.all(), taskId, taskText, Set.of(), true));
+    assertTrue(stage1.containsAll(Set.of("preview_platform", "build_platform", "select_tool_profile")));
+
+    JsonObject switched = ToolMenu.use("farming", taskId, taskText);
+    assertEquals("farming", switched.get("profile").getAsString());
+    var stage2 = names(ToolMenu.select(ToolSchemas.all(), taskId, taskText, Set.of(), true));
+    assertTrue(stage2.containsAll(Set.of("farm_cycle", "plant_crops", "harvest_replant")));
+    assertFalse(stage2.contains("build_platform"));
+    ToolMenu.clearTaskOverride(taskId);
+  }
+
+  @Test
+  void p1TwoInstancesWithSameTextNeverInheritManualProfileOverride() {
+    String sameText = "制作并交付八块铁锭";
+    ToolMenu.use("gui", "inst_A", sameText);
+    assertEquals("gui", ToolMenu.profile("inst_A", sameText));
+    assertEquals("production", ToolMenu.profile("inst_B", sameText));
+    ToolMenu.clearTaskOverride("inst_A");
+  }
+
+  @Test
+  void p1StageToolSnapshotFreezesOrderAndSignatureAcrossTenConsecutiveTurns() {
+    var snapshot = new ModelContext.StageToolSnapshot();
+    String taskId = "sess_10_turns";
+    String taskText = "制作并交付八块铁锭";
+    JsonArray first =
+        snapshot.resolve(taskId, true, taskText, () -> Set.of("jei"), ToolSchemas::all, true);
+    String firstSig = ToolMenu.signature(first);
+    assertEquals("production", snapshot.currentProfile());
+    for (int turn = 2; turn <= 10; turn++) {
+      JsonArray next =
+          snapshot.resolve(taskId, true, taskText, () -> Set.of("jei"), ToolSchemas::all, true);
+      assertEquals(firstSig, ToolMenu.signature(next), "Tool menu signature changed on turn " + turn);
+      assertEquals(first.toString(), next.toString());
+    }
+    ToolMenu.use("logistics", taskId, taskText);
+    JsonArray afterSwitch =
+        snapshot.resolve(taskId, true, taskText, () -> Set.of("jei"), ToolSchemas::all, true);
+    assertNotEquals(firstSig, ToolMenu.signature(afterSwitch));
+    assertEquals("logistics", snapshot.currentProfile());
+    ToolMenu.clearTaskOverride(taskId);
+  }
+
+  @Test
+  void p1CompactMenuSizesAndNumericCatalogBaselineRemainBounded() {
+    JsonArray full = ToolSchemas.all();
+    var fullMetrics = ToolMenu.measure("all", full);
+    assertEquals(220, fullMetrics.toolCount());
+    for (String sampleTask :
+        List.of("制作并交付八块铁锭", "把农田整平", "先搭平台再农作", "种植和收割", "搬运铁锭")) {
+      String prof = ToolMenu.profile("metric_" + sampleTask.hashCode(), sampleTask);
+      JsonArray selected = ToolMenu.select(full, "metric_" + sampleTask.hashCode(), sampleTask, Set.of(), true);
+      var m = ToolMenu.measure(prof, selected);
+      assertTrue(m.toolCount() < 75, "Compact profile " + prof + " too large: " + m.toolCount());
+      assertTrue(m.serializedBytes() < fullMetrics.serializedBytes());
+      var mNames = names(selected);
+      assertTrue(mNames.containsAll(Set.of("observe_compact", "task_status", "task_result", "select_tool_profile", "finish")));
+    }
+    String aeHint = ToolMenu.entryHintForTool("ae_pattern_action", Set.of());
+    assertTrue(aeHint.contains("ae2"));
+    String farmHint = ToolMenu.entryHintForTool("farm_cycle", Set.of());
+    assertTrue(farmHint.contains("select_tool_profile") && farmHint.contains("farming"));
   }
 }

@@ -573,7 +573,7 @@ public final class Actions {
   }
 
   public static void open(BlockPos b) {
-    BlockHitResult hit = Reach.hit(b);
+    BlockHitResult hit = Reach.interact(b);
     if (hit == null) throw new IllegalArgumentException("目标不在可见交互距离内，不能隔墙操作；请重新选择站位");
     InteractionHand hand = InteractionHand.MAIN_HAND;
     if (!mc().player.getMainHandItem().isEmpty() && !HandPreparation.allowsHeld(b)) {
@@ -652,9 +652,9 @@ public final class Actions {
                 return;
               }
               if (r == 0) return;
-              var hit = Reach.hit(pos);
+              var hit = Reach.interact(pos);
               if (hit == null) {
-                finish("失败：准备空手后目标已不可见，请重新观察");
+                finish("失败：准备空手后目标已不可见，请重新观察" + Reach.blockedBy(pos));
                 return;
               }
               if (!aim.ready(hit.getLocation())) return;
