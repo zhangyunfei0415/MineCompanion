@@ -27,8 +27,30 @@ public final class CommunityBoard {
     public Map<String, Integer> requires = new LinkedHashMap<>();
     public boolean resume;
     public List<String> orders = new ArrayList<>();
-    public transient String mentionId = "", role = "MEMBER", runId = "";
-    public transient boolean ackSent, naturalReplySent;
+    public String mentionId = "", role = "MEMBER", runId = "";
+    public boolean ackSent, naturalReplySent;
+    public String worldScope = "",
+        dateKey = "",
+        targetPlace = "",
+        claimOwner = "",
+        lastDriver = "",
+        sourceEventId = "",
+        pendingRequestId = "",
+        lastVerifiedSummary = "",
+        closedByOwner = "",
+        closedSummary = "",
+        requestedOutcome = "",
+        verifiedRef = "";
+    public long claimGeneration, updatedAt, closedGeneration;
+    public int revision = 1;
+    public boolean pendingVerification;
+    public List<String> activeDates = new ArrayList<>();
+  }
+
+  public static boolean isTerminal(String state) {
+    return state != null
+        && Set.of("COMPLETED", "COMPLETE", "DONE", "ENDED", "FAILED", "CANCELLED")
+            .contains(state.strip().toUpperCase(Locale.ROOT));
   }
 
   public List<Task> tasks = new ArrayList<>();
@@ -67,9 +89,154 @@ public final class CommunityBoard {
     t.text = text;
     t.dimension = dimension;
     t.delivery = delivery;
+    t.targetPlace = delivery;
     t.created = now;
+    t.updatedAt = now;
+    t.dateKey = CompanionJournal.dateKey(now);
+    if (!t.dateKey.isBlank()) t.activeDates.add(t.dateKey);
     tasks.add(t);
     return t;
+  }
+
+  public Task byId(String id) {
+    if (id == null || id.isBlank()) return null;
+    for (var t : tasks) if (id.equals(t.id)) return t;
+    return null;
+  }
+
+  public Task byMentionId(String mentionId) {
+    if (mentionId == null || mentionId.isBlank()) return null;
+    for (int i = tasks.size() - 1; i >= 0; i--) {
+      var t = tasks.get(i);
+      if (mentionId.equals(t.mentionId)) return t;
+    }
+    return null;
+  }
+
+  public Task bySourceEventId(String eventId) {
+    if (eventId == null || eventId.isBlank()) return null;
+    for (var t : tasks) if (eventId.equals(t.sourceEventId)) return t;
+    return null;
+  }
+
+  public Task addWithEvent(
+      String sender,
+      String name,
+      String text,
+      String dimension,
+      String delivery,
+      String worldScope,
+      String sourceEventId,
+      long now) {
+    Task dup = bySourceEventId(sourceEventId);
+    if (dup != null) return dup;
+    Task t = add(sender, name, text, dimension, delivery, now);
+    t.worldScope = CompanionJournal.canonicalWorldScope(worldScope);
+    t.sourceEventId = sourceEventId == null ? "" : sourceEventId;
+    return t;
+  }
+
+  public long claim(String taskId, String newOwner, String driver, long now) {
+    return claim(taskId, newOwner, driver, false, "", now);
+  }
+
+  public long claim(
+      String taskId, String newOwner, String driver, boolean verified, long now) {
+    return claim(taskId, newOwner, driver, verified, "", now);
+  }
+
+  public long claim(
+      String taskId,
+      String newOwner,
+      String driver,
+      boolean verified,
+      String evidenceRef,
+      long now) {
+    Task t = byId(taskId);
+    if (t == null) throw new IllegalArgumentException("[TASK_NOT_FOUND] 未找到任务 work_id=" + taskId);
+    if (isTerminal(t.state)) {
+      throw new IllegalArgumentException("[WORK_ALREADY_CLOSED] 任务已结案: " + t.id);
+    }
+    String cleanOwner = newOwner == null ? "" : newOwner;
+    String cleanRef = evidenceRef == null ? "" : Rules.clean(evidenceRef, 120).trim();
+    long ts = now > 0 ? now : System.currentTimeMillis();
+    if (t.claimOwner != null
+        && !t.claimOwner.isBlank()
+        && t.claimOwner.equals(cleanOwner)
+        && (!t.pendingVerification || verified || !cleanRef.isBlank())
+        && "ACTIVE".equals(t.state)) {
+      if (verified || !cleanRef.isBlank()) {
+        t.pendingVerification = false;
+        t.pendingRequestId = "";
+        if (!cleanRef.isBlank()) t.verifiedRef = cleanRef;
+      }
+      t.updatedAt = ts;
+      return t.claimGeneration > 0 ? t.claimGeneration : 1L;
+    }
+    boolean clearedByEvidence = verified || !cleanRef.isBlank();
+    if (t.pendingVerification && !clearedByEvidence && !Objects.equals(t.claimOwner, cleanOwner)) {
+      throw new IllegalArgumentException(
+          "[WORK_PENDING_VERIFICATION] 任务存在待核实前序在途动作，请先 observe/logistics_status 核实后带 verified=true 或 evidence_ref 接管");
+    }
+    if (clearedByEvidence) {
+      t.pendingVerification = false;
+      t.pendingRequestId = "";
+      if (!cleanRef.isBlank()) t.verifiedRef = cleanRef;
+    }
+    t.claimGeneration++;
+    t.claimOwner = cleanOwner;
+    t.lastDriver = driver == null ? "" : driver;
+    t.updatedAt = ts;
+    String dk = CompanionJournal.dateKey(t.updatedAt);
+    if (!dk.isBlank() && (t.activeDates == null || !t.activeDates.contains(dk))) {
+      if (t.activeDates == null) t.activeDates = new ArrayList<>();
+      t.activeDates.add(dk);
+    }
+    return t.claimGeneration;
+  }
+
+  public void verifyClaim(String taskId, String callerOwner, long expectedGen) {
+    if (taskId == null || taskId.isBlank()) return;
+    Task t = byId(taskId);
+    if (t == null) throw new IllegalArgumentException("[TASK_NOT_FOUND] 未找到任务 work_id=" + taskId);
+    if (t.claimOwner == null || t.claimOwner.isBlank()) {
+      throw new IllegalArgumentException("[WORK_NOT_CLAIMED] work_id=" + t.id + " 尚未被认领持有");
+    }
+    if (!t.claimOwner.equals(callerOwner == null ? "" : callerOwner)) {
+      throw new IllegalArgumentException(
+          "[WORK_CLAIM_SUPERSEDED] work_id=" + t.id + " 当前由 " + t.claimOwner + " 认领持有");
+    }
+    if (expectedGen < 0 || (expectedGen > 0 && t.claimGeneration != expectedGen)) {
+      throw new IllegalArgumentException(
+          "[WORK_CLAIM_SUPERSEDED] work_id="
+              + t.id
+              + " 代次已变更 (expected="
+              + expectedGen
+              + ", actual="
+              + t.claimGeneration
+              + ")");
+    }
+  }
+
+  public void releaseClaimsForHandoff(
+      String fromDriver, String reason, boolean pendingVerify, String pendingReqId, long now) {
+    long ts = now > 0 ? now : System.currentTimeMillis();
+    for (var t : tasks) {
+      boolean inProgress =
+          Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS", "SUSPENDED", "PAUSED").contains(t.state);
+      if (!inProgress && t.claimOwner.isBlank()) continue;
+      if (!t.claimOwner.isBlank()) t.claimGeneration++;
+      t.claimOwner = "";
+      if (fromDriver != null && !fromDriver.isBlank()) t.lastDriver = fromDriver;
+      if (pendingVerify) {
+        t.pendingVerification = true;
+        if (pendingReqId != null && !pendingReqId.isBlank()) t.pendingRequestId = pendingReqId;
+      }
+      t.updatedAt = ts;
+      if (reason != null && !reason.isBlank()) {
+        t.note = Rules.clean(reason, 300);
+      }
+    }
   }
 
   public static boolean wake(
@@ -130,9 +297,11 @@ public final class CommunityBoard {
       String v = Rules.clean(replacement, 2000).trim();
       if (v.isBlank()) throw new IllegalArgumentException("修改内容为空");
       t.text = v;
+      t.revision++;
       t.requires.clear();
       t.state = "WAITING";
     }
+    t.updatedAt = System.currentTimeMillis();
     return true;
   }
 

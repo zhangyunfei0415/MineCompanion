@@ -110,6 +110,12 @@ final class TaskGateway {
     return id != null && !id.isBlank() && Store.data.checkpoints.containsKey("task:" + id);
   }
 
+  static boolean hasActive() {
+    if (activeId == null || activeId.isBlank()) return false;
+    var rec = activeReceipt();
+    return rec != null && rec.has("active") && rec.get("active").getAsBoolean();
+  }
+
   static JsonObject activeReceipt() {
     if (activeId == null || activeId.isBlank()) return null;
     try {

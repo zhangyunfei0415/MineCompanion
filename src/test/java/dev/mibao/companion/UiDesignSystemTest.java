@@ -65,12 +65,16 @@ class UiDesignSystemTest {
     }
 
     for (var entry : SettingsCatalog.ALL) {
-      assertTrue(entry.page() >= 0 && entry.page() <= 4, entry.id());
+      assertTrue(entry.page() >= 0 && entry.page() <= 6, entry.id());
       if (entry.section() >= 0) {
         var route = DeskRoute.of(entry.section(), true);
         assertFalse(route.title().isBlank());
       }
     }
+    assertTrue(SettingsCatalog.search("唤醒").stream().anyMatch(e -> e.page() == 1));
+    assertTrue(SettingsCatalog.search("配置档").stream().anyMatch(e -> e.page() == 0));
+    assertTrue(SettingsCatalog.search("人设").stream().anyMatch(e -> e.page() == 2));
+    assertTrue(SettingsCatalog.search("账本").stream().anyMatch(e -> e.page() == 6));
   }
 
   @Test

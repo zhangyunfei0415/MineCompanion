@@ -4,22 +4,22 @@
 
 MineCompanion 是面向 **Minecraft Java 1.20.1 · Forge 47.4.x · Java 17** 的客户端模组。AI 操作安装模组的客户端账号，可以陪你探索，也能接手采矿、熔炼、补给、基地驻守与挂机生产。双人陪玩时，让主号和伙伴账号进入同一个世界，并支持同目录双开零串台与伴侣状态/地图实时联动。
 
-[下载 0.8.9 正式版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.8.9) · [快速开始](#快速开始) · [Harness 接入](#接入外部-harness) · [版本与贡献](VERSION-HISTORY.md) · [发布档案](docs/releases/README.md) · [English](#english)
+[下载 0.9.0 正式版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) · [快速开始](#快速开始) · [Harness 接入](#接入外部-harness) · [版本与贡献](VERSION-HISTORY.md) · [发布档案](docs/releases/README.md) · [English](#english)
 
 ## 它能帮你做什么
 
 | 玩法 | 示例 |
 | --- | --- |
-| **统一三维整地、筑造与灌溉农田** | 全新 `terraform_preview` / `terraform_run` / `terraform_control` 引擎支持扁平参数 `flatten`（落砂柱与方块实体防护）、`fill`（实心/空心/四壁/补空与活体礼让）及 `farm_grid`（9×9 分段水格、含水上半砖封盖、`pool_2x2` 自动打水与防踩踏退后开垦即播），兼容创造与 `/fly` 安全降落并支持 `pause`/`resume` 断点续建。 |
-| **蓝图建造、3D 脚手架与破坏回滚** | 纯 Java `.litematic` / `.nbt` 蓝图解析、旋转镜像与 BOM 核算；自动搭建真脚手架或固体阶梯并严格 LIFO 退步拆架回收掉落物；内置 500 条诚实版破坏回滚日志 `RollbackJournal` 与独立 `RollbackJob` 物理撤销。 |
-| **立体寻路、主动开图与团队交互** | 零 GC `GridSearch` 与竖井立体探索图（`explore_roam` / `explore_return(guide_player=true)`「带玩家回家」）；`@小勤` 两阶段提及收件箱、非阻塞 `wait_events` 与 `GUEST` 只读硬沙箱；四档女仆值守与内置挂机连点。 |
-| **模组精细交互、声影避险与工作台** | 声音感知 0ms 避险与昼夜/幻翼监视、`policy_whitelist` 五类自维护白名单、Storage Drawers 局部 UV 精确命中（`hit_u`/`hit_v`/`sub_slot`）、`sophisticatedbackpacks` 与 AE2 自动找槽；F8 方案 A 自适应工作台（一键亮/暗切换）、F4 节能限帧与 F9 急停。 |
+| **多配置档与统一「角色与人设」工坊** | `ModelProfileStore` 一键保存/切换主模型与判断层配置档，凭据按站点 origin 隔离并支持原子回滚；设置页内置 4 套 AI 娘/管家模板、`DeskMultiLineBox` 多行编辑、共享 `@` 别名徽章与单步撤回；账本第 7 栏「记忆与对话」支持跨驱动工单、事实日志与本世界对话脱敏查看。 |
+| **多人 `@` 语义裁决、免 `@` 续话与跨驱动账本** | 主模型优先 7 意图 `@` 裁决、1 秒短连发合单与 90s–1h 可配免 `@` 澄清续话；`CompanionJournal` + MCP `work_journal`/`claim_work` 实现 API 与外部 Harness 跨驱动交接与真实物流交付核验；支持仅限本机 `127.0.0.1` 回环的 `harness-wake-bridge.py` 主动唤醒合并，并对只读查询与未授权访客强制沙盒隔离。 |
+| **3D 飞行跟随、三维整地与蓝图建造** | 兼容创造、生存 `/fly` 与模组飞行的 3D 立体跟随；`terraform_preview` / `terraform_run` / `terraform_control` 支持 `flatten` / `fill` / `farm_grid`；纯 Java `.litematic` / `.nbt` 蓝图建造、3D 脚手架 LIFO 退拆与 500 条破坏回滚日志 `RollbackJob`。 |
+| **模组精细交互、声影避险与工作台** | 声音感知 0ms 避险与昼夜/幻翼监视、`policy_whitelist` 五类自维护白名单、Storage Drawers 局部 UV 精确命中、`sophisticatedbackpacks` 与 AE2 自动找槽；F8 自适应亮/暗工作台、F4 节能限帧与 F9 急停。 |
 
 ## 快速开始
 
-1. 从发布页下载 **`MineCompanion-0.8.9.zip`**。关闭游戏，将其中的 `logistics-companion-0.8.9.jar` 放进对应实例的 `mods` 目录。升级时先在其他目录备份旧 JAR 和配置。
-2. 进入世界，按 **F8** 打开工作台。配置模型 API，或启用本机 Harness。开启 AI 接管后，按 **Home** 打开本地对话。
-3. 可直接在 F8 工作台「蓝图与建造」「历史与回滚」「跟随与陪同」启用蓝图施工、三档地形开垦预设、女仆值守或一键挂机，双人陪玩时主号发 `@小勤 跟着我` 即可同行。
+1. 从发布页下载 **`MineCompanion-0.9.0.zip`**。关闭游戏，将其中的 `logistics-companion-0.9.0.jar` 放进对应实例的 `mods` 目录。升级时先在其他目录备份旧 JAR 和配置。
+2. 进入世界，按 **F8** 打开工作台。配置多配置档模型 API，或启用本机 Harness（支持 `harness-wake-bridge.py` 回环唤醒）。开启 AI 接管后，按 **Home** 打开本地对话，或直接在「角色与人设」切换模板与 `@` 别名。
+3. 可直接在 F8 工作台「蓝图与建造」「历史与回滚」「跟随与陪同」「记忆与对话」查看状态、启用蓝图施工、三档地形开垦预设或一键挂机，多人场景发 `@小勤 ...` 即可智能识别闲聊、只读问答、改单、撤单或新建工单。
 4. 通过实际位置、菜单和库存变化确认结果。服务端权限与整合包变化会影响能够执行的操作。
 
 ## 接入外部 Harness
@@ -35,11 +35,11 @@ python -X utf8 harness-client.py --connection $connection capabilities
 
 根据当前 `capabilities` 和工具说明调用。网络超时后，先查询原请求回执。用 `list_library` 查可用技能，通过 `run_library_skill` 执行。共享包里的轨道 A 需要拿到生产成功回执，轨道 B 复用还会检查晋级状态及当前环境。
 
-## 0.8.9 正式版与贡献
+## 0.9.0 正式版与贡献
 
-**0.8.9 是面向 DeepSeek 协议与上下文工程的专项更新：精简工具菜单让每次请求的输入从 32,082 token 降到 15,740（−50.9%），整批动作在派发前一次读完，拒一条即整批不执行；并修掉连挖读格顺序、墙后右键拒绝不点名遮挡、断点跨进程续建、蓝图逐格比对与远端 API 的 HTTPS 校验等实机阻塞。** 感谢项目维护者、Muse、Hydrogen、Codex/Carbon/Neon/DeepSeek、Astra (`gpt-6.2-astra`)、Claude Opus 与 Gemini 的分工协同与多轮实机验证。 [完整版本与贡献记录](VERSION-HISTORY.md) · [0.8.9 发布说明](docs/releases/RELEASE-0.8.9-20261130.md)
+**0.9.0 在 `0.8.9` 协议与上下文工程底座上全面升级了多模型配置档、跨驱动 `CompanionJournal` 工作账本、主模型优先 7 意图 `@` 语义裁决与免 `@` 续话、本机回环主动唤醒合并、创造/生存 `/fly`/模组飞行 3D 跟随、统一「角色与人设」工坊及账本第 7 栏「记忆与对话」可观测视图。** 感谢项目维护者、Astra (`gpt-6.2-astra`)、Gemini、DeepSeek、Claude Opus、Muse 与 Hydrogen 等贡献者在多轮工程落地与对抗审阅中的协作。 [完整版本与贡献记录](VERSION-HISTORY.md) · [0.9.0 发布说明](docs/releases/RELEASE-0.9.0-20261201.md)
 
-本版通过离线构建和 **179 个测试套件 / 980 项自动化测试**（0 失败 / 0 错误 / 0 跳过），另完成 §7 实机验收与一轮只针对生存模式的运行验收。
+本版通过离线构建、**184 个测试套件 / 1003 项自动化测试**（0 失败 / 0 错误 / 0 跳过）以及 `test-harness-lease-client.py` (`28/28`) 与 `test-harness-wake-bridge.py` (`5/5`) 回归验证。
 
 ## 开发与反馈
 
@@ -58,4 +58,4 @@ Linux 或 macOS 可运行 `bash gradlew build`。产物在 `build/libs`。离线
 
 ## English
 
-MineCompanion is a client-side AI player companion for **Minecraft Java 1.20.1 on Forge**, running on Java 17. **0.8.9** is the official release for DeepSeek protocol and context engineering, building on **0.8.8**, which introduced a unified 3D terraforming/fill/irrigated farm reclamation engine (`terraform_preview`/`terraform_run`/`terraform_control`, `/fly` safe landing, 9×9 segmented waterlogged-slab irrigation, `pool_2x2` auto-refill, and checkpoint resume), pure-Java `.nbt`/`.litematic` blueprint building with 3D scaffolding & LIFO drop-collecting teardown, 500-entry honest rollback journal, 0ms sound danger reflex & daytime/phantom watch, agent-maintained `policy_whitelist`, Storage Drawers sub-slot UV targeting, two-phase `@` mention inbox with `GUEST` sandbox, and Workbench Studio light/dark polish (160 test suites / 799 tests passing). [Download 0.8.8](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.8.8) · [Version history and credits](VERSION-HISTORY.md)
+MineCompanion is a client-side AI player companion for **Minecraft Java 1.20.1 on Forge**, running on Java 17. **0.9.0** is the official release introducing multi-profile main/decision model stores (`ModelProfileStore`), persistent cross-driver work ledgers (`CompanionJournal` with atomic `claim_work` and verified delivery completion), Main-Model-first 7-intent `@` triage with configurable 90s–1h no-`@` follow-up and localhost-only coalesced Harness wakeup (`harness-wake-bridge.py`), creative/survival `/fly`/modded 3D flying follow, a unified Persona & `@` Identity Studio with theme-adaptive `DeskMultiLineBox` and AI-girl presets, and the observable Ledger Tab 7 (`WorkbenchMemoryView`), passing **184 test suites / 1003 JUnit tests** plus **28 + 5 Python integration tests** with zero failures. [Download 0.9.0](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) · [Version history and credits](VERSION-HISTORY.md)

@@ -2,6 +2,41 @@
 
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
 
+## 0.9.0 · 2026-12-01
+
+- 构建标识：`release-0.9.0-20261201-01`（`logistics-companion-0.9.0.jar`，尺寸 `17,227,253` 字节，SHA-256 `82DAA1518DB389E5D7CFCDAD0F297335E7B2D9D0745898F2773FFA0534E7C30A`；源码包 `logistics-companion-0.9.0-sources.jar`，尺寸 `15,035,673` 字节，SHA-256 `07F01ACA1EEC62E7BB7499CDA37E236329722C126853DE8BB3123B63D6A74D91`）。
+- 测试与静态校验：
+  - JUnit 5：`184` 个测试套件 / `1003` 项自动化测试（`0` 失败、`0` 错误、`0` 跳过；未新增 `@Disabled`，未使用 `--continue`）。
+  - Python 单测：`test-harness-lease-client.py` `28/28` 通过，`test-harness-wake-bridge.py` `5/5` 通过。
+  - Coremod 校验：`coremods/companion_input.js` SHA-256 维持 `0D70D197D7179F380139A9310A652C9D62A8918A204AC359B11E33C7D0F29CD4` 未修改；MCP 工具保持 `21` 项。
+- 发布终审与全版本整合（基于 `0.9.0rc1`–`rc4`）：
+  - **工作台草稿白名单隔离**：在 `WorkbenchScreen.java` 收敛 `SESSION_DRAFTS` 仅跨窗口关闭/重开保留 `persona/*` 与 `mention/aliases`，并在 `task()` 提交本地指令后清空 `command` 草稿；在 `WorkbenchSettingsViews.java` 复制人设/偏好前显式调用 `saveDrafts()`。
+  - **多配置档与隔离凭据**：新增 `ModelProfileStore`，支持主模型与局部判断层多配置档切换、重命名、删除与 origin 隔离凭据及原子回滚。
+  - **跨驱动持久账本与证据结案**：以 `work_id` 为单一真源构建 `CompanionJournal`，开放 `work_journal` / `claim_work` MCP 工具，严格按物流真实交付、补给缺口（`missingOrderCount`）与 `stock` 规则核验结案及幂等重放。
+  - **主模型优先 7 意图 `@` 裁决、免 `@` 续话与主动唤醒**：新增 `MentionTriagePolicy` / `MentionTriageService` / `MentionDialogueTracker` 与 `HarnessWakeupPolicy` / `HarnessWakeupService` / `harness-wake-bridge.py`，支持主模型优先短 JSON 7 意图裁决、1s 连发合并、90s–1h 可配免 `@` 续话及仅本机 `127.0.0.1` 回环唤醒合并，同时严格隔离只读查询与未授权访客。
+  - **3D 飞行跟随、统一「角色与人设」工坊与「记忆与对话」账本页**：`FollowPolicy` / `FollowControl` 兼容创造、生存 `/fly` 与模组飞行跟随；设置第 2 栏合一人设与 `@` 身份工坊（含 4 套模板、`DeskMultiLineBox` 多行编辑与单步撤回）；账本首页减负并在第 7 栏新增 `WorkbenchMemoryView`（`readTolerant` 容错与凭据脱敏展示）。
+  - 详细发版说明见 [0.9.0 发布说明](docs/releases/RELEASE-0.9.0-20261201.md)。
+
+## 0.9.0rc4 · 2026-12-01
+
+- 构建标识：`rc4-0.9.0-20261201-04`；通过 JUnit 5 `184` 套件 / `1003` 项及 Python `28/28` + `5/5`。
+- 合一「角色与人设」工坊（`PersonaPresets`、`DeskMultiLineBox`、`mention/aliases` 共享别名与 `@` 徽章），精简账本首页并新增第 7 栏 `记忆与对话`（`WorkbenchMemoryView` + `ConversationBook.readTolerant`）；同时修复外部审阅提出的 `action` 只读沙盒隔离、`isWakeEligible` 429 唤醒合并送达、`stock` 与缺失物流判定、`requestedOutcome` 幂等重放、`CANCEL_ORDER` 精准单任务停止及 `playerSeq` 异步竞态守卫。
+
+## 0.9.0rc3 · 2026-12-01
+
+- 构建标识：`rc3-0.9.0-20261201-03`；通过 JUnit 5 `183` 套件 / `997` 项及 Python `28/28` + `5/5`。
+- 落地跨驱动统一作用域（`canonicalWorldScope` / `scopesMatch`）、`claimWork` 原子代次、Harness 唤醒合并与失败不毒化去重、零副作用只读通道 `replyMemberReadOnlyQuery`，以及主模型优先 7 意图 `@` 裁决、整句保留和 90s–1h 可配免 `@` 续话与快捷工作台配置。
+
+## 0.9.0rc2 · 2026-12-01
+
+- 构建标识：`rc2-0.9.0-20261201-02`；通过 JUnit 5 `182` 套件 / `990` 项及 Python `28/28` + `4/4`。
+- MCP 正式暴露 `work_journal` 与 `claim_work`，`mentionTtlSeconds` 提升至 `600s`（`60..3600` 可调）并支持持久 `work_id` 回落；扩展唤醒元数据与 `harness-wake-bridge.py` 跨平台查找/`notify-only`；新增创造/生存 `/fly`/模组飞行 3D 跟随（`FollowPolicy` / `FollowControl`）。
+
+## 0.9.0rc1 · 2026-11-30
+
+- 构建标识：`rc1-0.9.0-20261130-01`；通过 JUnit 5 `182` 套件 / `988` 项及 Python `28/28` + `2/2`。
+- 完成主模型与判断层多配置档（`ModelProfileStore`）、`CompanionJournal` 跨驱动持久化工作账本、多人 `@` 精细分类/引用守卫/本机回环唤醒基础设施，以及 7 栏设置与 `DeskEditBox` 无重影渲染重构。
+
 ## 0.8.9 · 2026-11-30
 
 - 构建标识：`release-0.8.9-20261130-01`（`logistics-companion-0.8.9.jar`，尺寸与 SHA-256 见该版 `SHA256SUMS.txt`）。开发期沿用的分支名与文档前缀仍是 `0.8.9-deepseek`，两者指同一版本。

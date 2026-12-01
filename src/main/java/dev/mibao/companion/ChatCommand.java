@@ -42,6 +42,14 @@ public final class ChatCommand {
     return MentionPolicy.extractMention(message, configName, playerName);
   }
 
+  public static MentionPolicy.ExtractedMention extractMention(
+      String message,
+      String configName,
+      String playerName,
+      java.util.Collection<String> otherPlayerNames) {
+    return MentionPolicy.extractMention(message, configName, playerName, otherPlayerNames);
+  }
+
   static String followMention(String message, String name) {
     String body = message.stripLeading();
     var match = mention(body, name);

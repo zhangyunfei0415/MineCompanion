@@ -32,9 +32,17 @@ final class FollowControl {
   private BlockPos seen, goal, failedAt, endEntry;
   private Portal observedPortal, crossing, lastCrossing, lastTargetPortal;
   private String lastTargetDimension;
-  private int ticks, lastSeen, retryAfter, portalDeadline, failures, entryTicks;
+  private int ticks,
+      lastSeen,
+      retryAfter,
+      portalDeadline,
+      failures,
+      entryTicks,
+      takeoffTicks,
+      takeoffAttemptTicks,
+      landingTicks;
   private long lastSeenAt;
-  private boolean chasing, explicitPortal, rejoining;
+  private boolean chasing, explicitPortal, rejoining, flightActive;
   private String phase = "queued", detail = "等待控制空闲";
 
   private FollowControl(Target target, String profile, boolean allowEnd) {
@@ -428,6 +436,9 @@ final class FollowControl {
     }
     double distance = mc.player.distanceTo(player);
     String rangeMode = Store.data != null && Store.data.duty != null ? Store.data.duty.followRange : "NORMAL";
+    if (tickCreativeFlightFollow(player, rangeMode)) {
+      return;
+    }
     if (!FollowPolicy.chase(distance, chasing, rangeMode)) {
       release();
       chasing = false;
@@ -671,10 +682,237 @@ final class FollowControl {
   private void release() {
     if (goal != null) nav.stop();
     goal = null;
-    if (endEntry != null) {
+    if (endEntry != null || flightActive) {
       endEntry = null;
+      flightActive = false;
+      takeoffTicks = 0;
+      takeoffAttemptTicks = 0;
+      landingTicks = 0;
       Navigator.release();
+      PlayerControls.release();
     }
+  }
+
+  private boolean tickCreativeFlightFollow(Player targetPlayer, String rangeMode) {
+    var player = mc().player;
+    var level = mc().level;
+    if (player == null || level == null) return false;
+    boolean selfCanFly = canSelfFly(player);
+    boolean selfFlying = player.getAbilities().flying;
+    if (!selfCanFly) {
+      if (flightActive) releaseFlight();
+      return false;
+    }
+    double targetAirClearance = airClearanceBelow(level, targetPlayer);
+    boolean targetOnGround = targetPlayer.onGround() || targetAirClearance < 0.35;
+    boolean targetAirborne =
+        targetPlayer.getAbilities().flying
+            || (!targetPlayer.isInWater() && !targetPlayer.onClimbable() && targetAirClearance >= 1.5);
+    double dyTarget = targetPlayer.getY() - player.getY();
+    double horizDist =
+        Math.hypot(targetPlayer.getX() - player.getX(), targetPlayer.getZ() - player.getZ());
+    boolean groundBlocked = failures >= 1 || "route_blocked".equals(phase);
+    boolean wantFlight =
+        FollowPolicy.shouldFlyFollow(
+            selfCanFly,
+            selfFlying || flightActive,
+            targetAirborne,
+            targetOnGround,
+            targetAirClearance,
+            dyTarget,
+            horizDist,
+            groundBlocked);
+    if (!wantFlight) {
+      if (flightActive) {
+        if (selfFlying && hasSafeLandingBelow()) {
+          PlayerControls.motionState(false, false, false, true);
+          phase = "flying_landing";
+          detail = "飞行安全降落中";
+          return true;
+        }
+        releaseFlight();
+      }
+      return false;
+    }
+
+    if (goal != null) {
+      nav.stop();
+      goal = null;
+    }
+    failures = 0;
+    flightActive = true;
+
+    if (FollowPolicy.shouldLandFromFlight(
+        selfFlying,
+        targetAirborne,
+        targetOnGround,
+        targetAirClearance,
+        dyTarget,
+        horizDist,
+        hasSafeLandingBelow())) {
+      if (++landingTicks <= 80) {
+        PlayerControls.motionState(false, false, false, true);
+        phase = "flying_landing";
+        detail = "领队已落地，飞行安全降落中";
+        return true;
+      }
+      PlayerControls.release();
+      phase = "flying_hover";
+      detail = "降落超时，维持低空悬停";
+      return true;
+    }
+    landingTicks = 0;
+
+    if (!selfFlying) {
+      if (takeoffAttemptTicks == 0 && player.getAbilities().mayfly) {
+        player.getAbilities().flying = true;
+        player.onUpdateAbilities();
+        PlayerControls.motionState(false, true, false, false);
+        takeoffTicks = Math.max(takeoffTicks, 5);
+        takeoffAttemptTicks = 1;
+        phase = "flying_takeoff";
+        detail = "飞行起飞升空中";
+        return true;
+      }
+      if (takeoffAttemptTicks < 12) {
+        int step = takeoffAttemptTicks++;
+        boolean jumpDown = (step % 4) != 1;
+        PlayerControls.motionState(false, jumpDown, false, false);
+        phase = "flying_takeoff";
+        detail = "飞行起飞升空中";
+        return true;
+      }
+      releaseFlight();
+      return false;
+    }
+    takeoffAttemptTicks = 0;
+
+    if (takeoffTicks > 0 || player.onGround()) {
+      if (takeoffTicks > 0) takeoffTicks--;
+      PlayerControls.motionState(false, true, false, false);
+      phase = "flying_takeoff";
+      detail = "飞行起飞升空中";
+      return true;
+    }
+
+    boolean horizontalBlockedAhead = false;
+    if (horizDist > 0.5) {
+      double nx = (targetPlayer.getX() - player.getX()) / horizDist;
+      double nz = (targetPlayer.getZ() - player.getZ()) / horizDist;
+      for (double step : new double[] {1.2, 2.0}) {
+        int px = (int) Math.floor(player.getX() + nx * step);
+        int pz = (int) Math.floor(player.getZ() + nz * step);
+        int py = (int) Math.floor(player.getY());
+        var feetAhead = new BlockPos(px, py, pz);
+        var headAhead = feetAhead.above();
+        if ((level.hasChunkAt(feetAhead)
+                && !level.getBlockState(feetAhead).getCollisionShape(level, feetAhead).isEmpty())
+            || (level.hasChunkAt(headAhead)
+                && !level.getBlockState(headAhead).getCollisionShape(level, headAhead).isEmpty())) {
+          horizontalBlockedAhead = true;
+          break;
+        }
+      }
+    }
+    BlockPos aboveHead = player.blockPosition().above(2);
+    boolean headBlockedAbove =
+        level.hasChunkAt(aboveHead)
+            && !level.getBlockState(aboveHead).getCollisionShape(level, aboveHead).isEmpty();
+    BlockPos belowFeet = player.blockPosition().below();
+    boolean safeDescendBelow =
+        player.getY() > level.getMinBuildHeight() + 2
+            && !Navigator.lethalHazard(belowFeet)
+            && !Navigator.lethalHazard(belowFeet.below());
+
+    FollowPolicy.FlightInput steer =
+        FollowPolicy.steerFlight(
+            player.getX(),
+            player.getY(),
+            player.getZ(),
+            targetPlayer.getX(),
+            targetPlayer.getY(),
+            targetPlayer.getZ(),
+            rangeMode,
+            chasing,
+            Store.config.followSprint,
+            horizontalBlockedAhead,
+            headBlockedAbove,
+            safeDescendBelow);
+    chasing = steer.forward() || Math.abs(dyTarget) > 1.2;
+    player.setYRot(steer.yaw());
+    player.setXRot(steer.pitch());
+    PlayerControls.motionState(steer.forward(), steer.ascend(), steer.sprint(), steer.descend());
+    phase = steer.phase();
+    detail = steer.active() ? "飞行跟随中" : "空中悬停陪伴";
+    return true;
+  }
+
+  private static boolean canSelfFly(Player player) {
+    if (player == null) return false;
+    if (player.getAbilities().mayfly || player.getAbilities().flying) return true;
+    for (var inst : player.getAttributes().getSyncableAttributes()) {
+      var key = net.minecraft.core.registries.BuiltInRegistries.ATTRIBUTE.getKey(inst.getAttribute());
+      if (key == null) continue;
+      String path = key.getPath().toLowerCase(Locale.ROOT);
+      if ((path.contains("creative_flight") || path.contains("allow_flight")) && inst.getValue() > 0.0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static double airClearanceBelow(net.minecraft.world.level.Level level, Player targetPlayer) {
+    var box = targetPlayer.getBoundingBox().deflate(0.05, 0.0, 0.05);
+    double[][] corners = {
+      {box.minX, box.minZ},
+      {box.maxX, box.minZ},
+      {box.minX, box.maxZ},
+      {box.maxX, box.maxZ}
+    };
+    double minClearance = 8.0;
+    int startY = (int) Math.floor(box.minY);
+    int minY = Math.max(level.getMinBuildHeight(), startY - 8);
+    for (int y = startY; y >= minY; y--) {
+      for (double[] c : corners) {
+        BlockPos pos = new BlockPos((int) Math.floor(c[0]), y, (int) Math.floor(c[1]));
+        if (!level.hasChunkAt(pos)) continue;
+        var state = level.getBlockState(pos);
+        var shape = state.getCollisionShape(level, pos);
+        if (!shape.isEmpty()) {
+          double topY = y + shape.max(net.minecraft.core.Direction.Axis.Y);
+          double gap = Math.max(0.0, box.minY - topY);
+          if (gap < minClearance) minClearance = gap;
+        } else if (!state.getFluidState().isEmpty()) {
+          double gap = Math.max(0.0, box.minY - (y + 0.9));
+          if (gap < minClearance) minClearance = gap;
+        }
+      }
+    }
+    return minClearance;
+  }
+
+  private void releaseFlight() {
+    flightActive = false;
+    takeoffTicks = 0;
+    takeoffAttemptTicks = 0;
+    landingTicks = 0;
+    Navigator.release();
+    PlayerControls.release();
+  }
+
+  private boolean hasSafeLandingBelow() {
+    var player = mc().player;
+    var level = mc().level;
+    if (player == null || level == null) return false;
+    BlockPos feet = player.blockPosition();
+    for (int dy = 0; dy <= 8; dy++) {
+      BlockPos cell = feet.below(dy);
+      if (cell.getY() <= level.getMinBuildHeight()) return false;
+      if (!level.hasChunkAt(cell)) return false;
+      if (Navigator.lethalHazard(cell)) return false;
+      if (Navigator.stand(cell)) return true;
+    }
+    return false;
   }
 
   private void resetObservations() {
@@ -713,6 +951,7 @@ final class FollowControl {
     out.addProperty("target_name", f.target.name());
     out.addProperty("profile", f.profile);
     out.addProperty("phase", f.phase);
+    out.addProperty("flying_follow", f.flightActive);
     if (f.phase.equals("queued")) out.addProperty("queued_since_ms", f.queuedSince);
     if (f.lastTargetDimension != null) out.addProperty("last_known_dimension", f.lastTargetDimension);
     if (f.lastTargetPortal != null) out.add("last_known_portal", portalView(f.lastTargetPortal));

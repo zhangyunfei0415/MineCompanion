@@ -151,6 +151,21 @@ public final class Store {
     public java.util.List<String> customSoundWarn = new java.util.ArrayList<>();
     public java.util.List<String> customSoundInfo = new java.util.ArrayList<>();
     public java.util.List<String> customSoundIgnore = new java.util.ArrayList<>();
+    public boolean harnessWakeEnabled = false;
+    public String harnessWakeEndpoint = "http://127.0.0.1:25580/wake";
+    public String harnessWakeToken = "";
+    public String harnessWakeMode = "POLL_ONLY";
+    public int harnessWakeCooldownSec = 10;
+    public int mentionTtlSeconds = 600;
+    public String mentionJudgeMode = "MAIN_FIRST";
+    public int mentionFollowupSeconds = 90;
+    public boolean mentionBurstMerge = true;
+    public String mentionAliases = "";
+    public String activeMainProfileId = "";
+    public String activeDecisionProfileId = "";
+    public Map<String, ModelProfileStore.MainProfile> modelProfiles = new LinkedHashMap<>();
+    public Map<String, ModelProfileStore.DecisionProfile> decisionProfiles = new LinkedHashMap<>();
+    public Map<String, ModelProfileStore.CredentialEntry> localCredentials = new LinkedHashMap<>();
   }
 
   public static class Data {
@@ -164,6 +179,7 @@ public final class Store {
     public Map<String, JsonObject> favoriteOrders = new LinkedHashMap<>();
     public List<CommunityBoard.Member> members = new ArrayList<>();
     public CommunityBoard community = new CommunityBoard();
+    public CompanionJournal.Ledger workJournal = new CompanionJournal.Ledger();
     public Map<String, UsageStats.Total> usageStats = new LinkedHashMap<>();
     public Map<String, JsonObject> inventoryMemories = new LinkedHashMap<>();
     public String resourceDelivery = "", productionSource = "";
@@ -407,6 +423,7 @@ public final class Store {
     WhitelistPolicy.normalizeList(config.customSoundWarn, "sound_warn");
     WhitelistPolicy.normalizeList(config.customSoundInfo, "sound_info");
     WhitelistPolicy.normalizeList(config.customSoundIgnore, "sound_ignore");
+    ModelProfileStore.ensureInitialized(config);
     SkillLibrary.refresh();
   }
 
@@ -436,6 +453,21 @@ public final class Store {
     config.decisionLocalModel = loaded.decisionLocalModel;
     config.decisionLocalKey = loaded.decisionLocalKey;
     setDecisionAutoSubmit(loaded.decisionAutoSubmit);
+    if (loaded.decisionProfiles != null && !loaded.decisionProfiles.isEmpty()) {
+      config.decisionProfiles = loaded.decisionProfiles;
+      if (loaded.activeDecisionProfileId != null)
+        config.activeDecisionProfileId = loaded.activeDecisionProfileId;
+    }
+    if (loaded.localCredentials != null) {
+      for (var entry : loaded.localCredentials.entrySet()) {
+        if (entry.getKey() != null
+            && entry.getValue() != null
+            && "decision".equals(entry.getValue().scope)) {
+          config.localCredentials.put(entry.getKey(), entry.getValue());
+        }
+      }
+    }
+    ModelProfileStore.ensureInitialized(config);
     DecisionService.invalidate();
     if (lastSavedConfig != null) {
       lastSavedConfig =
@@ -575,7 +607,39 @@ public final class Store {
       if (t.requires == null) t.requires = new LinkedHashMap<>();
       if (t.note == null) t.note = "";
       if (t.delivery == null) t.delivery = "";
+      if (t.mentionId == null) t.mentionId = "";
+      if (t.role == null || t.role.isBlank()) t.role = "MEMBER";
+      if (t.runId == null) t.runId = "";
+      if (t.worldScope == null) t.worldScope = "";
+      int pipe = t.worldScope.indexOf('|');
+      if (pipe >= 0) {
+        String dimSuffix = t.worldScope.substring(pipe + 1).trim();
+        t.worldScope = CompanionJournal.canonicalWorldScope(t.worldScope);
+        if ((t.dimension == null || t.dimension.isBlank()) && !dimSuffix.isBlank()) {
+          t.dimension = dimSuffix;
+        }
+      } else {
+        t.worldScope = CompanionJournal.canonicalWorldScope(t.worldScope);
+      }
+      if (t.dateKey == null || t.dateKey.isBlank()) {
+        t.dateKey = t.created > 0 ? CompanionJournal.dateKey(t.created) : "";
+      }
+      if (t.targetPlace == null) t.targetPlace = t.delivery;
+      if (t.claimOwner == null) t.claimOwner = "";
+      if (t.lastDriver == null) t.lastDriver = "";
+      if (t.sourceEventId == null) t.sourceEventId = "";
+      if (t.pendingRequestId == null) t.pendingRequestId = "";
+      if (t.lastVerifiedSummary == null) t.lastVerifiedSummary = "";
+      if (t.closedByOwner == null) t.closedByOwner = "";
+      if (t.closedSummary == null) t.closedSummary = "";
+      if (t.requestedOutcome == null) t.requestedOutcome = "";
+      if (t.verifiedRef == null) t.verifiedRef = "";
+      if (t.revision <= 0) t.revision = 1;
+      if (t.activeDates == null) t.activeDates = new ArrayList<>();
+      if (!t.dateKey.isBlank() && !t.activeDates.contains(t.dateKey)) t.activeDates.add(0, t.dateKey);
     }
+    if (d.workJournal == null) d.workJournal = new CompanionJournal.Ledger();
+    CompanionJournal.syncAll(d, worldKey);
     if (d.usageStats == null) d.usageStats = new LinkedHashMap<>();
     d.usageStats.entrySet().removeIf(e -> e.getValue() == null);
     for (var t : d.usageStats.values()) {
@@ -676,6 +740,26 @@ public final class Store {
     } catch (Exception e) {
       Companion.log("设置保存失败，保留磁盘上的文件：" + e.getClass().getSimpleName());
     }
+  }
+
+  /** Persist settings.json atomically and rethrow errors so callers can roll back in-memory state. */
+  public static void saveSettingsAtomicChecked() throws Exception {
+    ModelProfileStore.ensureInitialized(config);
+    saveSettings();
+  }
+
+  public static void mutateSettingsChecked(Runnable mutation) throws Exception {
+    ModelProfileStore.runWithRollback(config, mutation, Store::saveSettingsAtomicChecked);
+  }
+
+  public static void applyMainProfile(String id) throws Exception {
+    mutateSettingsChecked(() -> ModelProfileStore.applyMain(config, id));
+    Agent.onModelProfileApplied();
+  }
+
+  public static void applyDecisionProfile(String id) throws Exception {
+    mutateSettingsChecked(() -> ModelProfileStore.applyDecision(config, id));
+    DecisionService.invalidate();
   }
 
   /** Marks memory dirty; Companion.tick merges pending writes into one save about every 5 seconds. */
@@ -806,6 +890,7 @@ public final class Store {
         && (d.goalBoards == null || d.goalBoards.isEmpty())
         && (d.rollbackJournals == null || d.rollbackJournals.isEmpty())
         && (d.blueprintCheckpoints == null || d.blueprintCheckpoints.isEmpty())
+        && (d.workJournal == null || d.workJournal.entries == null || d.workJournal.entries.isEmpty())
         && (d.scaffoldLedgers == null || d.scaffoldLedgers.isEmpty());
   }
 

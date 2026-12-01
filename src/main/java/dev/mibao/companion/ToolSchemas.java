@@ -340,7 +340,11 @@ public final class ToolSchemas {
         .getAsJsonObject("properties")
         .getAsJsonObject("requires")
         .addProperty("type", "object");
-    schema(out, "team_tasks", "当前世界成员与多人目标队列，ENDED只代表会话结束，不证明业务完成", "");
+    schema(
+        out,
+        "team_tasks",
+        "当前世界成员、多人目标队列与跨驱动持久工作账本（支持按日期/玩家/状态分页查询），ENDED只代表会话结束，不证明业务完成",
+        "date:s,date_from:s,date_to:s,player:s,status:s,offset:i,limit:i");
     schema(
         out,
         "team_task_done",

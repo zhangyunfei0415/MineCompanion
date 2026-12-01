@@ -90,7 +90,12 @@ public final class LogisticsRuntime {
     r.target = target;
     Store.data.logisticsRecords.put(r.id, r);
     var t = Store.data.community.active();
-    if (t != null && attach) t.orders.add(r.id);
+    if (t != null && attach) {
+      t.orders.add(r.id);
+      t.updatedAt = System.currentTimeMillis();
+      CompanionJournal.syncTask(
+          Store.data.workJournal, t, Store.data.logisticsRecords, Store.scope());
+    }
     trim();
     Store.save();
     return r;
@@ -207,6 +212,7 @@ public final class LogisticsRuntime {
         r.state = "SUSPENDED";
         r.note = "控制停止，先核实现状再安排剩余目标";
       }
+    CompanionJournal.syncAll(Store.data, Store.scope());
     for (var t : Store.data.stockTargets)
       if (t.enabled) {
         t.enabled = false;

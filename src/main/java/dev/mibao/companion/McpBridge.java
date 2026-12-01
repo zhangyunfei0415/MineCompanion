@@ -8,7 +8,10 @@ import net.minecraft.client.Minecraft;
 /** Optional authenticated stateless MCP endpoint, with full local harness tools. */
 public final class McpBridge {
   private static HarnessHttp server;
-  private static final Path DISCOVERY = Store.ROOT.resolve("harness-connection.json");
+
+  private static Path discoveryFile() {
+    return Store.ROOT.resolve("harness-connection.json");
+  }
 
   public static void restart() {
     if (server != null) server.close();
@@ -23,7 +26,7 @@ public final class McpBridge {
       if (server != null) server.close();
       server = null;
       try {
-        Files.deleteIfExists(DISCOVERY);
+        Files.deleteIfExists(discoveryFile());
       } catch (Exception ignored) {
       }
       return;
@@ -38,7 +41,7 @@ public final class McpBridge {
       connection.addProperty("version", BuildInfo.VERSION);
       connection.addProperty("build", BuildInfo.ID);
       Files.createDirectories(Store.ROOT);
-      Files.writeString(DISCOVERY, connection.toString());
+      Files.writeString(discoveryFile(), connection.toString());
       Companion.log("本机MCP/Harness接口已启动：" + server.port() + "；认证信息只写入本机连接文件");
     } catch (Exception failed) {
       if (server != null) server.close();
@@ -158,6 +161,25 @@ public final class McpBridge {
         "List pending or acknowledged multiplayer player_mention dialogues in current scope");
     tool(
         a,
+        "work_journal",
+        "Read persistent cross-driver work journal (survives mention TTL expiry and driver handoff); filter by date/date_from/date_to/player/status with offset/limit pagination",
+        "date:s",
+        "date_from:s",
+        "date_to:s",
+        "player:s",
+        "status:s",
+        "offset:i",
+        "limit:i");
+    tool(
+        a,
+        "claim_work",
+        "Atomically claim an open persistent work_id from work_journal (works even after mention TTL expires) and activate it for execution; returns claim_generation",
+        "lease:s!",
+        "work_id:s!",
+        "verified:b",
+        "evidence_ref:s");
+    tool(
+        a,
         "reply",
         "Display a local-only assistant reply; never public chat",
         "lease:s!",
@@ -165,7 +187,7 @@ public final class McpBridge {
     tool(
         a,
         "reply_to_mention",
-        "Safely reply to a verified multiplayer @mention or active community task through ChatOutbox",
+        "Safely reply to a verified multiplayer @mention or persisted community task through ChatOutbox",
         "lease:s!",
         "mention_id:s",
         "task_id:s",
@@ -175,10 +197,12 @@ public final class McpBridge {
     tool(
         a,
         "accept_mention_work",
-        "Promote an authorized player_mention into a queued CommunityBoard task",
+        "Promote an authorized player_mention (or persisted fallback work_id if expired) into an active claimed task",
         "lease:s!",
         "mention_id:s!",
-        "note:s");
+        "note:s",
+        "verified:b",
+        "evidence_ref:s");
     tool(
         a,
         "complete_mention_task",
@@ -187,7 +211,8 @@ public final class McpBridge {
         "task_id:s",
         "outcome:s",
         "summary:s",
-        "reply_text:s");
+        "reply_text:s",
+        "claim_generation:i");
     tool(
         a,
         "record",
@@ -217,7 +242,11 @@ public final class McpBridge {
             "request_id:s!",
             "epoch:i!",
             "scope:s!",
-            "tool:s!");
+            "tool:s!",
+            "work_id:s",
+            "claim_generation:i",
+            "mention_id:s",
+            "guest_mode:b");
     var args = new JsonObject();
     args.addProperty("type", "object");
     args.addProperty("additionalProperties", true);

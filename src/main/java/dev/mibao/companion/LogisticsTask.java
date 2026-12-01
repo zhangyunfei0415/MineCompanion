@@ -426,6 +426,7 @@ public final class LogisticsTask implements LocalRoutine {
     record.uncertain = pending;
     record.ended = System.currentTimeMillis();
     record.note = "作业停止，未确认操作不重放";
+    CompanionJournal.syncAll(Store.data, Store.scope());
   }
 
   private void end(boolean success, String note) {
@@ -449,6 +450,7 @@ public final class LogisticsTask implements LocalRoutine {
     card.ended = record.ended;
     card.phase = record.summary();
     card.uncertain = record.uncertain;
+    CompanionJournal.syncAll(Store.data, Store.scope());
     Store.save();
     done.accept(record.receiptJson(success).toString());
   }

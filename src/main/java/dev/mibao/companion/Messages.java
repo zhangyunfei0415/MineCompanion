@@ -37,6 +37,13 @@ public final class Messages {
     }
   }
 
+  public enum ReceiptState {
+    LOCAL_ONLY,
+    SUPPRESSED,
+    QUEUED_PUBLIC,
+    SENT_TO_SERVER
+  }
+
   public static boolean mentionReply(
       String recipient,
       String text,
@@ -44,24 +51,38 @@ public final class Messages {
       String mode,
       boolean ackAlreadySent,
       boolean recordIdentity) {
+    return mentionReplyDetailed(recipient, text, phase, mode, ackAlreadySent, recordIdentity)
+        == ReceiptState.QUEUED_PUBLIC;
+  }
+
+  public static ReceiptState mentionReplyDetailed(
+      String recipient,
+      String text,
+      MentionPolicy.ReplyPhase phase,
+      String mode,
+      boolean ackAlreadySent,
+      boolean recordIdentity) {
     String clean = Rules.clean(text, 1200);
-    if (clean.isBlank()) return false;
+    if (clean.isBlank()) return ReceiptState.SUPPRESSED;
     if (recordIdentity) CompanionIdentity.record("assistant", clean);
     Companion.log(clean);
     HarnessController.message(clean);
     Hud.notice(clean);
-    if (clean.startsWith("{") || clean.startsWith("[")) return false;
+    if (clean.startsWith("{") || clean.startsWith("[")) return ReceiptState.LOCAL_ONLY;
     LocalDialogue.add(Store.config.name, clean);
+    if (!Store.config.publicReply) return ReceiptState.LOCAL_ONLY;
     if (!MentionPolicy.shouldSendPublicReply(
-        Store.config.publicReply, phase, mode, ackAlreadySent, clean)) {
-      return false;
+        true, phase, mode, ackAlreadySent, clean)) {
+      return ReceiptState.SUPPRESSED;
     }
     return outbox.offerSafe(
-        Store.config.name,
-        recipient,
-        CommunityReport.compact(clean, mode),
-        Store.scope(),
-        System.currentTimeMillis());
+            Store.config.name,
+            recipient,
+            CommunityReport.compact(clean, mode),
+            Store.scope(),
+            System.currentTimeMillis())
+        ? ReceiptState.QUEUED_PUBLIC
+        : ReceiptState.SUPPRESSED;
   }
 
   public static void notice(String text) {

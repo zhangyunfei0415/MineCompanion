@@ -197,6 +197,7 @@ public final class Companion {
     if (now && !connected) {
       Store.connect();
       CommunityTasks.reconnect();
+      CommunityTasks.resetTransientDialogue();
       Perception.reset();
       WorldSense.reset();
       DynamicScene.reset();
@@ -224,6 +225,7 @@ public final class Companion {
     }
     if (!now && connected) {
       Agent.stop("游戏断开，休息");
+      CommunityTasks.resetTransientDialogue();
       WatchPowerSaver.resetOnDisconnect();
       ExplorationMemory.leave();
       Store.disconnect();
@@ -262,6 +264,7 @@ public final class Companion {
       guarded("InventoryMemory", InventoryMemory::tick);
       guarded("VisualAssist", VisualAssist::tick);
       guarded("Messages", Messages::tick);
+      guarded("CommunityMention", CommunityTasks::tickMentionRuntime);
       guarded("StatusLink", StatusLink::tick);
       guarded("QuestBookBridge", QuestBookBridge::tick);
       guarded("SoundSense", SoundSense::attach);
@@ -427,23 +430,59 @@ public final class Companion {
         e instanceof ClientChatReceivedEvent.Player player
             ? player.getPlayerChatMessage().signedContent()
             : text;
+    List<String> knownOthers = new ArrayList<>();
+    if (mc.getConnection() != null) {
+      for (var pInfo : mc.getConnection().getOnlinePlayers()) {
+        if (pInfo != null && pInfo.getProfile() != null) knownOthers.add(pInfo.getProfile().getName());
+      }
+    }
+    for (var m : Store.data.members) {
+      if (m != null && m.name != null && !m.name.isBlank()) knownOthers.add(m.name);
+    }
+    String botGameName = mc.player.getGameProfile().getName();
     MentionPolicy.ExtractedMention extracted =
-        ChatCommand.extractMention(
-            rawBody, Store.config.name, mc.player.getGameProfile().getName());
+        MentionPolicy.extractMention(
+            rawBody, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers);
     if (extracted == null && !(e instanceof ClientChatReceivedEvent.Player)) {
       extracted =
-          ChatCommand.extractMention(
-              text, Store.config.name, mc.player.getGameProfile().getName());
+          MentionPolicy.extractMention(
+              text, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers);
     }
-    if (extracted == null) return;
-    if (e.getSender() == null || mc.getConnection() == null) return;
+    if (extracted == null) {
+      if (e.getSender() != null && mc.getConnection() != null && !Messages.isOwnReply(text)) {
+        var info = mc.getConnection().getPlayerInfo(e.getSender());
+        if (info != null) {
+          String senderUuid = e.getSender().toString();
+          String sender = info.getProfile().getName();
+          if (CommunityTasks.hasActiveFollowupOrBurst(senderUuid)
+              && !MentionPolicy.mentionsOtherPlayer(
+                  rawBody, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers)) {
+            try {
+              CommunityTasks.receiveFollowup(senderUuid, sender, rawBody);
+            } catch (Exception failure) {
+              Messages.teamReport(
+                  sender, "续话未执行：" + Rules.clean(failure.getMessage(), 180), Store.config.teamReport);
+            }
+          }
+        }
+      }
+      return;
+    }
+    if (e.getSender() == null || mc.getConnection() == null) {
+      TaskTimeline.add("mention_no_sender_uuid", Rules.clean(text, 120), "");
+      HarnessController.unverifiedSystemMention(extracted.alias(), text);
+      return;
+    }
     var info = mc.getConnection().getPlayerInfo(e.getSender());
-    if (info == null) return;
+    if (info == null) {
+      TaskTimeline.add("mention_unknown_player", Rules.clean(text, 120), "");
+      HarnessController.unverifiedSystemMention(extracted.alias(), text);
+      return;
+    }
     String sender = info.getProfile().getName();
-    if (sender.equalsIgnoreCase(mc.player.getGameProfile().getName())
-        && Messages.isOwnReply(text)) return;
+    if (sender.equalsIgnoreCase(botGameName) && Messages.isOwnReply(text)) return;
     try {
-      CommunityTasks.receiveMention(e.getSender().toString(), sender, extracted);
+      CommunityTasks.receiveMention(e.getSender().toString(), sender, extracted, rawBody);
     } catch (Exception failure) {
       Messages.teamReport(
           sender, "接单未执行：" + Rules.clean(failure.getMessage(), 180), Store.config.teamReport);

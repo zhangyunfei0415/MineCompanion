@@ -18,7 +18,9 @@ public final class PlayerMentionInbox {
   }
 
   public static final int MAX_ENTRIES = 32;
-  public static final long DEFAULT_TTL_MS = 120_000L;
+  public static final long DEFAULT_TTL_MS = 600_000L;
+  public static final long MIN_TTL_MS = 60_000L;
+  public static final long MAX_TTL_MS = 3_600_000L;
   public static final long GUEST_COOLDOWN_MS = 10_000L;
 
   public static final class Mention {
@@ -34,10 +36,20 @@ public final class PlayerMentionInbox {
     public final String text;
     public State state;
     public String taskId = "";
+    public String intentKind = "";
     public boolean ackSent;
     public int guestReplyCount;
     public String resolution = "";
     public long resolvedAtMs;
+
+    public boolean isReadOnlyOrGuest() {
+      if (role == MentionPolicy.Role.GUEST) return true;
+      String k = intentKind == null ? "" : intentKind.strip().toUpperCase(Locale.ROOT);
+      return "READ_ONLY_QUERY".equals(k)
+          || "GUEST_CHAT".equals(k)
+          || "SOCIAL_ACK".equals(k)
+          || "IGNORED".equals(k);
+    }
 
     Mention(
         String id,
@@ -83,6 +95,7 @@ public final class PlayerMentionInbox {
       for (String c : MentionPolicy.capabilities(role)) caps.add(c);
       o.add("capabilities", caps);
       o.addProperty("state", state.name());
+      if (intentKind != null && !intentKind.isBlank()) o.addProperty("intent_kind", intentKind);
       if (!taskId.isBlank()) o.addProperty("task_id", taskId);
       if (!resolution.isBlank()) o.addProperty("resolution", resolution);
       return o;
@@ -101,6 +114,19 @@ public final class PlayerMentionInbox {
       String alias,
       String text,
       long nowMs) {
+    return enqueue(scope, worldGeneration, senderUuid, senderName, role, alias, text, nowMs, DEFAULT_TTL_MS);
+  }
+
+  public synchronized Mention enqueue(
+      String scope,
+      long worldGeneration,
+      String senderUuid,
+      String senderName,
+      MentionPolicy.Role role,
+      String alias,
+      String text,
+      long nowMs,
+      long ttlMs) {
     pruneLocked(scope, nowMs);
     String safeScope = scope == null ? "" : scope;
     String safeUuid = senderUuid == null ? "" : senderUuid.strip();
@@ -127,13 +153,14 @@ public final class PlayerMentionInbox {
       entries.remove(removeIdx >= 0 ? removeIdx : 0);
     }
 
+    long effectiveTtl = Math.max(MIN_TTL_MS, Math.min(MAX_TTL_MS, ttlMs));
     Mention m =
         new Mention(
             "m-" + UUID.randomUUID().toString().substring(0, 12),
             safeScope,
             worldGeneration,
             nowMs,
-            nowMs + DEFAULT_TTL_MS,
+            nowMs + effectiveTtl,
             safeUuid,
             safeName,
             role,
@@ -202,6 +229,9 @@ public final class PlayerMentionInbox {
     }
     if (!MentionPolicy.canWork(m.role)) {
       throw new IllegalArgumentException("[PERMISSION_DENIED] 访客仅允许安全聊天，禁止创建或执行任务");
+    }
+    if (m.isReadOnlyOrGuest()) {
+      throw new IllegalArgumentException("[READ_ONLY_MENTION] 该提及为只读或寒暄会话，禁止提升为工单");
     }
     if (m.state == State.RESOLVED && !m.taskId.isBlank()) {
       return m.taskId;

@@ -24,9 +24,11 @@ public final class WorkbenchScreen extends Screen {
 
   private record ScrollWidget(AbstractWidget widget, int baseY) {}
 
-  private static final String[] SETTINGS_NAV = {"模型与连接", "权限与安全", "输入与感知", "显示与陪伴", "数据与维护"};
+  private static final String[] SETTINGS_NAV = {
+      "模型与配置档", "接入与唤醒", "角色与人设", "权限与安全", "输入与感知", "外观与显示", "数据与维护"
+  };
   private static final String[] LEDGER_NAV = {
-      "当前任务", "基地与库存", "技能与知识", "蓝图与建造", "历史与回滚", "空间与地图", "跟随与陪同"
+      "当前任务", "基地与库存", "技能与知识", "蓝图与建造", "历史与回滚", "空间与地图", "跟随与陪同", "记忆与对话"
   };
 
   private final Screen previous;
@@ -36,6 +38,7 @@ public final class WorkbenchScreen extends Screen {
   private final WorkbenchDutyView dutyView = new WorkbenchDutyView(this);
   private final WorkbenchBlueprintView blueprintView = new WorkbenchBlueprintView(this);
   private final WorkbenchRollbackView rollbackView = new WorkbenchRollbackView(this);
+  private final WorkbenchMemoryView memoryView = new WorkbenchMemoryView(this);
 
   private boolean settings, knowledgeSubTab, historyTaskSubTab;
   private int page, scroll, y, maxY;
@@ -50,9 +53,12 @@ public final class WorkbenchScreen extends Screen {
   private boolean draggingScrollbar;
   private int dragStartMouseY, dragStartScroll;
 
+  private static final Map<String, String> SESSION_DRAFTS = new HashMap<>();
+
   private final Map<String, String> drafts = new HashMap<>();
   private final Set<String> dirtyKeys = new HashSet<>();
   private final Map<String, EditBox> fields = new LinkedHashMap<>();
+  private final Map<String, DeskMultiLineBox> multiFields = new LinkedHashMap<>();
   private final Map<String, Integer> scrolls = new HashMap<>();
   private final List<DrawLine> lines = new ArrayList<>();
   private final List<DrawCard> cards = new ArrayList<>();
@@ -66,6 +72,7 @@ public final class WorkbenchScreen extends Screen {
     var mc = net.minecraft.client.Minecraft.getInstance();
     previous = mc.screen;
     previousMenu = mc.player == null ? null : mc.player.containerMenu;
+    drafts.putAll(SESSION_DRAFTS);
   }
 
   UiTheme theme() {
@@ -104,8 +111,22 @@ public final class WorkbenchScreen extends Screen {
     return dirtyKeys.stream().anyMatch(k -> k.startsWith(prefix));
   }
 
+  boolean hasDraftKey(String key) {
+    return drafts.containsKey(key);
+  }
+
   void putDraft(String key, String value) {
     drafts.put(key, value);
+  }
+
+  void putDraftDirty(String key, String value, String baseline) {
+    drafts.put(key, value);
+    if (!Objects.equals(value, baseline)) dirtyKeys.add(key);
+    else dirtyKeys.remove(key);
+  }
+
+  void resetScroll() {
+    scroll = 0;
   }
 
   String value(String key, String fallback) {
@@ -158,6 +179,7 @@ public final class WorkbenchScreen extends Screen {
   private <T extends AbstractWidget> T addContent(T widget, int baseY) {
     if (widget instanceof DeskButton db) db.clip(box.top(), box.bottom());
     if (widget instanceof DeskEditBox de) de.clip(box.top(), box.bottom());
+    if (widget instanceof DeskMultiLineBox dm) dm.clip(box.top(), box.bottom());
     contentWidgets.add(new ScrollWidget(widget, baseY));
     int py = baseY - scroll;
     widget.setY(py);
@@ -490,6 +512,43 @@ public final class WorkbenchScreen extends Screen {
     return e;
   }
 
+  DeskMultiLineBox multiLineField(
+      String key, String label, String value, int max, int boxHeight, Consumer<String> responder) {
+    mutedText(label);
+    int py = y - scroll;
+    var boxWidget =
+        new DeskMultiLineBox(
+            font,
+            box.left() + 2,
+            py,
+            box.width() - 4,
+            boxHeight,
+            Component.literal(label),
+            Component.literal(label));
+    boxWidget.setCharacterLimit(max);
+    String initial = drafts.getOrDefault(key, value);
+    boxWidget.setValue(initial);
+    boolean isDirty = !Objects.equals(boxWidget.getValue(), value);
+    if (isDirty) dirtyKeys.add(key);
+    else dirtyKeys.remove(key);
+    boxWidget.dirty(isDirty);
+    boxWidget.setValueListener(
+        v -> {
+          drafts.put(key, v);
+          boolean d = !Objects.equals(v, value);
+          if (d) dirtyKeys.add(key);
+          else dirtyKeys.remove(key);
+          boxWidget.dirty(d);
+          responder.accept(v);
+        });
+    responder.accept(boxWidget.getValue());
+    multiFields.put(key, boxWidget);
+    addContent(boxWidget, y);
+    y += boxHeight + 6;
+    maxY = Math.max(maxY, y);
+    return boxWidget;
+  }
+
   // --- Navigation & State ---
 
   private void safe(Runnable run) {
@@ -517,8 +576,19 @@ public final class WorkbenchScreen extends Screen {
     rebuild();
   }
 
+  private static boolean isPersistableDraftKey(String key) {
+    return key != null && (key.startsWith("persona/") || key.equals("mention/aliases"));
+  }
+
   void saveDrafts() {
     fields.forEach((key, value) -> drafts.put(key, value.getValue()));
+    multiFields.forEach((key, value) -> drafts.put(key, value.getValue()));
+    SESSION_DRAFTS.clear();
+    for (var entry : drafts.entrySet()) {
+      if (isPersistableDraftKey(entry.getKey())) {
+        SESSION_DRAFTS.put(entry.getKey(), entry.getValue());
+      }
+    }
   }
 
   private void detail(String id) {
@@ -530,6 +600,10 @@ public final class WorkbenchScreen extends Screen {
   }
 
   void section(int tab, boolean root) {
+    if (tab == 16 && root) {
+      go(true, 2);
+      return;
+    }
     saveDrafts();
     if (section < 0) {
       var owner = DeskRoute.of(tab, root);
@@ -573,6 +647,7 @@ public final class WorkbenchScreen extends Screen {
   void clearDrafts(String prefix) {
     drafts.keySet().removeIf(k -> k.startsWith(prefix));
     dirtyKeys.removeIf(k -> k.startsWith(prefix));
+    SESSION_DRAFTS.keySet().removeIf(k -> k.startsWith(prefix));
   }
 
   private void task(String text) {
@@ -580,6 +655,9 @@ public final class WorkbenchScreen extends Screen {
       status = "请先填写任务";
       return;
     }
+    command = "";
+    drafts.remove("command");
+    dirtyKeys.remove("command");
     onClose();
     Agent.submit(text, true);
   }
@@ -593,6 +671,7 @@ public final class WorkbenchScreen extends Screen {
     badges.clear();
     keycaps.clear();
     fields.clear();
+    multiFields.clear();
 
     computeGeometry();
     y = box.top();
@@ -787,7 +866,8 @@ public final class WorkbenchScreen extends Screen {
         case 3 -> blueprintView.render();
         case 4 -> historyAndRollback();
         case 5 -> exploration();
-        default -> dutyView.render();
+        case 6 -> dutyView.render();
+        default -> memoryView.render();
       }
     }
     scroll = Math.min(scroll, maxScroll());
@@ -1016,9 +1096,12 @@ public final class WorkbenchScreen extends Screen {
               },
               "蓝图与建造（" + bpCount + " 份）",
               () -> go(false, 3));
-          button(
+          row(
               "全屏分层探索地图",
-              () -> minecraft.setScreen(new ExplorationMapScreen(this)));
+              () -> minecraft.setScreen(new ExplorationMapScreen(this)),
+              "记忆与对话账本",
+              () -> go(false, 7));
+          toggle("空闲自主工作", () -> Agent.autonomous, v -> Agent.autonomous = v);
           if (Cooperation.active()) {
             row(
                 "协同：交回 AI",
@@ -1034,103 +1117,6 @@ public final class WorkbenchScreen extends Screen {
                   rebuild();
                 });
           }
-        });
-
-    collapsibleCard(
-        "home/logistics",
-        "后勤委托与库存",
-        "常用",
-        t.accent(),
-        winH >= 310,
-        () -> {
-          row("统一委托 / 自动交付", () -> section(19, false), "多人任务队列", () -> section(18, false));
-          row("常备背包", () -> section(20, false), "持续库存维护", () -> section(21, false));
-          button("委托结果、常用任务与恢复记录", () -> section(22, false));
-        });
-
-    collapsibleCard(
-        "home/actions",
-        "直接动作",
-        "",
-        0,
-        false,
-        () -> {
-          row("原版补给与搬运", () -> section(9, false), "制作与熔炼", () -> section(13, false));
-          row("预制动作与农作", () -> section(10, false), "背包操作", () -> section(12, false));
-        });
-
-    var followTarget = FollowControl.savedTarget();
-    collapsibleCard(
-        "home/follow",
-        "跟随玩家",
-        FollowControl.active() ? "跟随中" : (followTarget == null ? "未选" : followTarget.name()),
-        FollowControl.active() ? t.success() : t.accentAlt(),
-        false,
-        () -> {
-          mutedText(followTarget == null ? "请选择要跟随的其他玩家" : "已选择 " + followTarget.name());
-          if (FollowControl.active()) text(FollowControl.shortStatus());
-          mutedText("本地对话：跟随 玩家名 / 停止跟随 · 聊天：@" + Store.config.name + " 跟我");
-          row(
-              "选择玩家",
-              () -> minecraft.setScreen(new FollowTargetScreen(this)),
-              FollowControl.active() ? "停止跟随" : "开始跟随",
-              () -> {
-                onClose();
-                FollowControl.toggle();
-              });
-          button(
-              "陪伴预设 · " + FollowControl.profileLabel(Store.data.followProfile),
-              () -> {
-                Store.data.followProfile =
-                    switch (Store.data.followProfile) {
-                      case "follow" -> "nether";
-                      case "nether" -> "end";
-                      default -> "follow";
-                    };
-                Store.saveWorld();
-                rebuild();
-              });
-          if (Store.data.followProfile.equals("end")) {
-            button(
-                "允许跟着进出已确认的末地门 · " + (Store.data.followEndPortal ? "开" : "关"),
-                () -> {
-                  Store.data.followEndPortal = !Store.data.followEndPortal;
-                  Store.saveWorld();
-                  rebuild();
-                });
-          }
-        });
-
-    collapsibleCard(
-        "home/mining",
-        "采矿委托",
-        "",
-        0,
-        false,
-        () -> {
-          field(
-              "mining_goal",
-              "例如：挖 16 个粗铁送回交付箱，或从这里挖台阶下到 Y=16",
-              miningGoal,
-              v -> miningGoal = v);
-          primaryButton(
-              "交给 AI 规划并执行",
-              () -> task(miningGoal.isBlank() ? "" : "采矿委托：" + miningGoal.strip()));
-        });
-
-    collapsibleCard(
-        "home/advanced",
-        "推理强度、执行风格与自主",
-        "",
-        0,
-        false,
-        () -> {
-          strategyControls(false);
-          toggle("空闲自主工作", () -> Agent.autonomous, v -> Agent.autonomous = v);
-          toggle(
-              "合成手势批量分配",
-              () -> Store.config.craftGestures,
-              v -> Store.config.craftGestures = v);
         });
   }
 
@@ -1148,6 +1134,16 @@ public final class WorkbenchScreen extends Screen {
               () -> minecraft.setScreen(new NoticeScreen(this, InventoryMemory.human())),
               "世界记忆与纠错",
               () -> section(2, false));
+        });
+    collapsibleCard(
+        "world/legacy_stock",
+        "常备背包与自动库存维护（可选表单）",
+        "按需",
+        t.textMuted(),
+        false,
+        () -> {
+          mutedText("常规请直接在聊天/本地对话中通过口令下单；下方为旧版固定维护表单。");
+          row("常备背包", () -> section(20, false), "持续库存维护", () -> section(21, false));
         });
     if (!Store.data.places.isEmpty()) {
       card(
@@ -2951,8 +2947,10 @@ public final class WorkbenchScreen extends Screen {
   @Override
   public void tick() {
     super.tick();
+    for (var dm : multiFields.values()) dm.tick();
     if (++ticks % 10 == 0
         && !(getFocused() instanceof EditBox)
+        && !(getFocused() instanceof DeskMultiLineBox)
         && section < 0
         && ((!settings && (page == 0 || page == 3 || page == 4))
             || (settings && (page == 0 || page == 2)))) {
@@ -2977,6 +2975,7 @@ public final class WorkbenchScreen extends Screen {
       var cw = chromeWidgets.get(i);
       if (cw.mouseClicked(mx, my, button)) {
         setFocused(cw);
+        if (button == 0) setDragging(true);
         return true;
       }
     }
@@ -2985,6 +2984,7 @@ public final class WorkbenchScreen extends Screen {
         var sw = contentWidgets.get(i).widget();
         if (sw.visible && sw.mouseClicked(mx, my, button)) {
           setFocused(sw);
+          if (button == 0) setDragging(true);
           return true;
         }
       }
@@ -3010,6 +3010,7 @@ public final class WorkbenchScreen extends Screen {
 
   @Override
   public boolean mouseReleased(double mx, double my, int button) {
+    if (button == 0) setDragging(false);
     if (button == 0 && draggingScrollbar) {
       draggingScrollbar = false;
       return true;
@@ -3019,6 +3020,9 @@ public final class WorkbenchScreen extends Screen {
 
   @Override
   public boolean mouseScrolled(double mx, double my, double delta) {
+    for (var dm : multiFields.values()) {
+      if (dm.tryScrollInside(mx, my, delta)) return true;
+    }
     if (mx >= winX + box.nav()) {
       int next = Rules.bounded(scroll - (int) (delta * 28), 0, maxScroll());
       if (next != scroll) {

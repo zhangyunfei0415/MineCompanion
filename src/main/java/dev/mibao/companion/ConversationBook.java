@@ -12,6 +12,16 @@ import java.util.*;
 public final class ConversationBook {
   public record Event(long at, String world, String dimension, String kind, String text) {}
 
+  public record ReadReport(List<Event> events, int skippedMalformed) {}
+
+  private static String redactSecrets(String text) {
+    if (text == null) return "";
+    String cleaned = Rules.clean(text, 3000);
+    return cleaned.matches("(?is).*(authorization|bearer |api[_ -]?key|sk-[a-z0-9]).*")
+        ? "内容已隐藏：可能包含凭据"
+        : cleaned;
+  }
+
   private static final Gson JSON = new Gson();
   private final Path root;
 
@@ -47,7 +57,7 @@ public final class ConversationBook {
                     world,
                     Rules.clean(dimension, 100),
                     kind,
-                    Rules.clean(text, 3000)))
+                    redactSecrets(text)))
             + "\n",
         StandardCharsets.UTF_8,
         StandardOpenOption.CREATE,
@@ -72,6 +82,33 @@ public final class ConversationBook {
       }
     }
     return List.copyOf(rows);
+  }
+
+  public ReadReport readTolerant(String world, int count) throws Exception {
+    Path p = file(world);
+    if (!Files.exists(p)) return new ReadReport(List.of(), 0);
+    if (Files.size(p) > 3_000_000) throw new IllegalArgumentException("对话文件过大，请先备份检查");
+    var rows = new ArrayDeque<Event>();
+    int skipped = 0;
+    try (var stream = Files.lines(p, StandardCharsets.UTF_8)) {
+      var it = stream.iterator();
+      while (it.hasNext()) {
+        String line = it.next();
+        if (line.isBlank()) continue;
+        try {
+          Event e = JSON.fromJson(line, Event.class);
+          if (e == null || !world.equals(e.world) || e.text == null || e.kind == null) {
+            skipped++;
+            continue;
+          }
+          rows.add(e);
+          while (rows.size() > Rules.bounded(count, 1, 200)) rows.removeFirst();
+        } catch (Exception badLine) {
+          skipped++;
+        }
+      }
+    }
+    return new ReadReport(List.copyOf(rows), skipped);
   }
 
   public String context(String world, int maxChars) throws Exception {

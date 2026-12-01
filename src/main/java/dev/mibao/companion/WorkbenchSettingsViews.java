@@ -7,6 +7,8 @@ import net.minecraft.client.Minecraft;
 final class WorkbenchSettingsViews {
   private final WorkbenchScreen ui;
   private String whitelistCategory = "left_tap";
+  private String mainDraftProtocol = "";
+  private int personaDocTab;
 
   WorkbenchSettingsViews(WorkbenchScreen ui) {
     this.ui = ui;
@@ -19,10 +21,12 @@ final class WorkbenchSettingsViews {
       return;
     }
     switch (page) {
-      case 0 -> connection();
-      case 1 -> permissions();
-      case 2 -> input();
-      case 3 -> appearance();
+      case 0 -> modelsAndProfiles();
+      case 1 -> connectionAndWakeup();
+      case 2 -> personaAndCharacter();
+      case 3 -> permissions();
+      case 4 -> input();
+      case 5 -> appearance();
       default -> maintenance();
     }
   }
@@ -36,7 +40,7 @@ final class WorkbenchSettingsViews {
         hits.isEmpty() ? t.warning() : t.accent(),
         () -> {
           if (hits.isEmpty()) {
-            ui.mutedText("未找到与「" + query + "」匹配的设置项；可尝试：判断、公屏、导航、租约、主题、成员。");
+            ui.mutedText("未找到与「" + query + "」匹配的设置项；可尝试：配置档、唤醒、人设、判断、公屏、导航、租约、主题。");
           } else {
             ui.mutedText("点击下方条目直接跳转到对应设置卡片或编辑页：");
           }
@@ -60,49 +64,110 @@ final class WorkbenchSettingsViews {
     }
   }
 
-  private void connection() {
+  private void modelsAndProfiles() {
     UiTheme t = ui.theme();
-    var hs = HarnessController.status();
-    boolean leaseActive = hs.get("lease_active").getAsBoolean();
-    long leaseSec = hs.get("lease_remaining_ms").getAsLong() / 1000;
+    ModelProfileStore.ensureInitialized(Store.config);
+    var activeMain = ModelProfileStore.activeMain(Store.config);
+    String mainPrefix = "profile/main/";
+    boolean mainDirty = ui.hasDraftPrefix(mainPrefix);
 
-    // 1. Planner Driver & Connection Status
     ui.card(
-        "规划入口与连接",
-        "HARNESS".equals(Store.config.driver)
-            ? (leaseActive ? "Harness 在线 " + leaseSec + "s" : "Harness 待连接")
-            : "API · " + Store.config.apiProtocol,
-        "HARNESS".equals(Store.config.driver) ? (leaseActive ? t.success() : t.warning()) : t.accent(),
+        "主模型配置档（多档切换 · 凭据隔离）",
+        mainDirty ? "未保存草稿" : (activeMain != null ? activeMain.displayName : Store.config.model),
+        mainDirty ? t.warning() : t.accent(),
         () -> {
           ui.segmentRow(
-              List.of(
-                  new WorkbenchScreen.SegmentOption(
-                      "API 模型",
-                      "API".equals(Store.config.driver),
-                      () -> {
-                        Agent.stop("切换API规划入口");
-                        Store.config.driver = "API";
-                        Store.saveSettingsOnly();
-                        ui.rebuild();
-                      }),
-                  new WorkbenchScreen.SegmentOption(
-                      "本地 Harness (MCP)",
-                      "HARNESS".equals(Store.config.driver),
-                      () -> {
-                        Agent.stop("切换Harness规划入口");
-                        Store.config.driver = "HARNESS";
-                        Store.config.mcp = true;
-                        Store.saveSettingsOnly();
-                        McpBridge.sync();
-                        ui.rebuild();
-                      })));
-          ui.mutedText(
-              "当前模型："
-                  + Store.config.model
-                  + " ("
-                  + Store.config.apiProtocol
-                  + ") · 游戏控制："
-                  + (Agent.enabled ? (Agent.paused ? "已暂停" : "AI 接管中") : "人工控制"));
+              Store.config.modelProfiles.values().stream()
+                  .map(
+                      p ->
+                          new WorkbenchScreen.SegmentOption(
+                              p.displayName,
+                              p.id.equals(Store.config.activeMainProfileId),
+                              () -> {
+                                try {
+                                  Store.applyMainProfile(p.id);
+                                  mainDraftProtocol = "";
+                                  ui.clearDrafts(mainPrefix);
+                                  ui.setStatus("已切换主模型配置档：" + p.displayName + "（未改权限与驱动）");
+                                  ui.rebuild();
+                                } catch (Exception e) {
+                                  ui.setStatus("切换失败（已回滚）：" + Rules.clean(e.getMessage(), 120));
+                                  ui.rebuild();
+                                }
+                              }))
+                  .toList());
+
+          String draftProto =
+              mainDraftProtocol.isEmpty() ? Store.config.apiProtocol : mainDraftProtocol;
+          ui.segmentRow(
+              ProviderWire.PROTOCOLS.stream()
+                  .map(
+                      proto ->
+                          new WorkbenchScreen.SegmentOption(
+                              proto,
+                              proto.equals(draftProto),
+                              () -> {
+                                ui.saveDrafts();
+                                mainDraftProtocol = proto;
+                                ui.setStatus("已选择草稿协议 " + proto + "（请点击更新或另存以持久化）");
+                                ui.rebuild();
+                              }))
+                  .toList());
+
+          String activeName = activeMain != null ? activeMain.displayName : "默认主模型";
+          ui.field(mainPrefix + "name", "配置档名称", activeName, v -> {});
+          ui.field(mainPrefix + "endpoint", "API 地址（远程 HTTPS / 本机回环 HTTP）", Store.config.endpoint, v -> {});
+          ui.field(mainPrefix + "model", "模型名", Store.config.model, v -> {});
+          var mainKeyBox = ui.field(mainPrefix + "key", "API Key（按站点绑定，变更站点自动隔离）", Store.config.apiKey, v -> {});
+          mainKeyBox.setFormatter(
+              (s, i) ->
+                  net.minecraft.util.FormattedCharSequence.forward(
+                      "•".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
+          ui.field(
+              mainPrefix + "context_chars",
+              "历史请求字符预算（12000..200000，非模型窗口）",
+              Integer.toString(Store.config.contextChars),
+              v -> {});
+          ui.field(
+              mainPrefix + "max_output",
+              "输出 token 上限（256..12000）",
+              Integer.toString(Store.config.maxOutput),
+              v -> {});
+
+          ui.row(
+              "更新当前配置档",
+              () -> saveMainProfile(false, mainPrefix, activeMain),
+              "另存为新配置档",
+              () -> saveMainProfile(true, mainPrefix, activeMain));
+          ui.row(
+              "重命名当前配置档",
+              () -> {
+                ui.saveDrafts();
+                String newName = ui.value(mainPrefix + "name", "").trim();
+                try {
+                  Store.mutateSettingsChecked(
+                      () -> ModelProfileStore.renameMain(Store.config, Store.config.activeMainProfileId, newName));
+                  ui.clearDrafts(mainPrefix);
+                  ui.setStatus("已重命名配置档为：" + newName);
+                } catch (Exception e) {
+                  ui.setStatus("重命名失败（已回滚）：" + Rules.clean(e.getMessage(), 120));
+                }
+                ui.rebuild();
+              },
+              "删除当前配置档",
+              () -> {
+                try {
+                  String dead = Store.config.activeMainProfileId;
+                  Store.mutateSettingsChecked(() -> ModelProfileStore.deleteMain(Store.config, dead));
+                  Agent.onModelProfileApplied();
+                  mainDraftProtocol = "";
+                  ui.clearDrafts(mainPrefix);
+                  ui.setStatus("已删除配置档并切回当前可用档位");
+                } catch (Exception e) {
+                  ui.setStatus("删除失败：" + Rules.clean(e.getMessage(), 120));
+                }
+                ui.rebuild();
+              });
           ui.mutedText(ModelTier.effectiveSummary());
           ui.segmentRow(
               ModelTier.PRESETS.stream()
@@ -115,25 +180,12 @@ final class WorkbenchSettingsViews {
                               () -> ui.openNotice(ModelTier.apply(p.id()))))
                   .toList());
           ui.row(
-              "编辑 API 参数与密钥",
+              "打开独立连接子页",
               () -> ui.section(4, true),
-              "Harness 接口与录制",
-              () -> ui.section(14, true));
-          ui.button(
-              "复制无凭据接入说明",
-              () -> {
-                Minecraft.getInstance()
-                    .keyboardHandler
-                    .setClipboard(
-                        "Minecraft后勤伙伴 "
-                            + BuildInfo.ID
-                            + "；使用harness-client.py读取本机连接配置。先status、capabilities、tools，游戏中选择HARNESS并明确AI接管后connect。使用原request_id查询回执；截图需独立授权。不要公开连接凭据。");
-                ui.setStatus("已复制不含令牌的接入说明");
-                ui.rebuild();
-              });
+              "接口兼容说明",
+              () -> ui.openNotice(ApiWire.help()));
         });
 
-    // 2. Reasoning Effort, Execution Style & Context Budget
     ui.card(
         "推理强度与执行风格",
         PlanningPolicy.title(Store.config.planningEffort)
@@ -156,79 +208,78 @@ final class WorkbenchSettingsViews {
               false,
               "",
               0);
-          ui.field(
-              "model_context_chars",
-              "历史请求字符预算（12000..200000，非模型 token 窗口）",
-              Integer.toString(Store.config.contextChars),
-              v -> {});
-          ui.button(
-              "应用请求预算",
-              () -> {
-                ui.saveDrafts();
-                int chars;
-                try {
-                  chars =
-                      Integer.parseInt(
-                          ui.value("model_context_chars", Integer.toString(Store.config.contextChars))
-                              .trim());
-                } catch (NumberFormatException e) {
-                  throw new IllegalArgumentException("历史请求预算必须是 12000..200000 的整数");
-                }
-                if (chars < 12000 || chars > 200000)
-                  throw new IllegalArgumentException("历史请求预算需在 12000..200000 之间");
-                Store.config.contextChars = chars;
-                Store.saveSettingsOnly();
-                ui.setStatus("已保存历史请求预算：" + chars + " 字符");
-                ui.rebuild();
-              });
         });
 
-    // 3. Local / Cloud Decision Layer (OFF / CLOUD / LOCAL)
+    // Local / Cloud Decision Layer Profiles
+    var activeDec = ModelProfileStore.activeDecision(Store.config);
     boolean local = "LOCAL".equals(Store.config.decisionMode);
     boolean off = "OFF".equals(Store.config.decisionMode);
-    String prefix = local ? "decision/local/" : "decision/cloud/";
-    boolean dirty = ui.hasDraftPrefix(prefix);
+    String decPrefix = "profile/dec/";
+    boolean decDirty = ui.hasDraftPrefix(decPrefix);
     ui.card(
-        "局部判断层（候选动作优选）",
-        dirty ? "未保存修改" : Store.config.decisionMode,
-        dirty ? t.warning() : (off ? t.textMuted() : t.success()),
+        "局部判断层与配置档（候选优选）",
+        decDirty ? "未保存修改" : Store.config.decisionMode,
+        decDirty ? t.warning() : (off ? t.textMuted() : t.success()),
         () -> {
+          ui.segmentRow(
+              Store.config.decisionProfiles.values().stream()
+                  .map(
+                      p ->
+                          new WorkbenchScreen.SegmentOption(
+                              p.displayName,
+                              p.id.equals(Store.config.activeDecisionProfileId),
+                              () -> {
+                                try {
+                                  Store.applyDecisionProfile(p.id);
+                                  ui.clearDrafts(decPrefix);
+                                  ui.setStatus("已切换判断配置档：" + p.displayName + "（不改自动提交开关）");
+                                } catch (Exception e) {
+                                  ui.setStatus("切换失败（已回滚）：" + Rules.clean(e.getMessage(), 120));
+                                }
+                                ui.rebuild();
+                              }))
+                  .toList());
           ui.segmentRow(
               List.of(
                   decisionModeOption("关闭 OFF", "OFF"),
                   decisionModeOption("云端 CLOUD", "CLOUD"),
                   decisionModeOption("本地 LOCAL", "LOCAL")));
           ui.toggleRow(
-              "允许判断后自动提交候选任务（仍检查游戏权限）",
+              "允许判断后自动提交候选任务（独立开关，仍检查游戏权限）",
               () -> Store.config.decisionAutoSubmit,
               Store::setDecisionAutoSubmit,
               false,
               "",
               0);
           if (off) {
-            ui.mutedText("判断层当前关闭；切换到 CLOUD 或 LOCAL 后可配置端点与密钥。本地与云端配置分开保留。");
+            ui.mutedText("判断层当前关闭；切换到 CLOUD 或 LOCAL 后可配置端点与多套配置档，本地服务可无密钥。");
           } else {
             String activeProto =
                 local ? Store.config.decisionLocalProtocol : Store.config.decisionCloudProvider;
             ui.segmentRow(
                 List.of(
-                    decisionProtocolOption("GOOGLE", activeProto, local, prefix),
-                    decisionProtocolOption("JEV", activeProto, local, prefix),
-                    decisionProtocolOption("OPENAI", activeProto, local, prefix)));
+                    decisionProtocolOption("GOOGLE", activeProto, local, decPrefix),
+                    decisionProtocolOption("JEV", activeProto, local, decPrefix),
+                    decisionProtocolOption("OPENAI", activeProto, local, decPrefix)));
             ui.field(
-                prefix + "endpoint",
+                decPrefix + "name",
+                "判断配置档名称",
+                activeDec != null ? activeDec.displayName : "判断配置档",
+                v -> {});
+            ui.field(
+                decPrefix + "endpoint",
                 "判断接口完整 URL",
                 local ? Store.config.decisionLocalEndpoint : Store.config.decisionCloudEndpoint,
                 v -> {});
             ui.field(
-                prefix + "model",
+                decPrefix + "model",
                 "判断模型 ID",
                 local ? Store.config.decisionLocalModel : Store.config.decisionCloudModel,
                 v -> {});
             var key =
                 ui.field(
-                    prefix + "key",
-                    "判断 API Key（本地服务可留空）",
+                    decPrefix + "key",
+                    "判断 API Key（本地回环服务可留空）",
                     local ? Store.config.decisionLocalKey : Store.config.decisionCloudKey,
                     v -> {});
             key.setFormatter(
@@ -236,34 +287,29 @@ final class WorkbenchSettingsViews {
                     net.minecraft.util.FormattedCharSequence.forward(
                         "•".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
             ui.row(
-                "保存判断配置",
+                "更新当前判断档",
+                () -> saveDecisionProfile(false, decPrefix, activeDec, local),
+                "另存为新判断档",
+                () -> saveDecisionProfile(true, decPrefix, activeDec, local));
+            ui.row(
+                "取消判断草稿",
                 () -> {
-                  ui.saveDrafts();
-                  if (local) {
-                    Store.config.decisionLocalEndpoint =
-                        ui.value(prefix + "endpoint", Store.config.decisionLocalEndpoint).trim();
-                    Store.config.decisionLocalModel =
-                        ui.value(prefix + "model", Store.config.decisionLocalModel).trim();
-                    Store.config.decisionLocalKey =
-                        ui.value(prefix + "key", Store.config.decisionLocalKey).trim();
-                  } else {
-                    Store.config.decisionCloudEndpoint =
-                        ui.value(prefix + "endpoint", Store.config.decisionCloudEndpoint).trim();
-                    Store.config.decisionCloudModel =
-                        ui.value(prefix + "model", Store.config.decisionCloudModel).trim();
-                    Store.config.decisionCloudKey =
-                        ui.value(prefix + "key", Store.config.decisionCloudKey).trim();
-                  }
-                  ui.clearDrafts(prefix);
-                  DecisionService.invalidate();
-                  Store.saveSettingsOnly();
-                  ui.setStatus("判断配置已保存；可通过 decision_select 验证连通性");
+                  ui.clearDrafts(decPrefix);
+                  ui.setStatus("已还原判断层未保存的草稿");
                   ui.rebuild();
                 },
-                "取消草稿",
+                "删除当前判断档",
                 () -> {
-                  ui.clearDrafts(prefix);
-                  ui.setStatus("已还原判断层未保存的草稿");
+                  try {
+                    String dead = Store.config.activeDecisionProfileId;
+                    Store.mutateSettingsChecked(
+                        () -> ModelProfileStore.deleteDecision(Store.config, dead));
+                    DecisionService.invalidate();
+                    ui.clearDrafts(decPrefix);
+                    ui.setStatus("已删除判断配置档");
+                  } catch (Exception e) {
+                    ui.setStatus("删除失败：" + Rules.clean(e.getMessage(), 120));
+                  }
                   ui.rebuild();
                 });
           }
@@ -272,7 +318,7 @@ final class WorkbenchSettingsViews {
               () -> {
                 try {
                   Store.reloadDecisionConfig();
-                  ui.clearDrafts("decision/");
+                  ui.clearDrafts(decPrefix);
                   ui.setStatus("判断配置已从 settings.json 重载");
                 } catch (Exception e) {
                   ui.setStatus("判断配置读取失败，保留现有配置");
@@ -282,8 +328,456 @@ final class WorkbenchSettingsViews {
               "判断层状态与最近结果",
               () -> ui.openNotice(DecisionService.status().toString()));
         });
+  }
 
-    // 4. Diagnostics & Stats
+  private void saveMainProfile(
+      boolean saveAsNew, String prefix, ModelProfileStore.MainProfile activeMain) {
+    ui.saveDrafts();
+    ModelProfileStore.MainProfile draft = new ModelProfileStore.MainProfile();
+    draft.displayName =
+        ui.value(prefix + "name", activeMain != null ? activeMain.displayName : "主模型配置").trim();
+    draft.endpoint = ui.value(prefix + "endpoint", Store.config.endpoint).trim();
+    draft.model = ui.value(prefix + "model", Store.config.model).trim();
+    draft.apiProtocol =
+        mainDraftProtocol.isEmpty() ? Store.config.apiProtocol : mainDraftProtocol;
+    draft.providerProfile = Store.config.providerProfile;
+    draft.planningEffort = Store.config.planningEffort;
+    draft.thinkingMode = Store.config.thinkingMode;
+    draft.thinkingEffort = Store.config.thinkingEffort;
+    draft.nativeReasoning = Store.config.nativeReasoning;
+    draft.adaptiveVerification = Store.config.adaptiveVerification;
+    try {
+      draft.contextChars =
+          Integer.parseInt(
+              ui.value(prefix + "context_chars", Integer.toString(Store.config.contextChars)).trim());
+      draft.maxOutput =
+          Integer.parseInt(
+              ui.value(prefix + "max_output", Integer.toString(Store.config.maxOutput)).trim());
+    } catch (NumberFormatException e) {
+      ui.setStatus("保存失败：请求预算与输出上限须为整数（当前运行配置未改动）");
+      ui.rebuild();
+      return;
+    }
+    draft.maxTurns = Store.config.maxTurns;
+    String rawKey = ui.value(prefix + "key", Store.config.apiKey).trim();
+    boolean replaceSecret = !rawKey.equals(Store.config.apiKey == null ? "" : Store.config.apiKey);
+    try {
+      Store.mutateSettingsChecked(
+          () -> {
+            if (saveAsNew) {
+              ModelProfileStore.saveAsMain(Store.config, draft, rawKey, true);
+            } else {
+              ModelProfileStore.updateMain(
+                  Store.config, Store.config.activeMainProfileId, draft, rawKey, replaceSecret);
+            }
+          });
+      Agent.onModelProfileApplied();
+      mainDraftProtocol = "";
+      ui.clearDrafts(prefix);
+      ui.setStatus((saveAsNew ? "已另存并应用配置档：" : "已更新并应用配置档：") + draft.displayName);
+    } catch (Exception e) {
+      ui.setStatus("保存失败（已原子回滚）：" + Rules.clean(e.getMessage(), 140));
+    }
+    ui.rebuild();
+  }
+
+  private void saveDecisionProfile(
+      boolean saveAsNew, String prefix, ModelProfileStore.DecisionProfile activeDec, boolean local) {
+    ui.saveDrafts();
+    ModelProfileStore.DecisionProfile draft = new ModelProfileStore.DecisionProfile();
+    draft.displayName =
+        ui.value(prefix + "name", activeDec != null ? activeDec.displayName : "判断配置档").trim();
+    draft.mode = Store.config.decisionMode;
+    draft.protocol = local ? Store.config.decisionLocalProtocol : Store.config.decisionCloudProvider;
+    draft.endpoint =
+        ui.value(
+                prefix + "endpoint",
+                local ? Store.config.decisionLocalEndpoint : Store.config.decisionCloudEndpoint)
+            .trim();
+    draft.model =
+        ui.value(
+                prefix + "model",
+                local ? Store.config.decisionLocalModel : Store.config.decisionCloudModel)
+            .trim();
+    String curKey = local ? Store.config.decisionLocalKey : Store.config.decisionCloudKey;
+    String rawKey = ui.value(prefix + "key", curKey == null ? "" : curKey).trim();
+    boolean replaceSecret = !rawKey.equals(curKey == null ? "" : curKey);
+    try {
+      Store.mutateSettingsChecked(
+          () -> {
+            if (saveAsNew) {
+              ModelProfileStore.saveAsDecision(Store.config, draft, rawKey, true);
+            } else {
+              ModelProfileStore.updateDecision(
+                  Store.config, Store.config.activeDecisionProfileId, draft, rawKey, replaceSecret);
+            }
+          });
+      DecisionService.invalidate();
+      ui.clearDrafts(prefix);
+      ui.setStatus((saveAsNew ? "已另存判断档：" : "已更新判断档：") + draft.displayName);
+    } catch (Exception e) {
+      ui.setStatus("保存判断档失败（已回滚）：" + Rules.clean(e.getMessage(), 140));
+    }
+    ui.rebuild();
+  }
+
+  private void connectionAndWakeup() {
+    UiTheme t = ui.theme();
+    var hs = HarnessController.status();
+    boolean leaseActive = hs.get("lease_active").getAsBoolean();
+    long leaseSec = hs.get("lease_remaining_ms").getAsLong() / 1000;
+    var wakeStatus = HarnessWakeupService.shared().statusJson();
+    String wakeCap = wakeStatus.get("capability").getAsString();
+
+    ui.card(
+        "规划入口与连接（API / 本地 Harness 移交屏障）",
+        "HARNESS".equals(Store.config.driver)
+            ? (leaseActive ? "Harness 在线 " + leaseSec + "s" : "Harness 待连接")
+            : "API · " + Store.config.apiProtocol,
+        "HARNESS".equals(Store.config.driver) ? (leaseActive ? t.success() : t.warning()) : t.accent(),
+        () -> {
+          ui.segmentRow(
+              List.of(
+                  new WorkbenchScreen.SegmentOption(
+                      "API 模型",
+                      "API".equals(Store.config.driver),
+                      () -> {
+                        Agent.switchDriver("API");
+                        ui.setStatus("已移交交接摘要并切回 API 规划入口");
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "本地 Harness (MCP)",
+                      "HARNESS".equals(Store.config.driver),
+                      () -> {
+                        Agent.switchDriver("HARNESS");
+                        ui.setStatus("已移交交接摘要并切换为本地 Harness (MCP)");
+                        ui.rebuild();
+                      })));
+          ui.mutedText(
+              "当前模型："
+                  + Store.config.model
+                  + " ("
+                  + Store.config.apiProtocol
+                  + ") · 控制状态："
+                  + (Agent.enabled ? (Agent.paused ? "已暂停" : "AI 接管中") : "人工控制"));
+          ui.row(
+              "Harness 接口与录制",
+              () -> ui.section(14, true),
+              "复制无凭据接入说明",
+              () -> {
+                Minecraft.getInstance()
+                    .keyboardHandler
+                    .setClipboard(
+                        "Minecraft后勤伙伴 "
+                            + BuildInfo.ID
+                            + "；使用harness-client.py读取本机连接配置。先status、capabilities、tools，游戏中选择HARNESS并明确AI接管后connect。跨驱动交接可调用 work_journal / claim_work。");
+                ui.setStatus("已复制不含令牌的接入说明");
+                ui.rebuild();
+              });
+        });
+
+    String judgeMode = ModelProfileStore.normalizeMentionJudgeMode(Store.config.mentionJudgeMode);
+    int followupSec =
+        ModelProfileStore.normalizeMentionFollowupSeconds(Store.config.mentionFollowupSeconds);
+    int mentionTtlSec = Rules.bounded(Store.config.mentionTtlSeconds, 60, 3600);
+    ui.card(
+        "多人 @ 识别、模型裁决与续话",
+        ("DECISION_FIRST".equals(judgeMode)
+                ? "判断层优先"
+                : "RULES_ONLY".equals(judgeMode) ? "仅本地规则" : "主模型优先")
+            + " · 续话 "
+            + formatDurationLabel(followupSec),
+        t.accent(),
+        () -> {
+          ui.mutedText("语义裁决引擎（将 @ 消息识别为 闲聊 / 只读查询 / 下单 / 改单 / 撤单 / 追问澄清）：");
+          ui.segmentRow(
+              List.of(
+                  new WorkbenchScreen.SegmentOption(
+                      "优先主模型 (推荐)",
+                      "MAIN_FIRST".equals(judgeMode),
+                      () -> {
+                        Store.config.mentionJudgeMode = "MAIN_FIRST";
+                        Store.saveSettingsOnly();
+                        ui.setStatus("已设为优先主模型做 @ 语义裁决（关闭深度思考，快速短 JSON）");
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "优先判断层",
+                      "DECISION_FIRST".equals(judgeMode),
+                      () -> {
+                        Store.config.mentionJudgeMode = "DECISION_FIRST";
+                        Store.saveSettingsOnly();
+                        ui.setStatus("已设为优先判断层做 @ 语义裁决");
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "仅本地规则",
+                      "RULES_ONLY".equals(judgeMode),
+                      () -> {
+                        Store.config.mentionJudgeMode = "RULES_ONLY";
+                        Store.saveSettingsOnly();
+                        ui.setStatus("已切换为纯本地确定性规则路由");
+                        ui.rebuild();
+                      })));
+
+          ui.mutedText("追问澄清后免 @ 续话窗口（原玩家同世界回话免重复 @；默认 90 秒，最长 1 小时）：");
+          ui.segmentRow(
+              List.of(
+                  followupPresetOption("关闭 (0秒)", 0, followupSec),
+                  followupPresetOption("90秒 (默认)", 90, followupSec),
+                  followupPresetOption("5分钟", 300, followupSec)));
+          ui.segmentRow(
+              List.of(
+                  followupPresetOption("15分钟", 900, followupSec),
+                  followupPresetOption("30分钟", 1800, followupSec),
+                  followupPresetOption("1小时 (上限)", 3600, followupSec)));
+          ui.field(
+              "mention/followup_sec",
+              "自定义续话秒数（0 关闭，或 15..3600 秒）",
+              Integer.toString(followupSec),
+              v -> {});
+          ui.row(
+              "应用自定义续话时长",
+              () -> {
+                ui.saveDrafts();
+                int sec;
+                try {
+                  sec =
+                      Integer.parseInt(
+                          ui.value("mention/followup_sec", Integer.toString(followupSec)).trim());
+                } catch (NumberFormatException e) {
+                  ui.setStatus("续话秒数须为整数（0 关闭，或 15..3600）");
+                  ui.rebuild();
+                  return;
+                }
+                if (sec != 0 && (sec < 15 || sec > 3600)) {
+                  ui.setStatus("续话秒数范围须为 0（关闭）或 15..3600（最长 1 小时）");
+                  ui.rebuild();
+                  return;
+                }
+                Store.config.mentionFollowupSeconds = sec;
+                Store.saveSettingsOnly();
+                ui.clearDrafts("mention/followup_sec");
+                ui.setStatus("免 @ 续话窗口已设为：" + formatDurationLabel(sec));
+                ui.rebuild();
+              },
+              "恢复默认 90秒",
+              () -> {
+                Store.config.mentionFollowupSeconds = 90;
+                Store.saveSettingsOnly();
+                ui.clearDrafts("mention/followup_sec");
+                ui.setStatus("已恢复默认 90 秒免 @ 续话窗口");
+                ui.rebuild();
+              });
+
+          ui.toggleRow(
+              "连续补句短窗口合并（1 秒内同一玩家连发自动合单）",
+              () -> Store.config.mentionBurstMerge,
+              v -> Store.config.mentionBurstMerge = v,
+              false,
+              Store.config.mentionBurstMerge ? "减少重复模型调用" : "关闭",
+              t.accent());
+          ui.toggleRow(
+              "回复公屏（关闭则仅显示在本地侧栏）",
+              () -> Store.config.publicReply,
+              v -> Store.config.publicReply = v,
+              true,
+              "对外可见",
+              t.warning());
+          ui.toggleRow(
+              "允许未授权访客 @ 仅安全聊天（只读隔离）",
+              () -> Store.config.allowGuestChat,
+              v -> Store.config.allowGuestChat = v,
+              true,
+              "访客隔离",
+              t.warning());
+          ui.field(
+              "mention/aliases",
+              "额外呼唤别名（逗号分隔，如：勤宝,管家；默认已含伙伴名和游戏ID）",
+              Store.config.mentionAliases,
+              v -> {});
+          ui.row(
+              "保存呼唤别名",
+              () -> {
+                ui.saveDrafts();
+                String aliases =
+                    Rules.clean(ui.value("mention/aliases", Store.config.mentionAliases), 120).trim();
+                try {
+                  Store.mutateSettingsChecked(() -> Store.config.mentionAliases = aliases);
+                  ui.clearDrafts("mention/aliases");
+                  ui.setStatus(aliases.isEmpty() ? "已清空额外呼唤别名" : "已保存额外呼唤别名：" + aliases);
+                } catch (Exception e) {
+                  ui.setStatus("呼唤别名保存失败（已回滚）：" + Rules.clean(e.getMessage(), 120));
+                }
+                ui.rebuild();
+              },
+              "管理授权成员名单",
+              () -> ui.section(17, true));
+          ui.mutedText(
+              MentionTriageService.statusSummary()
+                  + " · 进行中澄清槽位 "
+                  + CommunityTasks.activeFollowupCount());
+        });
+
+    String wakePrefix = "wakeup/";
+    ui.card(
+        "Harness 主动唤醒（仅本机 127.0.0.1 回环）",
+        Store.config.harnessWakeEnabled ? wakeCap : "轮询 (POLL_ONLY)",
+        Store.config.harnessWakeEnabled
+            ? ("ACTIVE_WAKE".equals(wakeCap) ? t.success() : t.warning())
+            : t.textMuted(),
+        () -> {
+          ui.toggleRow(
+              "收到多人派工/只读@时主动唤醒本机 Harness 桥接",
+              () -> Store.config.harnessWakeEnabled,
+              v -> {
+                Store.config.harnessWakeEnabled = v;
+                if (v && "POLL_ONLY".equals(Store.config.harnessWakeMode)) {
+                  Store.config.harnessWakeMode = "UNVERIFIED";
+                } else if (!v) {
+                  Store.config.harnessWakeMode = "POLL_ONLY";
+                }
+              },
+              false,
+              Store.config.harnessWakeEnabled ? Store.config.harnessWakeMode : "仅轮询",
+              t.accent());
+          ui.field(
+              wakePrefix + "endpoint",
+              "回环唤醒 URL（仅允许 127.0.0.1 / localhost / [::1]）",
+              Store.config.harnessWakeEndpoint,
+              v -> {});
+          var wakeTok =
+              ui.field(
+                  wakePrefix + "token",
+                  "唤醒 Bearer Token（可选，仅本机）",
+                  Store.config.harnessWakeToken,
+                  v -> {});
+          wakeTok.setFormatter(
+              (s, i) ->
+                  net.minecraft.util.FormattedCharSequence.forward(
+                      "•".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
+          ui.field(
+              wakePrefix + "cooldown",
+              "冷却时间秒（2..120，防限流连发）",
+              Integer.toString(Store.config.harnessWakeCooldownSec),
+              v -> {});
+          ui.mutedText("提及会话内存保留快捷选择（默认 10 分钟；派工另有持久账本不受此过期影响）：");
+          ui.segmentRow(
+              List.of(
+                  mentionTtlPresetOption("5分钟", 300, mentionTtlSec),
+                  mentionTtlPresetOption("10分钟 (默认)", 600, mentionTtlSec),
+                  mentionTtlPresetOption("30分钟", 1800, mentionTtlSec),
+                  mentionTtlPresetOption("1小时", 3600, mentionTtlSec)));
+          ui.field(
+              wakePrefix + "mention_ttl",
+              "提及会话有效期秒（60..3600）",
+              Integer.toString(mentionTtlSec),
+              v -> {});
+          ui.row(
+              "保存唤醒配置",
+              () -> {
+                ui.saveDrafts();
+                String ep = ui.value(wakePrefix + "endpoint", Store.config.harnessWakeEndpoint).trim();
+                String tok = ui.value(wakePrefix + "token", Store.config.harnessWakeToken).trim();
+                int cd;
+                int ttl;
+                try {
+                  cd =
+                      Integer.parseInt(
+                          ui.value(
+                                  wakePrefix + "cooldown",
+                                  Integer.toString(Store.config.harnessWakeCooldownSec))
+                              .trim());
+                  ttl =
+                      Integer.parseInt(
+                          ui.value(
+                                  wakePrefix + "mention_ttl",
+                                  Integer.toString(Store.config.mentionTtlSeconds))
+                              .trim());
+                } catch (NumberFormatException e) {
+                  ui.setStatus("冷却时间与提及有效期必须是整数");
+                  ui.rebuild();
+                  return;
+                }
+                try {
+                  HarnessWakeupPolicy.validateLoopbackUrl(ep);
+                  Store.mutateSettingsChecked(
+                      () -> {
+                        Store.config.harnessWakeEndpoint = ep;
+                        Store.config.harnessWakeToken = tok;
+                        Store.config.harnessWakeCooldownSec = Rules.bounded(cd, 2, 120);
+                        Store.config.mentionTtlSeconds = Rules.bounded(ttl, 60, 3600);
+                      });
+                  ui.clearDrafts(wakePrefix);
+                  ui.setStatus("已保存本机唤醒与提及有效期配置");
+                } catch (Exception e) {
+                  ui.setStatus("唤醒配置无效（已回滚）：" + Rules.clean(e.getMessage(), 130));
+                }
+                ui.rebuild();
+              },
+              "探测唤醒桥 (/probe · 零模型调用)",
+              () -> {
+                ui.saveDrafts();
+                String ep = ui.value(wakePrefix + "endpoint", Store.config.harnessWakeEndpoint).trim();
+                String tok = ui.value(wakePrefix + "token", Store.config.harnessWakeToken).trim();
+                ui.setStatus("正在后台探测本机唤醒桥 /probe ...");
+                ui.rebuild();
+                java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> HarnessWakeupService.shared().probeConnection(ep, tok))
+                    .whenComplete(
+                        (res, err) ->
+                            Minecraft.getInstance()
+                                .execute(
+                                    () -> {
+                                      if (err != null) {
+                                        ui.setStatus(
+                                            "探测失败：" + Rules.clean(err.getMessage(), 120));
+                                      } else {
+                                        Store.config.harnessWakeMode =
+                                            res.get("capability").getAsString();
+                                        Store.saveSettingsOnly();
+                                        ui.setStatus(
+                                            "探测结果："
+                                                + res.get("status").getAsString()
+                                                + "（model_calls=0）");
+                                      }
+                                      ui.rebuild();
+                                    }));
+              });
+          ui.mutedText(
+              "阶段计数：投递 "
+                  + wakeStatus.get("delivered").getAsLong()
+                  + " · 开轮 "
+                  + wakeStatus.get("turn_started").getAsLong()
+                  + " · 认领 "
+                  + wakeStatus.get("claimed").getAsLong()
+                  + " · 结案 "
+                  + wakeStatus.get("completed").getAsLong()
+                  + " · 429限流 "
+                  + wakeStatus.get("rate_limited").getAsLong());
+          ui.mutedText("可使用仓库内 harness-wake-bridge.py 启动本机 127.0.0.1:25580 唤醒桥（dsh --profile headless）。");
+        });
+
+    ui.card(
+        "Harness 控制租约时长",
+        HarnessLeasePolicy.label(Store.config.harnessLeaseSeconds),
+        t.accent(),
+        () -> {
+          ui.row("5 分钟", () -> leaseSetting(300), "1 小时", () -> leaseSetting(3600));
+          ui.row("6 小时", () -> leaseSetting(21600), "12 小时", () -> leaseSetting(43200));
+          ui.row("24 小时", () -> leaseSetting(86400), "直到手动停止", () -> leaseSetting(0));
+          ui.field(
+              "lease/minutes",
+              "自定义时长（分钟，1..43200）",
+              Integer.toString(Math.max(1, Store.config.harnessLeaseSeconds / 60)),
+              v -> {});
+          ui.button(
+              "应用自定义租约时长",
+              () -> leaseSetting(HarnessLeasePolicy.customMinutes(ui.value("lease/minutes", "60"))));
+          ui.mutedText("有限时长为空闲超时（心跳/请求自动续期）；急停键、主动释放与退出世界仍立即撤销控制。");
+        });
+
     ui.card(
         "诊断与统计",
         "",
@@ -294,6 +788,475 @@ final class WorkbenchSettingsViews {
                 () -> ui.openNotice(ui.capabilities()),
                 "模型用量统计",
                 () -> ui.openNotice(UsageStats.human(Store.data.usageStats))));
+  }
+
+  private void stageDocWithUndo(String key, String prevKey, String nextValue, String savedBaseline) {
+    String cur = ui.value(key, savedBaseline);
+    if (!Objects.equals(cur, nextValue)) {
+      ui.putDraft(prevKey, cur);
+    }
+    ui.putDraftDirty(key, nextValue, savedBaseline);
+  }
+
+  private void personaAndCharacter() {
+    UiTheme t = ui.theme();
+    var mc = Minecraft.getInstance();
+    String gamePlayerName = mc.player == null ? "" : mc.player.getGameProfile().getName();
+
+    String draftBotName = ui.value("persona/name", Store.config.name);
+    String draftAliases = ui.value("mention/aliases", Store.config.mentionAliases);
+    var activeTriggers = PersonaPresets.activeMentionTriggers(draftBotName, gamePlayerName, draftAliases);
+    var triggerBadges = new ArrayList<WorkbenchScreen.BadgeItem>();
+    for (int i = 0; i < activeTriggers.size(); i++) {
+      String tok = activeTriggers.get(i);
+      String prefix =
+          i == 0
+              ? "主称呼 @"
+              : (!gamePlayerName.isBlank() && tok.equalsIgnoreCase(gamePlayerName))
+                  ? "游戏ID @"
+                  : "别名 @";
+      triggerBadges.add(new WorkbenchScreen.BadgeItem(prefix + tok, i == 0 ? t.accent() : t.accentAlt()));
+    }
+
+    ui.card(
+        "伙伴名片与 @ 呼唤身份",
+        "@" + (draftBotName.isBlank() ? Store.config.name : draftBotName.strip()),
+        t.accent(),
+        () -> {
+          ui.field("persona/name", "伙伴昵称（同时作为主 @ 呼唤词与唤醒名）", Store.config.name, v -> {});
+          ui.field(
+              "mention/aliases",
+              "额外 @ 呼唤别名（可选，逗号分隔，如：小勤,勤宝；改名后旧称呼可留在这里）",
+              Store.config.mentionAliases,
+              v -> {});
+          if (!triggerBadges.isEmpty()) {
+            ui.mutedText("当前生效的多人 @ 唤醒词（点击下方保存后生效）：");
+            ui.badgeGrid(triggerBadges);
+          }
+          ui.field("persona/owner", "主人玩家 ID", Store.config.owner, v -> {});
+          ui.flowField("persona/goal", "长期成长目标", Store.config.goal, 2000, v -> {});
+          ui.primaryButton(
+              "保存身份、别名与目标",
+              () -> {
+                ui.saveDrafts();
+                String nm = Rules.clean(ui.value("persona/name", Store.config.name), 32).trim();
+                if (nm.isBlank()) {
+                  ui.setStatus("伙伴昵称不能为空");
+                  ui.rebuild();
+                  return;
+                }
+                String aliases =
+                    Rules.clean(ui.value("mention/aliases", Store.config.mentionAliases), 120).trim();
+                String owner =
+                    Rules.clean(ui.value("persona/owner", Store.config.owner), 32).trim();
+                String goal = Rules.clean(ui.value("persona/goal", Store.config.goal), 2000);
+                try {
+                  Store.mutateSettingsChecked(
+                      () -> {
+                        Store.config.name = nm;
+                        Store.config.mentionAliases = aliases;
+                        Store.config.owner = owner;
+                        Store.config.goal = goal;
+                      });
+                  ui.clearDrafts("persona/name");
+                  ui.clearDrafts("persona/owner");
+                  ui.clearDrafts("persona/goal");
+                  ui.clearDrafts("mention/aliases");
+                  ui.setStatus("已保存身份与目标；当前主 @ 呼唤词为 @" + nm);
+                } catch (Exception e) {
+                  ui.setStatus("保存身份失败（已回滚）：" + Rules.clean(e.getMessage(), 120));
+                }
+                ui.rebuild();
+              });
+        });
+
+    String savedPersona = CompanionIdentity.persona();
+    String savedPrefs = CompanionIdentity.preferences();
+    boolean docDirty =
+        ui.hasDraftPrefix("persona/doc_persona") || ui.hasDraftPrefix("persona/doc_prefs");
+    ui.card(
+        "人设与偏好工坊（跨世界共享）",
+        (Store.config.conversationMemory ? "记忆开" : "记忆关") + (docDirty ? " · 未保存" : ""),
+        docDirty ? t.warning() : t.accent(),
+        () -> {
+          ui.segmentRow(
+              List.of(
+                  new WorkbenchScreen.SegmentOption(
+                      "人设正文 (persona.md)",
+                      personaDocTab == 0,
+                      () -> {
+                        ui.saveDrafts();
+                        personaDocTab = 0;
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "跨世界偏好 (preferences.md)",
+                      personaDocTab == 1,
+                      () -> {
+                        ui.saveDrafts();
+                        personaDocTab = 1;
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "生效上下文预览",
+                      personaDocTab == 2,
+                      () -> {
+                        ui.saveDrafts();
+                        personaDocTab = 2;
+                        ui.rebuild();
+                      })));
+
+          if (personaDocTab == 0) {
+            ui.mutedText("一键载入 AI 娘人设模板（仅填入下方草稿，点「保存人设文档」后正式生效）：");
+            var presetOpts = new ArrayList<WorkbenchScreen.SegmentOption>();
+            String curText = ui.value("persona/doc_persona", savedPersona).trim();
+            for (var preset : PersonaPresets.all()) {
+              presetOpts.add(
+                  new WorkbenchScreen.SegmentOption(
+                      preset.label(),
+                      curText.equals(preset.content().trim()),
+                      () -> {
+                        ui.saveDrafts();
+                        stageDocWithUndo(
+                            "persona/doc_persona", "persona/prev_persona", preset.content(), savedPersona);
+                        ui.setStatus("已载入「" + preset.label() + "」模板草稿（" + preset.tagline() + "），确认后请点保存");
+                        ui.rebuild();
+                      }));
+            }
+            ui.segmentRow(presetOpts);
+
+            ui.multiLineField(
+                "persona/doc_persona",
+                "人设正文（可直接编辑或粘贴，跨世界共享）",
+                savedPersona,
+                6000,
+                118,
+                v -> {});
+            String curPersona = ui.value("persona/doc_persona", savedPersona);
+            ui.mutedText("字数：" + curPersona.length() + " / 6000 · 保存时会自动备份上一版本");
+            ui.row(
+                "保存人设文档",
+                () -> {
+                  ui.saveDrafts();
+                  String text = ui.value("persona/doc_persona", savedPersona);
+                  try {
+                    CompanionIdentity.set("persona.md", text);
+                    ui.clearDrafts("persona/doc_persona");
+                    ui.clearDrafts("persona/prev_persona");
+                    ui.setStatus("已保存人设文档 persona.md（旧文件已自动备份）");
+                  } catch (Exception e) {
+                    ui.setStatus("保存人设失败：" + Rules.clean(e.getMessage(), 120));
+                  }
+                  ui.rebuild();
+                },
+                "撤销未保存改动",
+                () -> {
+                  ui.clearDrafts("persona/doc_persona");
+                  ui.clearDrafts("persona/prev_persona");
+                  ui.setStatus("已撤销未保存的人设草稿");
+                  ui.rebuild();
+                });
+            if (ui.hasDraftKey("persona/prev_persona")) {
+              ui.button(
+                  "恢复载入/粘贴前草稿",
+                  () -> {
+                    String prev = ui.value("persona/prev_persona", savedPersona);
+                    ui.putDraftDirty("persona/doc_persona", prev, savedPersona);
+                    ui.clearDrafts("persona/prev_persona");
+                    ui.setStatus("已退回上一步人设草稿");
+                    ui.rebuild();
+                  });
+            }
+            ui.row(
+                "从剪贴板导入",
+                () -> {
+                  ui.saveDrafts();
+                  String clip = Rules.clean(mc.keyboardHandler.getClipboard(), 6000);
+                  if (clip.isBlank()) {
+                    ui.setStatus("剪贴板为空");
+                  } else {
+                    stageDocWithUndo("persona/doc_persona", "persona/prev_persona", clip, savedPersona);
+                    ui.setStatus("已将剪贴板内容填入人设草稿，检查无误后请点保存");
+                  }
+                  ui.rebuild();
+                },
+                "复制到剪贴板",
+                () -> {
+                  ui.saveDrafts();
+                  mc.keyboardHandler.setClipboard(ui.value("persona/doc_persona", savedPersona));
+                  ui.setStatus("已复制人设正文到剪贴板");
+                  ui.rebuild();
+                });
+            ui.row(
+                "打开人设文件夹",
+                () -> {
+                  net.minecraft.Util.getPlatform().openFile(CompanionIdentity.directory().toFile());
+                  ui.setStatus("已打开 companion 人设目录，可直接编辑后点右侧重载");
+                  ui.rebuild();
+                },
+                "从磁盘重新读取",
+                () -> {
+                  ui.clearDrafts("persona/doc_persona");
+                  ui.clearDrafts("persona/prev_persona");
+                  ui.setStatus("已从磁盘重新读取 persona.md");
+                  ui.rebuild();
+                });
+          } else if (personaDocTab == 1) {
+            ui.multiLineField(
+                "persona/doc_prefs",
+                "跨世界偏好（称呼习惯、汇报详略、工作禁忌；不写入坐标与库存）",
+                savedPrefs,
+                4000,
+                118,
+                v -> {});
+            String curPrefs = ui.value("persona/doc_prefs", savedPrefs);
+            ui.mutedText("字数：" + curPrefs.length() + " / 4000");
+            ui.row(
+                "保存偏好文档",
+                () -> {
+                  ui.saveDrafts();
+                  String text = ui.value("persona/doc_prefs", savedPrefs);
+                  try {
+                    CompanionIdentity.set("preferences.md", text);
+                    ui.clearDrafts("persona/doc_prefs");
+                    ui.clearDrafts("persona/prev_prefs");
+                    ui.setStatus("已保存跨世界偏好 preferences.md");
+                  } catch (Exception e) {
+                    ui.setStatus("保存偏好失败：" + Rules.clean(e.getMessage(), 120));
+                  }
+                  ui.rebuild();
+                },
+                "撤销未保存改动",
+                () -> {
+                  ui.clearDrafts("persona/doc_prefs");
+                  ui.clearDrafts("persona/prev_prefs");
+                  ui.setStatus("已撤销未保存的偏好草稿");
+                  ui.rebuild();
+                });
+            if (ui.hasDraftKey("persona/prev_prefs")) {
+              ui.button(
+                  "恢复粘贴前偏好草稿",
+                  () -> {
+                    String prev = ui.value("persona/prev_prefs", savedPrefs);
+                    ui.putDraftDirty("persona/doc_prefs", prev, savedPrefs);
+                    ui.clearDrafts("persona/prev_prefs");
+                    ui.setStatus("已退回上一步偏好草稿");
+                    ui.rebuild();
+                  });
+            }
+            ui.row(
+                "从剪贴板导入",
+                () -> {
+                  ui.saveDrafts();
+                  String clip = Rules.clean(mc.keyboardHandler.getClipboard(), 4000);
+                  if (clip.isBlank()) {
+                    ui.setStatus("剪贴板为空");
+                  } else {
+                    stageDocWithUndo("persona/doc_prefs", "persona/prev_prefs", clip, savedPrefs);
+                    ui.setStatus("已将剪贴板内容填入偏好草稿，请点保存使其生效");
+                  }
+                  ui.rebuild();
+                },
+                "复制到剪贴板",
+                () -> {
+                  ui.saveDrafts();
+                  mc.keyboardHandler.setClipboard(ui.value("persona/doc_prefs", savedPrefs));
+                  ui.setStatus("已复制偏好文档到剪贴板");
+                  ui.rebuild();
+                });
+            ui.row(
+                "打开人设文件夹",
+                () -> {
+                  net.minecraft.Util.getPlatform().openFile(CompanionIdentity.directory().toFile());
+                  ui.setStatus("已打开 companion 人设目录");
+                  ui.rebuild();
+                },
+                "从磁盘重新读取",
+                () -> {
+                  ui.clearDrafts("persona/doc_prefs");
+                  ui.clearDrafts("persona/prev_prefs");
+                  ui.setStatus("已从磁盘重新读取 preferences.md");
+                  ui.rebuild();
+                });
+          } else {
+            ui.mutedText("当前生效 @ 称呼：" + String.join(" / ", activeTriggers));
+            ui.mutedText("当前草稿/编辑预览 (persona.md" + (ui.hasDraftPrefix("persona/doc_persona") ? " · 含未保存草稿" : "") + ")：");
+            ui.text(Rules.clean(ui.value("persona/doc_persona", savedPersona), 600));
+            ui.mutedText("当前草稿/编辑预览 (preferences.md" + (ui.hasDraftPrefix("persona/doc_prefs") ? " · 含未保存草稿" : "") + ")：");
+            String pPreview = ui.value("persona/doc_prefs", savedPrefs);
+            ui.text(pPreview.isBlank() ? "（尚未设置跨世界偏好）" : Rules.clean(pPreview, 400));
+            ui.button(
+                "复制已保存完整模型上下文",
+                () -> {
+                  mc.keyboardHandler.setClipboard(CompanionIdentity.context());
+                  ui.setStatus(
+                      docDirty
+                          ? "已复制磁盘已保存上下文（未保存草稿尚未写入，请先点保存）"
+                          : "已复制已保存人设+偏好+本世界上下文摘要");
+                  ui.rebuild();
+                });
+          }
+
+          ui.toggleRow(
+              "启用本世界对话上下文记忆（仅作背景参考，不重放旧动作）",
+              () -> Store.config.conversationMemory,
+              v -> Store.config.conversationMemory = v,
+              false,
+              Store.config.conversationMemory ? "开启" : "关闭",
+              t.accent());
+          ui.row(
+              "前往账本「记忆与对话」查看记录",
+              () -> ui.go(false, 7),
+              "导出对话与人设",
+              () -> {
+                try {
+                  ui.setStatus("已导出：" + CompanionIdentity.export().getFileName());
+                } catch (Exception e) {
+                  ui.setStatus("导出失败：" + Rules.clean(e.getMessage(), 120));
+                }
+                ui.rebuild();
+              });
+        });
+
+    ui.card(
+        "角色立绘形象与本地交流浮层",
+        Store.config.avatarStyle.equals("OFF")
+            ? "立绘关闭"
+            : switch (Store.config.avatar) {
+              case "CHATGPT" -> "ChatGPT龙娘";
+              case "GEMINI" -> "Gemini星灵";
+              default -> "DeepSeek鲸娘";
+            },
+        t.accentAlt(),
+        () -> {
+          ui.segmentRow(
+              List.of(
+                  new WorkbenchScreen.SegmentOption(
+                      "DeepSeek鲸娘",
+                      "DEEPSEEK".equals(Store.config.avatar),
+                      () -> {
+                        Store.config.avatar = "DEEPSEEK";
+                        Store.saveSettingsOnly();
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "ChatGPT龙娘",
+                      "CHATGPT".equals(Store.config.avatar),
+                      () -> {
+                        Store.config.avatar = "CHATGPT";
+                        Store.saveSettingsOnly();
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "Gemini星灵",
+                      "GEMINI".equals(Store.config.avatar),
+                      () -> {
+                        Store.config.avatar = "GEMINI";
+                        Store.saveSettingsOnly();
+                        ui.rebuild();
+                      })));
+          ui.segmentRow(
+              List.of(
+                  new WorkbenchScreen.SegmentOption(
+                      "二次元立绘 (MOE)",
+                      "MOE".equals(Store.config.avatarStyle),
+                      () -> {
+                        Store.config.avatarStyle = "MOE";
+                        Store.saveSettingsOnly();
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "方块像素 (MC)",
+                      "MC".equals(Store.config.avatarStyle),
+                      () -> {
+                        Store.config.avatarStyle = "MC";
+                        Store.saveSettingsOnly();
+                        ui.rebuild();
+                      }),
+                  new WorkbenchScreen.SegmentOption(
+                      "关闭立绘 (OFF)",
+                      "OFF".equals(Store.config.avatarStyle),
+                      () -> {
+                        Store.config.avatarStyle = "OFF";
+                        Store.saveSettingsOnly();
+                        ui.rebuild();
+                      })));
+          ui.mutedText("提示：上方「人设与偏好工坊」已内置与这三位角色对应的 AI 娘性格模板，可按需一键填入。");
+          ui.toggleRow(
+              "启用左下角本地对话浮层（Home 键唤醒，不发公屏）",
+              () -> Store.config.localDialogue,
+              v -> Store.config.localDialogue = v,
+              false,
+              "",
+              0);
+        });
+
+    ui.card(
+        "公屏回复与多人身份管理",
+        Store.config.publicReply ? "侧栏+公屏" : "仅侧栏",
+        t.accent(),
+        () -> {
+          ui.toggleRow(
+              "AI 回复同步到公屏（限频摘要）",
+              () -> Store.config.publicReply,
+              v -> Store.config.publicReply = v,
+              false,
+              "",
+              0);
+          ui.toggleRow(
+              "异常与审批提醒发送到公屏",
+              () -> Store.config.publicAlerts,
+              v -> Store.config.publicAlerts = v,
+              false,
+              "",
+              0);
+          ui.toggleRow(
+              "工具回执发送到公屏",
+              () -> Store.config.publicReceipts,
+              v -> Store.config.publicReceipts = v,
+              false,
+              "",
+              0);
+          ui.row(
+              "主人与授权成员名单",
+              () -> ui.section(17, true),
+              "前往 @ 识别、裁决与唤醒设置",
+              () -> ui.go(true, 1));
+        });
+  }
+
+  private WorkbenchScreen.SegmentOption followupPresetOption(String label, int seconds, int current) {
+    return new WorkbenchScreen.SegmentOption(
+        label,
+        current == seconds,
+        () -> {
+          Store.config.mentionFollowupSeconds = seconds;
+          Store.saveSettingsOnly();
+          ui.clearDrafts("mention/followup_sec");
+          ui.setStatus("免 @ 续话窗口已设为：" + formatDurationLabel(seconds));
+          ui.rebuild();
+        });
+  }
+
+  private WorkbenchScreen.SegmentOption mentionTtlPresetOption(String label, int seconds, int current) {
+    return new WorkbenchScreen.SegmentOption(
+        label,
+        current == seconds,
+        () -> {
+          Store.config.mentionTtlSeconds = Rules.bounded(seconds, 60, 3600);
+          Store.saveSettingsOnly();
+          ui.clearDrafts("wakeup/mention_ttl");
+          ui.setStatus("提及会话有效期已设为：" + formatDurationLabel(Store.config.mentionTtlSeconds));
+          ui.rebuild();
+        });
+  }
+
+  private static String formatDurationLabel(int seconds) {
+    if (seconds <= 0) return "关闭";
+    if (seconds < 120) return seconds + " 秒";
+    if (seconds == 3600) return "1 小时";
+    if (seconds % 60 == 0) return (seconds / 60) + " 分钟";
+    return seconds + " 秒";
   }
 
   private WorkbenchScreen.SegmentOption decisionModeOption(String label, String mode) {
@@ -929,10 +1892,10 @@ final class WorkbenchSettingsViews {
                 ui.rebuild();
               });
           ui.row(
-              "侧栏、角色形象与消息通道",
+              "侧栏参数设置",
               () -> ui.section(7, true),
-              "伙伴人设与跨世界偏好",
-              () -> ui.section(16, true));
+              "前往「角色与人设」独立设置",
+              () -> ui.go(true, 2));
         });
 
     ui.card(
@@ -1001,23 +1964,23 @@ final class WorkbenchSettingsViews {
 
   private void maintenance() {
     UiTheme t = ui.theme();
+    var journal = CompanionJournal.query(Store.data.workJournal, Store.scope(), "", "", "", "", 0, 5);
+    int jTotal = journal.get("total").getAsInt();
+    String handoff = journal.get("handoff_summary").getAsString();
     ui.card(
-        "Harness 控制租约时长",
-        HarnessLeasePolicy.label(Store.config.harnessLeaseSeconds),
-        t.accent(),
+        "跨驱动持久化工作账本",
+        jTotal + " 条记录",
+        jTotal > 0 ? t.accent() : t.textMuted(),
         () -> {
-          ui.row("5 分钟", () -> leaseSetting(300), "1 小时", () -> leaseSetting(3600));
-          ui.row("6 小时", () -> leaseSetting(21600), "12 小时", () -> leaseSetting(43200));
-          ui.row("24 小时", () -> leaseSetting(86400), "直到手动停止", () -> leaseSetting(0));
-          ui.field(
-              "lease/minutes",
-              "自定义时长（分钟，1..43200）",
-              Integer.toString(Math.max(1, Store.config.harnessLeaseSeconds / 60)),
-              v -> {});
-          ui.button(
-              "应用自定义租约时长",
-              () -> leaseSetting(HarnessLeasePolicy.customMinutes(ui.value("lease/minutes", "60"))));
-          ui.mutedText("有限时长为空闲超时（心跳/请求自动续期）；急停键、主动释放与退出世界仍立即撤销控制。");
+          ui.mutedText(
+              handoff.isBlank()
+                  ? "当前世界暂无待续接或未核实动作；所有交付进度以已核实物流回执为准。"
+                  : handoff);
+          ui.row(
+              "查看完整工作账本 JSON",
+              () -> ui.openNotice(Store.GSON.toJson(journal)),
+              "前往接入与租约配置",
+              () -> ui.go(true, 1));
         });
 
     ui.card(
@@ -1048,7 +2011,7 @@ final class WorkbenchSettingsViews {
               () -> ui.section(6, true),
               "查看本次运行统计",
               () -> ui.openNotice(Store.GSON.toJson(RuntimeStats.snapshot())));
-          ui.mutedText("技能定义跨世界共享；世界库存、坐标与当前任务按服务器独立保存。备份不含 API Key 或令牌。");
+          ui.mutedText("技能定义跨世界共享；世界库存、坐标与当前任务按服务器独立保存。备份不含 API Key、配置档凭据或令牌。");
         });
   }
 

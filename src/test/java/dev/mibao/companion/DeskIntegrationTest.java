@@ -9,7 +9,7 @@ class DeskIntegrationTest {
   void everyMigratedEditorHasOneVisibleOwner() {
     for (int i = 1; i <= 22; i++) {
       var r = DeskRoute.of(i, false);
-      assertTrue(r.page() >= 0 && r.page() < 5);
+      assertTrue(r.page() >= 0 && r.page() < (r.settings() ? 7 : 5));
       assertFalse(r.title().isBlank());
     }
     assertThrows(IllegalArgumentException.class, () -> DeskRoute.of(99, false));
@@ -22,12 +22,12 @@ class DeskIntegrationTest {
     assertFalse(inventory.settings());
     assertEquals(0, inventory.page());
     assertTrue(keys.settings());
-    assertEquals(2, keys.page());
+    assertEquals(4, keys.page());
   }
 
   @Test
   void identityAndRecipesNoLongerOpenTheModelEditor() {
-    assertEquals(3, DeskRoute.of(16, true).page());
+    assertEquals(2, DeskRoute.of(16, true).page());
     assertEquals(0, DeskRoute.of(4, true).page());
     assertEquals(1, DeskRoute.of(8, false).page());
     assertEquals(4, DeskRoute.of(15, false).page());

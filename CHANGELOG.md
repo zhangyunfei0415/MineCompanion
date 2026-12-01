@@ -1,3 +1,13 @@
+# 0.9.0 · release-0.9.0-20261201-01 · 2026-12-01
+
+- 正式发布版：在 `0.8.9` 基础上完成多配置档管理（`ModelProfileStore` 主模型/判断层切换与 origin 隔离凭据）、跨驱动持久工作账本与真实交付结案（`CompanionJournal` / `CommunityTasks` / MCP `work_journal` & `claim_work`）、主模型优先 7 意图 `@` 语义裁决与 90s–1h 可配免 `@` 续话（`MentionTriageService` / `MentionDialogueTracker`）、本机 `127.0.0.1` 回环主动唤醒合并（`HarnessWakeupService` / `harness-wake-bridge.py`）、创造/生存 `/fly`/模组飞行 3D 跟随（`FollowPolicy` / `FollowControl`）、统一「角色与人设」工坊（4 套模板、`DeskMultiLineBox` 多行编辑、共享 `@` 别名与 `SESSION_DRAFTS` 白名单暂存），以及账本第 7 栏 `记忆与对话`（`WorkbenchMemoryView` + `ConversationBook.readTolerant` 凭据脱敏查看）。
+- 见 [0.9.0 正式版发布说明](docs/releases/RELEASE-0.9.0-20261201.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
+
+# 0.8.9 · release-0.8.9-20261130-01 · 2026-11-30
+
+- 正式发布版：DeepSeek 官方协议与上下文工程专项更新（`compactToolMenu` 使单次输入下降 50.9%、整批动作先全审再执行、`IntentRouter`、稳定固定前缀与配对缓存计量、`DismantleCatalog`、双源光标权威化、动态交互站位窗口、AE2/RS 终端直达、Harness 4096+32768 防重放窗口与实机验收闭环）。
+- 见 [0.8.9 正式版发布说明](docs/releases/RELEASE-0.8.9-20261130.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
+
 # 0.8.8 · release-0.8.8-20261127-01 · 2026-11-27
 
 - 正式发布版：整合统一三维整地/筑造/大规模灌溉农田引擎（`flatten` / `fill` / `farm_grid`，支持创造与 `/fly` 安全落地、9×9 分段水格+含水上半砖、`pool_2x2` 自动打水、防踩踏退后开垦即播与 `pause`/`resume` 断点重采样）、纯 Java `.nbt`/`.litematic` 蓝图建造与 3D 脚手架 LIFO 退拆清落物、500 条诚实版破坏回滚日志、声音感知与 0ms 客户端避险、昼夜/幻翼监视、`policy_whitelist` 五类自维护白名单、Storage Drawers 局部 UV 精确命中与 `CountUpdateMessage` 感知、核心算法升级（弹道双弧求解/最大流防爆炸合成/3D 聚类采矿/零 GC 寻路/竖井立体探索图与爬梯跑酷加固）、工作台方案 A 亮暗重构、`GoalBoard` 长程目标板，以及多人 `@` 收件箱/`wait_events` 长轮询/`GUEST` 只读硬沙箱。

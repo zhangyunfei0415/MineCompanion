@@ -9,12 +9,43 @@ import java.util.*;
  * Own implementation informed by Numen's separate persona library and append-only conversations.
  */
 public final class CompanionIdentity {
-  private static final String DEFAULT =
+  public static final String DEFAULT =
       "你是一位能干、耐心的Minecraft后勤伙伴。说话简洁自然，先说明做成了什么；对不确定信息坦诚。闲聊和游戏工具的真实结果分开，不虚构记忆或完成情况。";
   private static boolean warned;
 
   private static Path root() {
     return Store.ROOT.resolve("companion");
+  }
+
+  public static Path directory() {
+    Path dir = root();
+    try {
+      Files.createDirectories(dir);
+    } catch (Exception ignored) {
+    }
+    return dir;
+  }
+
+  public record HistoryLoad(
+      List<ConversationBook.Event> events, int skippedMalformed, String error) {}
+
+  public static HistoryLoad recentHistoryDiagnostic(int limit) {
+    if (Store.scope().equals("disconnected")) {
+      return new HistoryLoad(List.of(), 0, "");
+    }
+    try {
+      ConversationBook.ReadReport rep =
+          book().readTolerant(Store.scope(), Rules.bounded(limit, 1, 200));
+      return new HistoryLoad(rep.events(), rep.skippedMalformed(), "");
+    } catch (Exception e) {
+      warn(e);
+      return new HistoryLoad(
+          List.of(), 0, Rules.clean(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 120));
+    }
+  }
+
+  public static List<ConversationBook.Event> recentHistory(int limit) {
+    return recentHistoryDiagnostic(limit).events();
   }
 
   private static ConversationBook book() {
@@ -76,7 +107,7 @@ public final class CompanionIdentity {
                       .location()
                       .toString(),
               kind,
-              text);
+              TaskTimeline.clean(text, Store.config == null ? "" : Store.config.apiKey));
     } catch (Exception e) {
       warn(e);
     }

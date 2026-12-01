@@ -177,9 +177,14 @@ public final class HarnessController {
   }
 
   static void publishPlayerMention(PlayerMentionInbox.Mention m) {
+    publishPlayerMention(m, m == null ? "" : m.taskId);
+  }
+
+  static void publishPlayerMention(PlayerMentionInbox.Mention m, String workId) {
     if (m == null) return;
     cachedScope = m.scope;
     JsonObject extra = m.toJson();
+    if (workId != null && !workId.isBlank()) extra.addProperty("work_id", workId);
     extra.addProperty("busy", foregroundBusy());
     extra.addProperty("public_reply", Store.config.publicReply);
     if (MentionPolicy.canWork(m.role)) {
@@ -208,6 +213,75 @@ public final class HarnessController {
     if (MentionPolicy.canWork(m.role)) {
       write(published);
     }
+  }
+
+  static void maybeWakeOnMention(
+      PlayerMentionInbox.Mention m, String workId, String kind, String summaryExcerpt) {
+    if (m == null) return;
+    boolean eligible =
+        HarnessWakeupPolicy.isWakeEligible(
+            Store.config.harnessWakeEnabled,
+            Store.config.driver,
+            Store.config.harnessWakeMode,
+            Agent.paused);
+    if (!eligible) return;
+    JsonObject payload =
+        HarnessWakeupPolicy.buildWakePayload(
+            m.scope,
+            Agent.epoch,
+            workId,
+            m.id,
+            m.senderName,
+            m.role.name(),
+            kind,
+            summaryExcerpt,
+            Store.config.name,
+            Store.config.driver,
+            Store.config.mcpPort);
+    HarnessWakeupService.shared()
+        .triggerOrCoalesceWake(
+            Store.config.harnessWakeEndpoint,
+            Store.config.harnessWakeToken,
+            payload,
+            Store.config.harnessWakeCooldownSec,
+            () -> Agent.paused,
+            id -> {
+              if (id == null || id.isBlank() || Store.data == null || Store.data.community == null)
+                return false;
+              var t = Store.data.community.byId(id);
+              return t != null && t.claimOwner != null && !t.claimOwner.isBlank();
+            });
+  }
+
+  static void unverifiedSystemMention(String alias, String rawText) {
+    var extra = new JsonObject();
+    extra.addProperty("identity_trust", MentionPolicy.IdentityTrust.UNVERIFIED_SYSTEM_CHAT.name());
+    extra.addProperty("matched_alias", alias == null ? "" : alias);
+    extra.addProperty("untrusted_player_text", true);
+    JsonObject published =
+        hub.publish(
+            scope(),
+            "system_mention_unverified",
+            "仅识别到称呼（SystemChat 无法验证发言人身份）：" + Rules.clean(rawText, 160),
+            extra);
+    write(published);
+  }
+
+  static void communityTaskAvailable(CommunityBoard.Task t) {
+    if (t == null) return;
+    JsonObject extra = new JsonObject();
+    extra.addProperty("task_id", t.id);
+    extra.addProperty("work_id", t.id);
+    if (!t.mentionId.isBlank()) extra.addProperty("mention_id", t.mentionId);
+    extra.addProperty("sender", t.name);
+    extra.addProperty("sender_uuid", t.sender);
+    extra.addProperty("role", t.role);
+    extra.addProperty("text", t.text);
+    if (!t.delivery.isBlank()) extra.addProperty("delivery", t.delivery);
+    extra.addProperty("report_mode", CommunityTasks.reportMode());
+    JsonObject published =
+        hub.publish(scope(), "community_task_available", t.name + ": " + Rules.clean(t.text, 160), extra);
+    write(published);
   }
 
   static void communityTaskStarted(CommunityBoard.Task t) {
@@ -322,6 +396,10 @@ public final class HarnessController {
     o.add("planning_policy", RuntimeStrategy.view());
     o.add("community", CommunityTasks.view());
     o.add("logistics", LogisticsRuntime.summary());
+    o.add("profile_summary", ModelProfileStore.sanitizedSummary(Store.config));
+    o.add("wakeup", HarnessWakeupService.shared().statusJson());
+    o.addProperty(
+        "handoff_summary", CompanionJournal.handoffSummary(Store.data.workJournal, Store.scope(), 3));
     o.addProperty("physical_key_gate", WatchMode.keyHookSeen);
     o.addProperty("physical_mouse_gate", WatchMode.mouseHookSeen);
     return o;
@@ -346,6 +424,7 @@ public final class HarnessController {
     }
     if (name.equals("events")) return readEvents(a);
     if (name.equals("mentions")) return readMentions();
+    if (name.equals("work_journal")) return CommunityTasks.journalView(a);
     if (name.equals("receipt"))
       return publicReceipt(session.receipt(Agent.str(a, "request_id", ""), scope()));
     if (name.equals("stop")) {
@@ -382,7 +461,9 @@ public final class HarnessController {
     if (!Store.config.mcp) throw new IllegalArgumentException("[INTERFACE_DISABLED] 本机接口已关闭");
     if (!Store.config.driver.equals("HARNESS"))
       throw new IllegalArgumentException("[DRIVER_MISMATCH] 当前不是Harness驱动");
-    session.check(Agent.str(a, "lease", ""), scope(), System.currentTimeMillis());
+    String lease = Agent.str(a, "lease", "");
+    session.check(lease, scope(), System.currentTimeMillis());
+    String harnessCallerOwner = harnessOwner(lease);
     switch (name) {
       case "heartbeat" -> {
         return ok("租约已按当前期限续期");
@@ -402,16 +483,40 @@ public final class HarnessController {
       case "reply_to_mention" -> {
         return handleReplyToMention(a);
       }
+      case "claim_work" -> {
+        String workId = Agent.str(a, "work_id", "");
+        var res =
+            CommunityTasks.claimWork(
+                workId,
+                harnessCallerOwner,
+                "HARNESS",
+                a.has("verified") && a.get("verified").getAsBoolean(),
+                Agent.str(a, "evidence_ref", ""));
+        HarnessWakeupService.shared().markClaimed(workId);
+        return res;
+      }
       case "accept_mention_work" -> {
-        return CommunityTasks.acceptMentionWork(
-            Agent.str(a, "mention_id", ""), Agent.str(a, "note", ""));
+        var res =
+            CommunityTasks.acceptMentionWork(
+                Agent.str(a, "mention_id", ""),
+                Agent.str(a, "note", ""),
+                harnessCallerOwner,
+                a.has("verified") && a.get("verified").getAsBoolean(),
+                Agent.str(a, "evidence_ref", ""));
+        HarnessWakeupService.shared().markClaimed(Agent.str(res, "work_id", ""));
+        return res;
       }
       case "complete_mention_task" -> {
-        return CommunityTasks.completeMentionTask(
-            Agent.str(a, "task_id", ""),
-            Agent.str(a, "outcome", "COMPLETED"),
-            Agent.str(a, "summary", ""),
-            Agent.str(a, "reply_text", ""));
+        var res =
+            CommunityTasks.completeMentionTask(
+                Agent.str(a, "task_id", ""),
+                Agent.str(a, "outcome", "COMPLETED"),
+                Agent.str(a, "summary", ""),
+                Agent.str(a, "reply_text", ""),
+                harnessCallerOwner,
+                a.has("claim_generation") ? a.get("claim_generation").getAsLong() : 0L);
+        HarnessWakeupService.shared().markCompleted(Agent.str(res, "work_id", ""));
+        return res;
       }
       case "record" -> {
         if (Agent.str(a, "mode", "start").equals("stop")) stopRecord();
@@ -427,6 +532,37 @@ public final class HarnessController {
         String signature = TaskIdentity.signature(tool, args);
         var existing = session.existing(id, signature);
         if (existing != null) return publicReceipt(existing);
+        String workId = Agent.str(a, "work_id", "");
+        long expectedGen = a.has("claim_generation") ? a.get("claim_generation").getAsLong() : 0L;
+        if (!workId.isBlank()) {
+          try {
+            Store.data.community.verifyClaim(workId, harnessCallerOwner, expectedGen);
+          } catch (IllegalArgumentException claimErr) {
+            return publicReceipt(
+                session.blocked(
+                    id, signature, Agent.epoch, tool, "失败：" + claimErr.getMessage()));
+          }
+        } else if (Rules.WRITE.contains(tool)) {
+          var activeCommunity = Store.data != null && Store.data.community != null
+              ? Store.data.community.active()
+              : null;
+          if (activeCommunity != null
+              && activeCommunity.claimOwner != null
+              && !activeCommunity.claimOwner.isBlank()
+              && !activeCommunity.claimOwner.equals(harnessCallerOwner)) {
+            return publicReceipt(
+                session.blocked(
+                    id,
+                    signature,
+                    Agent.epoch,
+                    tool,
+                    "失败：[WORK_CLAIM_SUPERSEDED] 活动多人任务 work_id="
+                        + activeCommunity.id
+                        + " 当前由 "
+                        + activeCommunity.claimOwner
+                        + " 认领持有，写动作须绑定对应 work_id 与 claim_generation"));
+          }
+        }
         if (!a.has("epoch")
             || a.get("epoch").getAsLong() != Agent.epoch
             || !Agent.str(a, "scope", "").equals(scope()))
@@ -435,13 +571,27 @@ public final class HarnessController {
         String mentionId = Agent.str(a, "mention_id", "");
         if (!mentionId.isBlank()) {
           var mention = mentionInbox.get(mentionId, scope(), System.currentTimeMillis());
+          MentionPolicy.Role liveMentionRole =
+              mention == null
+                  ? MentionPolicy.Role.GUEST
+                  : MentionPolicy.resolveRole(
+                      Store.data.members,
+                      Store.data.revokedMembers,
+                      Store.config.owner,
+                      Store.config.trusted,
+                      mention.senderUuid,
+                      mention.senderName);
           boolean closed =
               mention == null
                   || mention.state == PlayerMentionInbox.State.EXPIRED
                   || (mention.state == PlayerMentionInbox.State.RESOLVED
                       && (mention.taskId == null || mention.taskId.isBlank()));
           switch (MentionPolicy.evaluateActionMention(
-              mentionId, mention != null, mention != null ? mention.role : null, closed)) {
+              mentionId,
+              mention != null,
+              liveMentionRole,
+              closed,
+              mention != null && mention.isReadOnlyOrGuest())) {
             case REJECT_STALE_OR_CLOSED -> {
               return publicReceipt(
                   session.blocked(
@@ -547,6 +697,11 @@ public final class HarnessController {
       }
       default -> throw new IllegalArgumentException("未知Harness工具");
     }
+  }
+
+  static String harnessOwner(String lease) {
+    if (lease == null || lease.isBlank()) return "HARNESS";
+    return "HARNESS:" + Integer.toHexString(lease.hashCode());
   }
 
   static boolean matchesInflightRequest(String id) {
@@ -673,6 +828,7 @@ public final class HarnessController {
   private static JsonObject handleReplyToMention(JsonObject a) {
     long now = System.currentTimeMillis();
     String sc = scope();
+    String worldScope = Store.scope();
     String mentionId = Agent.str(a, "mention_id", "");
     String taskId = Agent.str(a, "task_id", "");
     String text = Agent.str(a, "text", "");
@@ -693,39 +849,99 @@ public final class HarnessController {
     boolean ackSent = false;
     boolean recordIdentity = true;
 
+    PlayerMentionInbox.Mention liveMention = null;
+    CommunityBoard.Task persistedTask = null;
+
     if (!mentionId.isBlank()) {
-      var m = mentionInbox.get(mentionId, sc, now);
-      if (m == null) throw new IllegalArgumentException("[MENTION_NOT_FOUND] 未找到有效或未过期的玩家提及会话");
-      if (m.role == MentionPolicy.Role.GUEST) {
-        if (!Store.config.allowGuestChat) {
-          throw new IllegalArgumentException("[PERMISSION_DENIED] 访客安全聊天未开启");
+      liveMention = mentionInbox.get(mentionId, sc, now);
+      if (liveMention == null) {
+        persistedTask = Store.data.community.byMentionId(mentionId);
+        if (persistedTask == null
+            || !CompanionJournal.scopesMatch(persistedTask.worldScope, worldScope)) {
+          throw new IllegalArgumentException("[MENTION_NOT_FOUND] 未找到有效或未过期的玩家提及会话");
         }
-        recordIdentity = false;
+        var role =
+            MentionPolicy.resolveRole(
+                Store.data.members,
+                Store.data.revokedMembers,
+                Store.config.owner,
+                Store.config.trusted,
+                persistedTask.sender,
+                persistedTask.name);
+        if (!MentionPolicy.canWork(role)) {
+          throw new IllegalArgumentException("[PERMISSION_DENIED] 成员授权已撤销或为访客");
+        }
+        recipient = persistedTask.name;
+        ackSent = persistedTask.ackSent;
+        String senderUuid = persistedTask.sender;
+        var member =
+            Store.data.members.stream().filter(x -> x.uuid.equals(senderUuid)).findFirst();
+        if (member.isPresent()) mode = CommunityReport.mode(member.get().report, Store.config.teamReport);
+      } else {
+        if (liveMention.role == MentionPolicy.Role.GUEST) {
+          if (!Store.config.allowGuestChat) {
+            throw new IllegalArgumentException("[PERMISSION_DENIED] 访客安全聊天未开启");
+          }
+          if (phase != MentionPolicy.ReplyPhase.CHAT) {
+            throw new IllegalArgumentException("[PERMISSION_DENIED] 访客会话仅允许安全 CHAT 回复");
+          }
+          if (liveMention.guestReplyCount >= 1
+              || liveMention.state == PlayerMentionInbox.State.RESOLVED) {
+            throw new IllegalArgumentException("[GUEST_REPLY_LIMIT] 单次访客提及最多允许 1 条回复并已结案");
+          }
+          recordIdentity = false;
+        }
+        recipient = liveMention.senderName;
+        ackSent = liveMention.ackSent;
+        String senderUuid = liveMention.senderUuid;
+        var member =
+            Store.data.members.stream()
+                .filter(x -> x.uuid.equals(senderUuid))
+                .findFirst();
+        if (member.isPresent()) mode = CommunityReport.mode(member.get().report, Store.config.teamReport);
       }
-      recipient = m.senderName;
-      ackSent = m.ackSent;
-      var member =
-          Store.data.members.stream().filter(x -> x.uuid.equals(m.senderUuid)).findFirst();
-      if (member.isPresent()) mode = CommunityReport.mode(member.get().report, Store.config.teamReport);
-      mentionInbox.markReplySent(mentionId, sc, phase, resolve, now);
     } else if (!taskId.isBlank()) {
-      var active = Store.data.community.active();
-      if (active == null || !active.id.equals(taskId)) {
-        throw new IllegalArgumentException("[TASK_NOT_FOUND] 未找到匹配的活动多人任务");
+      persistedTask = Store.data.community.byId(taskId);
+      if (persistedTask == null
+          || !CompanionJournal.scopesMatch(persistedTask.worldScope, worldScope)) {
+        throw new IllegalArgumentException("[TASK_NOT_FOUND] 未找到匹配的持久多人任务");
       }
-      recipient = active.name;
-      ackSent = active.ackSent;
-      mode = CommunityTasks.reportMode();
-      if (phase == MentionPolicy.ReplyPhase.ACK) active.ackSent = true;
-      if (phase == MentionPolicy.ReplyPhase.FINAL) active.naturalReplySent = true;
+      recipient = persistedTask.name;
+      ackSent = persistedTask.ackSent;
+      String senderUuid = persistedTask.sender;
+      var member =
+          Store.data.members.stream().filter(x -> x.uuid.equals(senderUuid)).findFirst();
+      mode =
+          member.isPresent()
+              ? CommunityReport.mode(member.get().report, Store.config.teamReport)
+              : CommunityTasks.reportMode();
     } else {
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 须提供 mention_id 或 task_id");
     }
 
-    boolean queuedPublic =
-        Messages.mentionReply(recipient, text, phase, mode, ackSent, recordIdentity);
-    var out = ok(queuedPublic ? "已排队发送安全公屏回复" : "已显示于本地侧栏（公屏关闭或规则过滤）");
+    Messages.ReceiptState receiptState =
+        Messages.mentionReplyDetailed(recipient, text, phase, mode, ackSent, recordIdentity);
+    if (liveMention != null) {
+      mentionInbox.markReplySent(mentionId, sc, phase, resolve, now);
+    } else if (persistedTask != null) {
+      if (phase == MentionPolicy.ReplyPhase.ACK) persistedTask.ackSent = true;
+      if (phase == MentionPolicy.ReplyPhase.FINAL) persistedTask.naturalReplySent = true;
+      persistedTask.updatedAt = now;
+      CompanionJournal.syncTask(
+          Store.data.workJournal, persistedTask, Store.data.logisticsRecords, worldScope);
+    }
+    boolean queuedPublic = receiptState == Messages.ReceiptState.QUEUED_PUBLIC;
+    String statusText =
+        switch (receiptState) {
+          case QUEUED_PUBLIC -> "已排队发送安全公屏回复（未立即确认服务器送达）";
+          case LOCAL_ONLY -> "已显示于本地侧栏（公屏回复已关闭）";
+          case SUPPRESSED -> "已显示于本地侧栏（被公屏限频、去重或规则过滤）";
+          case SENT_TO_SERVER -> "已提交服务器聊天";
+        };
+    var out = ok(statusText);
     out.addProperty("sent_public", queuedPublic);
+    out.addProperty("queued_public", queuedPublic);
+    out.addProperty("receipt_state", receiptState.name());
     out.addProperty("recipient", recipient);
     out.addProperty("phase", phase.name());
     return out;
