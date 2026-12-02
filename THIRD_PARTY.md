@@ -98,3 +98,14 @@ Wire references: https://developers.openai.com/api/docs/guides/streaming-respons
 本轮阅读了 More Overlays Updated 的 1.20.1 Forge 源码（MIT）、XPlus Autofish 的对应 Forge 分支（源码声明 GPLv3 或之后版本）及 North-West-Wind AutoFish 多版本源码（GPLv3）。固定提交、归档校验值与文件分析见 `docs/RESEARCH-LIGHTING-FISHING-20261112.md`。
 
 新照明与钓鱼任务使用项目独立实现，基于正常客户端区域数据、自己浮漂运动、物品使用及库存同步。上游源码保存在工作区研究目录，相关运行代码采用本项目许可。
+
+# 0.9.1rc1 NeoForge 1.21.1 (ATM10 8.6 预览版)
+
+1.21.1 NeoForge 移植版提供可切换的双寻路后端构建：
+
+- **\-PnavEngine=baritone\ 变体**：通过 NeoForge Jar-in-Jar元数据内嵌官方 \aritone-api-neoforge-1.11.3.jar\（SHA-256 \7f9f40952c49e78388e4e9ceaa6fd91a5b662238e06c997b3de5438177f99d8d\，LGPL-3.0-or-later），二进制保持原样。配套许可证与 \1.11.3\ 上游源码归档见 \
+eoforge-1.21.1/vendor/baritone\ 及发行压缩包，伙伴控制适配独立位于 \BaritoneNavigation.java\。官方源码：https://github.com/cabaletta/baritone/releases/tag/v1.11.3 。
+- **\-PnavEngine=neonav\ 变体**：内置净室独立实现的 \NeoNavigator\（\
+eo/nav/core/*\ 与 \
+eo/nav/client/*\），采用项目 MIT 许可，不复制 Baritone 源码，亦不在运行时 JAR 中捆绑 Baritone 二进制。
+- **ATM10 8.6 可选模组客户端桥接**：JEI \19.70.0.469\（仅编译期 API，MIT，不打包）、SophisticatedCore \1.5.35.2473\、Applied Energistics 2 \19.2.19\、FTB Quests \2101.1.38\、Refined Storage \2.0.9\ 均为独立客户端兼容桥接与反射/只读载荷监听，不捆绑上述第三方模组源码或资产。

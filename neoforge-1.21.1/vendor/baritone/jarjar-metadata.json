@@ -1,0 +1,16 @@
+{
+  "jars": [
+    {
+      "identifier": {
+        "group": "cabaletta",
+        "artifact": "baritone-api-neoforge"
+      },
+      "version": {
+        "range": "[1.11.3,1.12)",
+        "artifactVersion": "1.11.3"
+      },
+      "path": "META-INF/jarjar/baritone-api-neoforge-1.11.3.jar",
+      "isObfuscated": false
+    }
+  ]
+}

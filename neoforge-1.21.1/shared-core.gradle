@@ -1,0 +1,138 @@
+// Legacy sources are compiled directly from the neighboring Forge checkout.
+// sharedCoreTest compiles a reviewed dependency closure using only Java, Gson and JUnit.
+// Tests that require Forge/Minecraft, ASM/coremod bytecode, or legacy source inspections stay
+// in the legacy project. CompanionJournal and ModelProfileStore depend on Store.
+// This suite verifies reusable logic and fixtures. It does not exercise the NeoForge adapters.
+def legacy = file('../companion-mod')
+def legacyMain = new File(legacy, 'src/main/java')
+def legacyTest = new File(legacy, 'src/test/java')
+def companionPackage = 'dev/mibao/companion'
+def sourcesFor = { File root, List<String> names ->
+    files(names.collect { String name -> new File(root, "${companionPackage}/${name}.java") })
+}
+
+// Full legacy sources now live directly under neoforge-1.21.1/src/main/java/dev/mibao/companion.
+// sharedCoreTest compiles a reviewed dependency closure using only Java, Gson and JUnit.
+
+def legacyCore = '''
+    ActionOutcome ActionResult AdapterDescriptor AdapterHint AePatternProof AeTransferProof ApiWire
+    ArrivalGate ArrivalReceipt AutoActionVerdict AvatarState BlockUseProof BlueprintFormat
+    BlueprintPlanner BlueprintScaffoldPlanner BowAim BreakPolicy BuildInfo BundleAdaptation
+    BundleSanitizer CanonicalJson CapabilityCatalog ClientRolePolicy ClimbRules CombatPolicy
+    CommandProfile CommandTemplate CommandWords CompanionDuty CompletionVerifier ConnectionForm
+    ControlPolicy ConversationBook CooperativePolicy CraftAllocation CropSpec CursorAuthority DeltaProof
+    DeskLayout DeskRoute DismantleCatalog DutyAutonomyPolicy EntityUseProof EnvironmentWatchPolicy
+    ExecutionStyle ExplorationGraph ExplorationRoamPolicy ExplorationStore FaceHitMath FailureAdvice
+    FarmBatch FarmPlan FieldProof FollowPolicy GameCommandPolicy GameInputPolicy GatheringCargo
+    GeneratorPolicy GesturePlan GiveOutcome GoalBoard GridSearch GuiChoice GuiGeometry GuiGuard
+    GuiViewport HarnessCapabilities HarnessEventHub HarnessEventPage HarnessHttp HarnessLeasePolicy
+    HarnessRecorder HarnessSession HarnessWakeupPolicy HarnessWakeupService HelpPolicy InputPolicy IntentRouter InteractionPolicy
+    InteractionReceipt InventoryCompaction InventoryJournal InventoryLayout InventoryProof
+    InventoryQuery InventoryTolerance JumpCycle LogisticsRecord LoopGuard ManualUseLatch MemoryLayout
+    MenuDataState MenuEvidence MenuSyncEvidence MenuViewCheck MiningLedger MiningProof MiningRoute
+    MiningSearch MiningSpec ModelContext ModelRequest MovementPolicy MovementSteering
+    ObservationCompactor ObservationFrames OverlayLayout PanelNavigation PassageProof PermissionPolicy
+    PickupCapacity PickupGeometry PlaceCandidates PlacementProof PlanningPolicy PlatformPlan
+    PointerState ProductionDiagnosis ProductionProof ProviderCapabilities ProviderStream ProviderWire
+    QuestMatch QuestTaskReceipt QuestWidgetPolicy RateLimitPolicy ReasonCodes ReasoningVault
+    RecentWrites RecipeBridge RecipeLookupPage RecipePlanner RecipeText RecoveryWindow RestockPlan
+    RollbackJournal Rules RuntimeStats ScreenCloseLadder ScrollTarget SessionPlan SessionProgress
+    SettingsCatalog SettingsChanges SharedSkills SignLines SkillBundle SkillCatalog SkillPackage
+    SkillSteps SmeltBalance SmeltFuelPlan SoundPolicy SseReader StablePromptLayout StanceGeometry
+    StatusFeed StepEvidence StowLadder SupplyWait SurvivalPolicy TargetRecovery TargetScore TaskActions
+    TaskCancelPolicy TaskCard TaskIdentity TeardownReachPlanner TerraformPlanner TerraformSpec
+    TestCommandPolicy ToolCallGate ToolContractValidator ToolDispatchPipeline ToolMenu ToolResultLedger
+    ToolResultSummary ToolSchemas TooltipCapture TransferProof UiProfile UiSignature UsageStats
+    VersionRange ViewReject VirtualKeyState VisionPolicy VolatileTagPolicy WatchPowerState
+    WhitelistPolicy WorkPlan WorkSlotPolicy WorldMemory WorldScope
+'''.tokenize()
+def legacySpecs = '''
+    ActionBatchAndIntentRouteTest ActionResultTest AdapterHintTest AePatternProofTest
+    AeTransferProofTest ApiWireTest ArrivalReceiptTest AutoActionVerdictTest AvatarAssetTest
+    BasePickupAndAutonomyTest BlueprintFormatTest BlueprintPlannerTest BlueprintScaffoldPlannerTest
+    BowAimTest ClimbRulesTest CommandTemplateTest ControlPolicyTest ConversationBookTest
+    CooperativeBatchTest DeltaProofTest DeskIntegrationTest DimensionLeaseTest DismantleCatalogTest
+    EntityUseProofTest EnvironmentWatchPolicyTest ExplorationGraphTest ExplorationRouteTest
+    ExplorationToolPolicyTest FaceHitMathTest FailureAdviceTest FarmBatchTest FieldProofTest
+    FieldSkillsTest FluentExecutionTest FollowPolicyTest GameCommandPolicyTest GameInputPolicyTest
+    GatheringCargoTest GeneratorPolicyVerdictTest GiveOutcomeTest GoalApproachTest GoalBoardTest
+    GridSearchTest GuiChoiceTest GuiGuardTest GuiProfilePolicyTest HarnessEventHubAndHttpTest
+    HarnessLeasePolicyTest HarnessReadbackTest HarnessSessionBudgetTest HarnessTest HelpPolicyTest
+    InteractionPolicyTest InteractionReceiptTest InventoryCompactionTest InventoryCursorAuthorityTest
+    InventoryJournalTest InventoryLayoutTest InventoryProofTest InventoryQueryTest
+    InventoryToleranceTest LimitedPermissionsTest ManualUseLatchTest MemoryLayoutTest
+    MenuDataAndTooltipTest MenuEvidenceTest MenuPlayerSlotSyncTest MenuSyncEvidenceTest
+    MenuViewCheckTest MiningCombatProofTest MiningPolicyTest MiningRouteTest MiningSearchTest
+    ModelContextTest ModelRequestTest MovementAndPowerSaverTest NativeTransportTest
+    ObservationFramesTest OutcomeContractsTest OverlayLayoutTest PanelNavigationTest PermissionGapTest
+    PickupGeometryTest PlaceCandidatesTest PlacementAndBlueprintSectorTest PlanningPolicyTest
+    PlatformPlanTest PointerStateTest PortableLibraryTest ProductionDiagnosisTest ProductionTest
+    ProviderWireTest QuestMatchTest QuestTaskReceiptTest QuestUiPolicyTest QuestWidgetPolicyTest
+    RateLimitPolicyTest Rc2CompatAndFallbackTest RecentWritesTest RecipeBridgeTest RecipePlannerTest
+    RecoveryWindowTest RestockPlanTest RollbackJournalTest RulesTest ScreenCloseLadderTest
+    ScrollTargetTest SettingsChangesTest SharedSkillsTest SignMemoryTest SkillBundleTest
+    SkillCatalogTest SkillStepsTest SmeltFuelPlanTest SoundPolicyTest StackSyncMatcherTest
+    StanceGeometryTest StatusFeedTest StowCursorIdempotentTest StreamingTransportTest SurvivalPolicyTest
+    TargetRecoveryTest TaskCancelPolicyTest TaskCardTest TaskIdentityTest TeardownReachPlannerTest
+    TerraformPlannerTest TestCommandPolicyTest ToolMenuTest ToolSchemasTest TransferProofTest
+    UiProfileTest UiSignatureTest UniversalContractsTest UsageStatsTest VersionRangeTest ViewRejectTest
+    VirtualInputTest VisionPolicyTest WaveP1ExecutionGuardTest WhitelistPolicyTest WorkPlanTest
+    WorkSessionPolicyTest WorkSlotPolicyTest WorldMemoryTest WorldScopeTest
+'''.tokenize()
+
+def coreSuite = sourceSets.create('sharedCoreTest') {
+    java.setSrcDirs([])
+    resources.setSrcDirs([])
+}
+tasks.named(coreSuite.compileJavaTaskName, JavaCompile) {
+    source(sourcesFor(legacyMain, legacyCore))
+    source(sourcesFor(legacyTest, legacySpecs))
+}
+
+tasks.named(coreSuite.processResourcesTaskName, ProcessResources) {
+    def buildValues = [modVersion: project.version.toString(), buildId: 'shared-core-test']
+    inputs.properties(buildValues)
+    from(new File(legacy, 'src/main/resources/minecompanion-build.properties')) {
+        expand(buildValues)
+    }
+    from(new File(legacy, 'src/main/resources/skill-bundles/builtin-vanilla-furnace-demo.mcskill.json')) {
+        into 'skill-bundles'
+    }
+    from(new File(legacy, 'src/main/resources')) {
+        include 'skill-library/*.json'
+        include 'assets/logistics_companion/textures/gui/dragon_states_client04.*'
+        include 'assets/logistics_companion/textures/gui/watch_states.*'
+    }
+}
+
+dependencies {
+    sharedCoreTestImplementation 'com.google.code.gson:gson:2.10.1'
+    sharedCoreTestImplementation 'org.junit.jupiter:junit-jupiter:5.10.3'
+    sharedCoreTestRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.3'
+}
+
+def fixtureDirectory = layout.buildDirectory.dir('shared-core-test-work')
+def prepareFixtures = tasks.register('prepareSharedCoreFixtures', Sync) {
+    from(new File(legacy, 'examples/bundles')) {
+        include 'mekanism-enrichment-sample.mcskill.json'
+        into 'examples/bundles'
+    }
+    into(fixtureDirectory)
+}
+def sharedCoreTestTask = tasks.register('sharedCoreTest', Test) {
+    group = 'verification'
+    description = 'Runs the legacy Java core tests independently of Minecraft and NeoForge.'
+    dependsOn(prepareFixtures)
+    inputs.dir(fixtureDirectory)
+    workingDir(fixtureDirectory)
+    testClassesDirs = coreSuite.output.classesDirs
+    classpath = coreSuite.runtimeClasspath
+    useJUnitPlatform()
+    afterSuite { descriptor, result ->
+        if (descriptor.parent == null) {
+            logger.lifecycle("Shared core: ${result.successfulTestCount}/${result.testCount} passed"
+                + " (${result.failedTestCount} failed, ${result.skippedTestCount} skipped)")
+        }
+    }
+}
+tasks.named('check') { dependsOn(sharedCoreTestTask) }

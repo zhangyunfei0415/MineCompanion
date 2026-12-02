@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_21",
+  "package": "dev.mibao.companion.neo.receiptmixins",
+  "plugin": "dev.mibao.companion.neo.receiptmixins.CompatMixinPlugin",
+  "client": [
+    "SophisticatedContainerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

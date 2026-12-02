@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="logistics_companion"
+version="${modVersion}"
+displayName="MineCompanion · ATM10"
+description="MineCompanion ATM10 8.6 client (${navEngine})."
+[[dependencies.logistics_companion]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.266,21.2)"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.logistics_companion]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="CLIENT"
+
+[[mixins]]
+config="minecompanion.input.mixins.json"
+[[mixins]]
+config="minecompanion.receipts.mixins.json"
+[[mixins]]
+config="minecompanion.compat.mixins.json"

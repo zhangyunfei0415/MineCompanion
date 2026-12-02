@@ -1,0 +1,64 @@
+package dev.mibao.companion.neo.input;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyboardHandler;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.MouseHandler;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import org.junit.jupiter.api.Test;
+import org.lwjgl.glfw.GLFW;
+
+class InputHooksTest {
+    @Test
+    void vanillaInputAndMiningTargetsMatchThePinnedClientApi() throws ReflectiveOperationException {
+        signature(InputConstants.class, boolean.class, "isKeyDown", long.class, int.class);
+        signature(Minecraft.class, boolean.class, "isWindowActive");
+        signature(Minecraft.class, void.class, "setWindowActive", boolean.class);
+        signature(KeyboardHandler.class, void.class, "keyPress",
+                long.class, int.class, int.class, int.class, int.class);
+        signature(KeyboardHandler.class, void.class, "charTyped", long.class, int.class, int.class);
+        for (String axis : new String[] {"xpos", "ypos"}) {
+            signature(MouseHandler.class, double.class, axis);
+            assertEquals(double.class, MouseHandler.class.getDeclaredField(axis).getType());
+        }
+        for (String button : new String[] {"isLeftPressed", "isRightPressed", "isMiddlePressed"}) {
+            signature(MouseHandler.class, boolean.class, button);
+        }
+        signature(MouseHandler.class, void.class, "turnPlayer", double.class);
+        signature(MouseHandler.class, void.class, "onPress", long.class, int.class, int.class, int.class);
+        signature(MouseHandler.class, void.class, "onScroll", long.class, double.class, double.class);
+        signature(MouseHandler.class, void.class, "onMove", long.class, double.class, double.class);
+        signature(MultiPlayerGameMode.class, boolean.class, "startDestroyBlock", BlockPos.class, Direction.class);
+        signature(MultiPlayerGameMode.class, boolean.class, "continueDestroyBlock", BlockPos.class, Direction.class);
+    }
+
+    @Test
+    void inputRemainsVanillaWithoutAnAuthorizedClient() {
+        InputControl.disconnect();
+        assertFalse(InputControl.arm());
+        assertFalse(InputControl.isArmed());
+        assertFalse(InputControl.hasLease(InputControl.epoch()));
+        assertEquals(-1, InputControl.keyState(17L, GLFW.GLFW_KEY_W));
+        assertFalse(InputControl.backgroundFocus());
+        assertFalse(InputControl.keyboard(17L, GLFW.GLFW_KEY_F9, 0, GLFW.GLFW_PRESS));
+        assertFalse(InputControl.character(17L, 'a'));
+        assertFalse(InputControl.blockWorldMouse());
+        assertFalse(InputControl.physicalMouseButton(17L, GLFW.GLFW_PRESS));
+        assertEquals(3.0, InputControl.mouseX(3.0));
+        assertEquals(4.0, InputControl.mouseY(4.0));
+        assertTrue(InputControl.mouseButton(true, 0));
+        assertFalse(InputControl.mouseButton(false, 1));
+        assertTrue(InputControl.permitBreak(BlockPos.ZERO));
+    }
+
+    private static void signature(Class<?> target, Class<?> returns, String name, Class<?>... arguments)
+            throws ReflectiveOperationException {
+        assertEquals(returns, target.getDeclaredMethod(name, arguments).getReturnType());
+    }
+}

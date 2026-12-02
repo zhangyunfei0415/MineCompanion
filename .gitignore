@@ -16,3 +16,5 @@ harness-connection.json
 harness-session*.json
 settings.json
 config/
+.neodev/
+.local-build/

@@ -1,0 +1,67 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+def navEngine = (project.findProperty('navEngine') ?: 'baritone').toString().trim().toLowerCase(Locale.ROOT)
+if (!(navEngine in ['baritone', 'neonav'])) {
+    throw new GradleException("Unsupported navEngine='${navEngine}'. Expected 'baritone' or 'neonav'.")
+}
+
+group = 'dev.mibao.companion'
+version = '0.9.1rc1'
+def buildId = "atm10-0.9.1rc1-${navEngine}-01"
+def buildValues = [modVersion: project.version.toString(), buildId: buildId, navEngine: navEngine]
+base.archivesName = "logistics-companion-neoforge-1.21.1-${navEngine}"
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+neoForge {
+    version = '21.1.266'
+    runs { client { client() } }
+    mods { logistics_companion { sourceSet sourceSets.main } }
+    unitTest {
+        enable()
+        testedMod = mods.logistics_companion
+    }
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    compileOnly files('.build-deps/jei-1.21.1-neoforge-19.70.0.469.jar')
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    if (project.hasProperty('diagMaxErrs')) {
+        options.compilerArgs.addAll(['-Xmaxerrs', project.property('diagMaxErrs').toString()])
+    }
+}
+test { useJUnitPlatform() }
+
+tasks.named('processResources', ProcessResources) {
+    inputs.properties(buildValues)
+    filesMatching(['META-INF/neoforge.mods.toml', 'minecompanion-build.properties']) {
+        expand(buildValues)
+    }
+    if (navEngine == 'baritone') {
+        from('vendor/baritone/baritone-api-neoforge-1.11.3.jar') {
+            into 'META-INF/jarjar'
+        }
+        from('vendor/baritone/jarjar-metadata.json') {
+            into 'META-INF/jarjar'
+            rename { 'metadata.json' }
+        }
+        from('vendor/baritone/LICENSE') { into 'META-INF/licenses/baritone' }
+        from('vendor/baritone/GPL-3.0.txt') { into 'META-INF/licenses/baritone' }
+    }
+}
+
+apply from: 'shared-core.gradle'

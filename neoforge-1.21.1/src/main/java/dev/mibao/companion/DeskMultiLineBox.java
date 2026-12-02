@@ -1,0 +1,379 @@
+package dev.mibao.companion;
+
+import java.util.function.Consumer;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractScrollWidget;
+import net.minecraft.client.gui.components.MultilineTextField;
+import net.minecraft.client.gui.narration.NarratedElementType;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.StringUtil;
+
+/**
+ * Theme-adaptive scrollable multi-line text editor wrapping {@link MultilineTextField}.
+ * Unlike vanilla {@code MultiLineEditBox} (which hardcodes near-white text), all backgrounds,
+ * borders, text, placeholders, selections, and carets follow {@link UiTheme} with zero drop shadow
+ * blur under light themes.
+ */
+public final class DeskMultiLineBox extends AbstractScrollWidget {
+  private final Font boxFont;
+  private final Component placeholder;
+  private final MultilineTextField textField;
+  private boolean dirty;
+  private int clipTop = -1, clipBottom = -1;
+  private int frame;
+  private int selAnchor = -1;
+  private boolean draggingBar = false;
+  private int dragBarStartY = 0;
+  private double dragBarStartScroll = 0.0;
+
+  public DeskMultiLineBox(
+      Font font,
+      int x,
+      int y,
+      int width,
+      int height,
+      Component placeholder,
+      Component message) {
+    super(x, y, width, height, message);
+    this.boxFont = font;
+    this.placeholder = placeholder == null ? Component.empty() : placeholder;
+    int innerW = Math.max(20, width - totalInnerPadding() - 6);
+    this.textField = new MultilineTextField(font, innerW);
+    this.textField.setCursorListener(this::scrollToCursor);
+  }
+
+  public DeskMultiLineBox dirty(boolean dirty) {
+    this.dirty = dirty;
+    return this;
+  }
+
+  public DeskMultiLineBox clip(int top, int bottom) {
+    this.clipTop = top;
+    this.clipBottom = bottom;
+    return this;
+  }
+
+  public void setCharacterLimit(int limit) {
+    textField.setCharacterLimit(Math.max(1, limit));
+  }
+
+  public void setValueListener(Consumer<String> listener) {
+    textField.setValueListener(listener);
+  }
+
+  public void setValue(String value) {
+    textField.setValue(value == null ? "" : value);
+    selAnchor = textField.cursor();
+  }
+
+  public String getValue() {
+    return textField.value();
+  }
+
+  public void tick() {
+    frame++;
+  }
+
+  private boolean inClip(double my) {
+    return clipBottom <= clipTop || (my >= clipTop && my <= clipBottom);
+  }
+
+  @Override
+  public boolean isMouseOver(double mx, double my) {
+    return inClip(my) && super.isMouseOver(mx, my);
+  }
+
+  @Override
+  public boolean mouseClicked(double mx, double my, int button) {
+    if (!visible || !inClip(my)) return false;
+    int sbLeft = getX() + getWidth() - 8;
+    int sbRight = getX() + getWidth();
+    if (scrollbarVisible()
+        && button == 0
+        && mx >= sbLeft
+        && mx <= sbRight
+        && my >= getY()
+        && my <= getY() + getHeight()) {
+      draggingBar = true;
+      dragBarStartY = (int) my;
+      dragBarStartScroll = scrollAmount();
+      setFocused(true);
+      return true;
+    }
+    if (super.mouseClicked(mx, my, button)) {
+      if (withinContentAreaPoint(mx, my) && button == 0) {
+        boolean shift = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+        if (shift && selAnchor < 0) selAnchor = textField.cursor();
+        textField.setSelecting(shift);
+        seekCursorScreen(mx, my);
+        if (!shift) selAnchor = textField.cursor();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  @Override
+  public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+    if (button == 0 && draggingBar) {
+      int ms = Math.max(1, getMaxScrollAmount());
+      int trackH = Math.max(12, getHeight() - 6);
+      int viewH = Math.max(1, getHeight() - totalInnerPadding());
+      int thumbH = Math.max(12, Math.min(trackH, (int) ((long) trackH * viewH / Math.max(1L, viewH + ms))));
+      int travel = Math.max(1, trackH - thumbH);
+      double next = dragBarStartScroll + (my - dragBarStartY) * ms / (double) travel;
+      setScrollAmount(Math.max(0.0, Math.min(ms, next)));
+      return true;
+    }
+    if (super.mouseDragged(mx, my, button, dx, dy)) return true;
+    if (visible && isFocused() && withinContentAreaPoint(mx, my) && button == 0) {
+      if (selAnchor < 0) selAnchor = textField.cursor();
+      textField.setSelecting(true);
+      seekCursorScreen(mx, my);
+      textField.setSelecting(net.minecraft.client.gui.screens.Screen.hasShiftDown());
+      return true;
+    }
+    return false;
+  }
+
+  @Override
+  public boolean mouseReleased(double mx, double my, int button) {
+    if (button == 0 && draggingBar) {
+      draggingBar = false;
+      return true;
+    }
+    return super.mouseReleased(mx, my, button);
+  }
+
+  @Override
+  public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
+    if (!inClip(my) || !isMouseOver(mx, my) || !scrollbarVisible()) return false;
+    return super.mouseScrolled(mx, my, scrollX, scrollY);
+  }
+
+  public boolean tryScrollInside(double mx, double my, double scrollX, double scrollY) {
+    if (!visible || !inClip(my) || !isMouseOver(mx, my) || !scrollbarVisible()) return false;
+    if (scrollY > 0 && scrollAmount() <= 0.001) return false;
+    if (scrollY < 0 && scrollAmount() >= getMaxScrollAmount() - 0.001) return false;
+    return super.mouseScrolled(mx, my, scrollX, scrollY);
+  }
+
+  @Override
+  public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    if (!visible || !isFocused()) return false;
+    boolean shift = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+    if (shift && selAnchor < 0) selAnchor = textField.cursor();
+    if (keyCode == 65 && net.minecraft.client.gui.screens.Screen.hasControlDown()) {
+      selAnchor = 0;
+    }
+    boolean handled = textField.keyPressed(keyCode);
+    if (!textField.hasSelection()) {
+      selAnchor = textField.cursor();
+    }
+    return handled;
+  }
+
+  @Override
+  public boolean charTyped(char ch, int modifiers) {
+    if (visible && isFocused() && StringUtil.isAllowedChatCharacter(ch)) {
+      textField.insertText(Character.toString(ch));
+      selAnchor = textField.cursor();
+      return true;
+    }
+    return false;
+  }
+
+  @Override
+  protected void renderBackground(GuiGraphics g) {
+    UiTheme t = UiTheme.current();
+    int fill = isFocused() ? t.cardBg() : isHovered() ? t.cardHover() : t.inputBg();
+    int border =
+        dirty
+            ? t.warning()
+            : isFocused() ? t.accent() : isHovered() ? t.borderStrong() : t.border();
+    UiDraw.fillRounded(g, getX(), getY(), getWidth(), getHeight(), fill, border);
+    if (getHeight() >= 8 && (dirty || isFocused())) {
+      g.fill(getX(), getY() + 3, getX() + 2, getY() + getHeight() - 3, dirty ? t.warning() : t.accent());
+    }
+  }
+
+  @Override
+  protected void renderBorder(GuiGraphics g, int x, int y, int w, int h) {
+    // Border already rendered cleanly inside renderBackground.
+  }
+
+  @Override
+  protected void renderDecorations(GuiGraphics g) {
+    if (scrollbarVisible()) {
+      UiTheme t = UiTheme.current();
+      int maxScr = Math.max(1, getMaxScrollAmount());
+      int viewH = Math.max(1, getHeight() - totalInnerPadding());
+      UiDraw.drawScrollbar(
+          g,
+          getX() + getWidth() - 6,
+          getY() + 3,
+          Math.max(12, getHeight() - 6),
+          (int) Math.round(scrollAmount()),
+          maxScr,
+          viewH,
+          isHovered(),
+          t);
+    }
+  }
+
+  private record ViewLine(int begin, int end) {}
+
+  private java.util.List<ViewLine> computeLines(String value) {
+    int maxW = Math.max(20, getWidth() - totalInnerPadding() - 6);
+    var out = new java.util.ArrayList<ViewLine>();
+    if (value.isEmpty()) {
+      out.add(new ViewLine(0, 0));
+      return out;
+    }
+    boxFont
+        .getSplitter()
+        .splitLines(
+            value,
+            maxW,
+            net.minecraft.network.chat.Style.EMPTY,
+            true,
+            (style, start, end) -> out.add(new ViewLine(start, end)));
+    if (value.endsWith("\n")) {
+      out.add(new ViewLine(value.length(), value.length()));
+    }
+    return out;
+  }
+
+  @Override
+  protected void renderContents(GuiGraphics g, int mx, int my, float delta) {
+    UiTheme t = UiTheme.current();
+    String value = textField.value();
+    int pad = innerPadding();
+    int startX = getX() + pad + 2;
+    int lineY = getY() + pad;
+
+    if (value.isEmpty() && !isFocused()) {
+      g.drawWordWrap(
+          boxFont,
+          placeholder,
+          startX,
+          lineY,
+          Math.max(20, getWidth() - totalInnerPadding() - 6),
+          t.textMuted());
+      return;
+    }
+
+    int cursor = textField.cursor();
+    boolean focused = isFocused();
+    boolean showCursor = focused && (frame / 6) % 2 == 0;
+    int selStartIdx = -1;
+    int selEndIdx = -1;
+    if (textField.hasSelection()) {
+      if (selAnchor >= 0) {
+        int clampedAnchor = Math.max(0, Math.min(value.length(), selAnchor));
+        int a = Math.min(cursor, clampedAnchor);
+        int b = Math.max(cursor, clampedAnchor);
+        if (b > a) {
+          selStartIdx = a;
+          selEndIdx = b;
+        }
+      }
+      if (selEndIdx <= selStartIdx) {
+        String sel = textField.getSelectedText();
+        int selLen = sel.length();
+        if (selLen > 0) {
+          if (cursor + selLen <= value.length() && value.regionMatches(cursor, sel, 0, selLen)) {
+            selStartIdx = cursor;
+            selEndIdx = cursor + selLen;
+          } else if (cursor >= selLen && value.regionMatches(cursor - selLen, sel, 0, selLen)) {
+            selStartIdx = cursor - selLen;
+            selEndIdx = cursor;
+          }
+        }
+      }
+    }
+
+    int cursorX = startX;
+    int cursorY = lineY;
+    boolean cursorDrawn = false;
+
+    for (ViewLine line : computeLines(value)) {
+      boolean lineVisible = withinContentAreaTopBottom(lineY, lineY + boxFont.lineHeight);
+      String lineText = value.substring(line.begin(), line.end());
+      if (lineVisible) {
+        if (selStartIdx >= 0 && selEndIdx > line.begin() && selStartIdx < line.end()) {
+          int s0 = Math.max(selStartIdx, line.begin());
+          int s1 = Math.min(selEndIdx, line.end());
+          int sx0 = startX + boxFont.width(value.substring(line.begin(), s0));
+          int sx1 = startX + boxFont.width(value.substring(line.begin(), s1));
+          if (sx1 <= sx0) sx1 = sx0 + 4;
+          g.fill(
+              sx0,
+              lineY - 1,
+              sx1,
+              lineY + boxFont.lineHeight,
+              UiTheme.withAlpha(t.accent(), t.light() ? 68 : 88));
+        }
+        g.drawString(boxFont, lineText, startX, lineY, t.text(), false);
+      }
+      if (!cursorDrawn && cursor >= line.begin() && cursor <= line.end()) {
+        cursorX = startX + boxFont.width(value.substring(line.begin(), cursor));
+        cursorY = lineY;
+        cursorDrawn = true;
+      }
+      lineY += boxFont.lineHeight;
+    }
+
+    if (value.isEmpty() && !placeholder.getString().isEmpty()) {
+      g.drawString(
+          boxFont,
+          boxFont.plainSubstrByWidth(placeholder.getString(), Math.max(20, getWidth() - 16)),
+          startX,
+          getY() + pad,
+          t.textMuted(),
+          false);
+    }
+
+    if (showCursor && withinContentAreaTopBottom(cursorY, cursorY + boxFont.lineHeight)) {
+      g.fill(cursorX, cursorY - 1, cursorX + 1, cursorY + boxFont.lineHeight, t.accent());
+    }
+  }
+
+  @Override
+  protected int getInnerHeight() {
+    return Math.max(1, textField.getLineCount()) * boxFont.lineHeight;
+  }
+
+  @Override
+  protected boolean scrollbarVisible() {
+    return getInnerHeight() > Math.max(1, getHeight() - totalInnerPadding());
+  }
+
+  @Override
+  protected double scrollRate() {
+    return boxFont.lineHeight;
+  }
+
+  private void scrollToCursor() {
+    double curTop = (double) textField.getLineAtCursor() * boxFont.lineHeight;
+    double viewH = Math.max(boxFont.lineHeight, getHeight() - totalInnerPadding());
+    if (scrollAmount() > curTop) {
+      setScrollAmount(curTop);
+    } else if (scrollAmount() + viewH - boxFont.lineHeight < curTop) {
+      setScrollAmount(curTop - viewH + boxFont.lineHeight);
+    }
+  }
+
+  private void seekCursorScreen(double mx, double my) {
+    double relX = mx - getX() - innerPadding() - 2;
+    double relY = my - getY() - innerPadding() + scrollAmount();
+    textField.seekCursorToPoint(relX, relY);
+  }
+
+  @Override
+  protected void updateWidgetNarration(NarrationElementOutput output) {
+    output.add(NarratedElementType.TITLE, getMessage());
+  }
+}

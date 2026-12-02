@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.mibao.companion.neo.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "InputConstantsMixin",
+    "MinecraftInputMixin",
+    "KeyboardInputMixin",
+    "MiningBoundaryMixin",
+    "MouseInputMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
