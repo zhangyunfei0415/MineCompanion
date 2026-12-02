@@ -459,29 +459,49 @@ public final class Actions {
               BlockPos landed =
                   !exact && nav.usedFallback() && nav.resolvedTarget() != null ? nav.resolvedTarget() : p;
               boolean fellBack = !exact && nav.usedFallback() && !landed.equals(p);
-              finish(
-                  (fellBack
-                          ? "成功：原目标格 "
-                              + p.toShortString()
-                              + " 被占用或受阻，已自动回退至同高度最近安全格 "
-                              + landed.toShortString()
-                              + " 稳定落地；"
-                          : (exact ? "成功：已精确落地：" : "成功：已在目标高度附近稳定落地：")
-                              + p.toShortString()
-                              + "；")
-                      + ArrivalReceipt.landingText(
-                          mc().player.getX(),
-                          mc().player.getY(),
-                          mc().player.getZ(),
-                          landed.getX(),
-                          landed.getY(),
-                          landed.getZ(),
-                          Navigator.surfaceY(landed))
-                      + (exact
-                          ? "（精确模式水平容差0.4格）"
-                          : fellBack
-                              ? "（室内障碍自动回退，未将隔层视为到达）"
-                              : "（普通移动允许水平2格接近范围）"));
+              boolean aerialHover =
+                  mc().player != null
+                      && mc().player.getAbilities().flying
+                      && !mc().player.onGround();
+              if (aerialHover) {
+                finish(
+                    "成功：已飞行悬停至目标位置："
+                        + landed.toShortString()
+                        + "；"
+                        + ArrivalReceipt.landingText(
+                            mc().player.getX(),
+                            mc().player.getY(),
+                            mc().player.getZ(),
+                            landed.getX(),
+                            landed.getY(),
+                            landed.getZ(),
+                            Double.NaN)
+                        + (exact ? "（精确飞行悬停模式）" : "（飞行悬停模式）"));
+              } else {
+                finish(
+                    (fellBack
+                            ? "成功：原目标格 "
+                                + p.toShortString()
+                                + " 被占用或受阻，已自动回退至同高度最近安全格 "
+                                + landed.toShortString()
+                                + " 稳定落地；"
+                            : (exact ? "成功：已精确落地：" : "成功：已在目标高度附近稳定落地：")
+                                + p.toShortString()
+                                + "；")
+                        + ArrivalReceipt.landingText(
+                            mc().player.getX(),
+                            mc().player.getY(),
+                            mc().player.getZ(),
+                            landed.getX(),
+                            landed.getY(),
+                            landed.getZ(),
+                            Navigator.surfaceY(landed))
+                        + (exact
+                            ? "（精确模式水平容差0.4格）"
+                            : fellBack
+                                ? "（室内障碍自动回退，未将隔层视为到达）"
+                                : "（普通移动允许水平2格接近范围）"));
+              }
             }
             if (r < 0) finish("失败：" + nav.error());
           }

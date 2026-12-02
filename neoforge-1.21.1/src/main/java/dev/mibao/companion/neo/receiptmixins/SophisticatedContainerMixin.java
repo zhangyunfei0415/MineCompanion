@@ -21,6 +21,6 @@ abstract class SophisticatedContainerMixin {
   @Inject(method = "handlePayload", at = @At("RETURN"), require = 1, remap = false)
   private static void companion$onHandlePayload(
       @Coerce Object payload, IPayloadContext context, CallbackInfo ci) {
-    ModMenuReceipts.received(payload);
+    ModMenuReceipts.received(payload, context);
   }
 }

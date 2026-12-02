@@ -220,14 +220,24 @@ public final class CommunityBoard {
 
   public void releaseClaimsForHandoff(
       String fromDriver, String reason, boolean pendingVerify, String pendingReqId, long now) {
+    pauseForHandoff(fromDriver, reason, pendingVerify, pendingReqId, now);
+  }
+
+  public void pauseForHandoff(
+      String fromDriver, String reason, boolean pendingVerify, String pendingReqId, long now) {
     long ts = now > 0 ? now : System.currentTimeMillis();
     for (var t : tasks) {
-      boolean inProgress =
-          Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS", "SUSPENDED", "PAUSED").contains(t.state);
-      if (!inProgress && t.claimOwner.isBlank()) continue;
+      boolean activeWork =
+          Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS", "SUSPENDED", "PAUSED", "HANDOFF")
+              .contains(t.state);
+      if (!activeWork && t.claimOwner.isBlank()) continue;
       if (!t.claimOwner.isBlank()) t.claimGeneration++;
       t.claimOwner = "";
       if (fromDriver != null && !fromDriver.isBlank()) t.lastDriver = fromDriver;
+      if ("ACTIVE".equals(t.state) || "PAUSED".equals(t.state) || "SUSPENDED".equals(t.state)) {
+        t.state = "HANDOFF";
+        t.resume = true;
+      }
       if (pendingVerify) {
         t.pendingVerification = true;
         if (pendingReqId != null && !pendingReqId.isBlank()) t.pendingRequestId = pendingReqId;
@@ -279,6 +289,16 @@ public final class CommunityBoard {
   public Task next(String dimension) {
     return tasks.stream()
         .filter(t -> t.state.equals("WAITING") && t.dimension.equals(dimension))
+        .findFirst()
+        .orElse(null);
+  }
+
+  public Task nextResumable(String dimension) {
+    return tasks.stream()
+        .filter(
+            t ->
+                ("WAITING".equals(t.state) || "HANDOFF".equals(t.state))
+                    && t.dimension.equals(dimension))
         .findFirst()
         .orElse(null);
   }

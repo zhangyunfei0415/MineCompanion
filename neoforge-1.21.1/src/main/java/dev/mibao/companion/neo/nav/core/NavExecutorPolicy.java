@@ -67,7 +67,7 @@ public final class NavExecutorPolicy {
     while (cursor < lastIdx) {
       long targetKey = path.nodeKeys()[cursor + 1];
       MoveAction edgeAction = path.actions()[cursor];
-      if (hasReachedNode(bot, targetKey, edgeAction)) {
+      if (hasReachedNode(bot, targetKey, edgeAction, cursor + 1 == lastIdx)) {
         cursor++;
         stalledTicks = 0;
         resetAnchor(bot);
@@ -76,10 +76,15 @@ public final class NavExecutorPolicy {
       }
     }
 
-    // Arrival & settle gate (3 ticks)
+    // Arrival & settle gate (3 ticks). Partial paths NEVER claim global arrival!
     if (cursor >= lastIdx) {
       long destKey = path.dest();
-      if (hasReachedNode(bot, destKey, null)) {
+      MoveAction finalAction = lastIdx > 0 ? path.actions()[lastIdx - 1] : null;
+      if (hasReachedNode(bot, destKey, finalAction, true)) {
+        if (path.status() != PlanStatus.REACHED_GOAL) {
+          return NavControlCommand.stop(
+              bot.yaw(), bot.pitch(), bot.isFlying(), false, true, cursor, "PARTIAL_TAIL_REPLAN");
+        }
         settleTicks++;
         if (settleTicks >= ARRIVED_SETTLE_TICKS) {
           return NavControlCommand.stop(
@@ -97,6 +102,10 @@ public final class NavExecutorPolicy {
     }
 
     if (lastIdx == 0) {
+      if (path.status() != PlanStatus.REACHED_GOAL) {
+        return NavControlCommand.stop(
+            bot.yaw(), bot.pitch(), bot.isFlying(), false, true, 0, "PARTIAL_TAIL_REPLAN");
+      }
       settleTicks++;
       boolean done = settleTicks >= ARRIVED_SETTLE_TICKS;
       return NavControlCommand.stop(
@@ -221,12 +230,14 @@ public final class NavExecutorPolicy {
     switch (action) {
       case WALK, STEP_UP_WALK, DESCEND, OPEN_PASSAGE -> {
         wantFlying = false;
+        flyDescend = bot.isFlying() && !bot.onGround();
         moveForward = aligned ? 1.0f : 0.0f;
       }
       case SPRINT, DIAGONAL -> {
         wantFlying = false;
+        flyDescend = bot.isFlying() && !bot.onGround();
         moveForward = aligned ? 1.0f : 0.0f;
-        sprint = !softDrifted && bot.canSprint() && aligned;
+        sprint = !softDrifted && !flyDescend && bot.canSprint() && aligned;
       }
       case JUMP_ASCEND -> {
         wantFlying = false;
@@ -276,25 +287,44 @@ public final class NavExecutorPolicy {
       }
       case FLY_HORIZ, FLY_DIAGONAL -> {
         wantFlying = true;
-        moveForward = aligned ? 1.0f : 0.0f;
-        sprint = !softDrifted && bot.canSprint() && aligned;
-        flyAscend = (ty - bot.y()) > 0.25;
-        flyDescend = (bot.y() - ty) > 0.25;
+        moveForward =
+            aligned ? ((remaining <= 1 && horizDist < 0.85) ? 0.45f : 1.0f) : 0.0f;
+        sprint =
+            !softDrifted
+                && remaining > 2
+                && horizDist >= 1.5
+                && bot.canSprint()
+                && aligned;
+        double yDeadband = remaining <= 1 ? 0.08 : 0.25;
+        flyAscend = (ty - bot.y()) > yDeadband;
+        flyDescend = (bot.y() - ty) > yDeadband;
       }
       case FLY_UP -> {
         wantFlying = true;
-        flyAscend = true;
-        moveForward = aligned && horizDist > 0.25 ? 0.6f : 0.0f;
+        if (remaining <= 1) {
+          flyAscend = (ty - bot.y()) > 0.08;
+          flyDescend = (bot.y() - ty) > 0.08;
+        } else {
+          flyAscend = bot.y() < ty + 0.15;
+          flyDescend = bot.y() > ty + 0.55;
+        }
+        moveForward = aligned && horizDist > 0.25 ? 0.5f : 0.0f;
       }
       case FLY_DOWN -> {
         wantFlying = true;
-        flyDescend = true;
-        moveForward = aligned && horizDist > 0.25 ? 0.6f : 0.0f;
+        if (remaining <= 1) {
+          flyDescend = (bot.y() - ty) > 0.08;
+          flyAscend = (ty - bot.y()) > 0.08;
+        } else {
+          flyDescend = bot.y() > ty + 0.05;
+          flyAscend = bot.y() < ty - 0.35;
+        }
+        moveForward = aligned && horizDist > 0.25 ? 0.5f : 0.0f;
       }
       case FLY_LAND -> {
         wantFlying = false;
         flyDescend = !bot.onGround();
-        moveForward = aligned && horizDist > 0.25 ? 0.5f : 0.0f;
+        moveForward = aligned && horizDist > 0.20 ? 0.40f : 0.0f;
       }
     }
 
@@ -337,15 +367,21 @@ public final class NavExecutorPolicy {
     anchorInitialized = true;
   }
 
-  private static boolean hasReachedNode(NavBotState bot, long nodeKey, MoveAction action) {
+  private static boolean hasReachedNode(
+      NavBotState bot, long nodeKey, MoveAction action, boolean isFinal) {
     double tx = NavPos.x(nodeKey) + 0.5;
     double ty = NavPos.y(nodeKey);
     double tz = NavPos.z(nodeKey) + 0.5;
     double horizDist = Math.hypot(bot.x() - tx, bot.z() - tz);
     double dy = Math.abs(bot.y() - ty);
+    if (action == MoveAction.FLY_LAND) {
+      double radius = isFinal ? 0.35 : FLIGHT_WAYPOINT_REACH_RADIUS;
+      return horizDist <= radius && dy <= 0.20 && bot.onGround() && !bot.isFlying();
+    }
     boolean isFly = action != null && action.isFlight();
-    double radius = isFly ? FLIGHT_WAYPOINT_REACH_RADIUS : WAYPOINT_REACH_RADIUS;
-    double yTol = isFly ? 0.75 : 0.65;
+    double radius =
+        isFinal ? 0.32 : (isFly ? FLIGHT_WAYPOINT_REACH_RADIUS : WAYPOINT_REACH_RADIUS);
+    double yTol = isFinal ? (isFly ? 0.18 : 0.50) : (isFly ? 0.75 : 0.65);
     return horizDist <= radius && dy <= yTol;
   }
 
@@ -411,5 +447,22 @@ public final class NavExecutorPolicy {
       return true;
     }
     return y + 1 <= snap.maxY() && snap.cellKind(x, y + 1, z).isClosedPassage();
+  }
+
+  public static boolean requiresStandableBelow(MoveAction action) {
+    if (action == null) return false;
+    return switch (action) {
+      case WALK,
+          SPRINT,
+          DIAGONAL,
+          STEP_UP_WALK,
+          JUMP_ASCEND,
+          DESCEND,
+          PARKOUR_SHORT,
+          PARKOUR_LONG,
+          FLY_LAND ->
+          true;
+      default -> false;
+    };
   }
 }

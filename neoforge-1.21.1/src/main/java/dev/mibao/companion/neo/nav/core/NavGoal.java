@@ -8,7 +8,9 @@ import java.util.Objects;
  */
 public sealed interface NavGoal
     permits NavGoal.ExactBlock,
+        NavGoal.GroundedExactBlock,
         NavGoal.NearBlock,
+        NavGoal.GroundedNearBlock,
         NavGoal.InteractStand,
         NavGoal.XZTarget,
         NavGoal.YLevel,
@@ -20,6 +22,10 @@ public sealed interface NavGoal
   double MIN_DESCEND_Y_COST = 0.25;
 
   boolean isSatisfied(int x, int y, int z);
+
+  default boolean requiresGrounded() {
+    return false;
+  }
 
   double heuristic(int x, int y, int z);
 
@@ -53,31 +59,99 @@ public sealed interface NavGoal
     }
   }
 
-  record NearBlock(int x, int y, int z, int radius) implements NavGoal {
-    public NearBlock {
-      if (radius < 0) {
-        throw new IllegalArgumentException("radius must be >= 0");
-      }
+  record GroundedExactBlock(int x, int y, int z) implements NavGoal {
+    @Override
+    public boolean requiresGrounded() {
+      return true;
     }
 
     @Override
     public boolean isSatisfied(int px, int py, int pz) {
-      double dx = (double) px - x;
-      double dy = (double) py - y;
-      double dz = (double) pz - z;
-      return dx * dx + dy * dy + dz * dz <= (double) radius * radius;
+      return px == x && py == y && pz == z;
     }
 
     @Override
     public double heuristic(int px, int py, int pz) {
-      int dx = Math.max(0, Math.abs(px - x) - radius);
-      int dz = Math.max(0, Math.abs(pz - z) - radius);
+      return SPRINT_ONE * NavPos.octileXZ(px - x, pz - z) + yHeuristic(py, y);
+    }
+  }
+
+  record NearBlock(int x, int y, int z, int radiusXZ, int radiusY) implements NavGoal {
+    public NearBlock(int x, int y, int z, int radius) {
+      this(x, y, z, radius, radius);
+    }
+
+    public NearBlock {
+      if (radiusXZ < 0 || radiusY < 0) {
+        throw new IllegalArgumentException("radius must be >= 0");
+      }
+    }
+
+    public int radius() {
+      return radiusXZ;
+    }
+
+    @Override
+    public boolean isSatisfied(int px, int py, int pz) {
+      long dx = (long) px - x;
+      long dz = (long) pz - z;
+      long dy = Math.abs((long) py - y);
+      return dx * dx + dz * dz <= (long) radiusXZ * radiusXZ && dy <= radiusY;
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz) {
+      int dx = Math.max(0, Math.abs(px - x) - radiusXZ);
+      int dz = Math.max(0, Math.abs(pz - z) - radiusXZ);
       double hXZ = SPRINT_ONE * NavPos.octileXZ(dx, dz);
       double hY = 0.0;
-      if (py < y - radius) {
-        hY = ((y - radius) - py) * MIN_ASCEND_Y_COST;
-      } else if (py > y + radius) {
-        hY = (py - (y + radius)) * MIN_DESCEND_Y_COST;
+      if (py < y - radiusY) {
+        hY = ((y - radiusY) - py) * MIN_ASCEND_Y_COST;
+      } else if (py > y + radiusY) {
+        hY = (py - (y + radiusY)) * MIN_DESCEND_Y_COST;
+      }
+      return hXZ + hY;
+    }
+  }
+
+  record GroundedNearBlock(int x, int y, int z, int radiusXZ, int radiusY) implements NavGoal {
+    public GroundedNearBlock(int x, int y, int z, int radius) {
+      this(x, y, z, radius, radius);
+    }
+
+    public GroundedNearBlock {
+      if (radiusXZ < 0 || radiusY < 0) {
+        throw new IllegalArgumentException("radius must be >= 0");
+      }
+    }
+
+    public int radius() {
+      return radiusXZ;
+    }
+
+    @Override
+    public boolean requiresGrounded() {
+      return true;
+    }
+
+    @Override
+    public boolean isSatisfied(int px, int py, int pz) {
+      long dx = (long) px - x;
+      long dz = (long) pz - z;
+      long dy = Math.abs((long) py - y);
+      return dx * dx + dz * dz <= (long) radiusXZ * radiusXZ && dy <= radiusY;
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz) {
+      int dx = Math.max(0, Math.abs(px - x) - radiusXZ);
+      int dz = Math.max(0, Math.abs(pz - z) - radiusXZ);
+      double hXZ = SPRINT_ONE * NavPos.octileXZ(dx, dz);
+      double hY = 0.0;
+      if (py < y - radiusY) {
+        hY = ((y - radiusY) - py) * MIN_ASCEND_Y_COST;
+      } else if (py > y + radiusY) {
+        hY = (py - (y + radiusY)) * MIN_DESCEND_Y_COST;
       }
       return hXZ + hY;
     }

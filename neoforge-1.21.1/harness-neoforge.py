@@ -1,4 +1,4 @@
-"""Run the existing Harness CLI or a local Phase 1 wake receiver for a selected game instance."""
+"""Run the NeoForge 1.21.1 Harness CLI or a local Phase 1 wake receiver for a selected game instance."""
 
 import argparse
 import hmac
@@ -15,8 +15,52 @@ PLATFORM = "neoforge-1.21.1"
 DEFAULT_INSTANCE = Path(r"D:\123\.minecraft\versions\All the Mods 10")
 FORGE_CLIENT = Path(__file__).resolve().parents[1] / "companion-mod" / "harness-client.py"
 
+READONLY_MCP_TOOLS = frozenset(
+    {
+        "status",
+        "capabilities",
+        "game_tools",
+        "events",
+        "wait_events",
+        "mentions",
+        "work_journal",
+        "receipt",
+    }
+)
+LEASED_MCP_TOOLS = frozenset(
+    {
+        "heartbeat",
+        "release",
+        "reply",
+        "reply_to_mention",
+        "claim_work",
+        "accept_mention_work",
+        "complete_mention_task",
+        "record",
+        "screenshot",
+    }
+)
+TOP_LEVEL_MCP_TOOLS = READONLY_MCP_TOOLS | LEASED_MCP_TOOLS | frozenset({"connect", "stop", "task", "action"})
+GAME_ACTION_TOOLS = frozenset(
+    {
+        "chest_receipt",
+        "open_nearby_storage",
+        "close_storage",
+        "open_container",
+        "inspect_gui",
+        "close_screen",
+        "inspect_menu",
+        "observe",
+        "observe_compact",
+    }
+)
+VERIFIED_TRUSTS = frozenset({"SIGNED_PLAYER_CHAT", "SESSION_PLAYER_CHAT", "VERIFIED_PLAYER_CHAT"})
+AUTHORIZED_WORK_ROLES = frozenset({"OWNER", "ADMIN", "TRUSTED", "MEMBER"})
+
 
 def client_module():
+    if not FORGE_CLIENT.is_file():
+        raise FileNotFoundError(f"Missing Forge harness-client.py at {FORGE_CLIENT}")
     spec = importlib.util.spec_from_file_location("companion_harness_client", FORGE_CLIENT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -27,7 +71,35 @@ def instance_client(module, connection):
     client = module.Client(connection)
     if client.connection.get("platform") != PLATFORM:
         raise ValueError("The selected instance does not expose the NeoForge Phase 1 Harness")
+    server_instance = str(client.connection.get("server_instance") or "").strip()
+    if not server_instance:
+        raise ValueError("Discovery file is missing required server_instance")
+    token = str(client.connection.get("token") or "").strip()
+    if not token:
+        raise ValueError("Discovery file is missing required token")
     return client
+
+
+def _call_top_level_mcp(client, tool_name, raw_args):
+    args = dict(raw_args or {})
+    needs_lease = tool_name in LEASED_MCP_TOOLS
+    if needs_lease and not args.get("lease"):
+        lease = str(client.state.get("lease") or "").strip()
+        if not lease:
+            conn_resp = client.call("connect", lease=False)
+            lease = str(conn_resp.get("lease") or "").strip()
+            if lease:
+                client.state["lease"] = lease
+                client.save()
+        if not lease:
+            raise ValueError(f"Active lease is required for {tool_name}; run connect first")
+        args["lease"] = lease
+    res = client.rpc("tools/call", {"name": tool_name, "arguments": args})
+    if res.get("isError"):
+        detail = res.get("structuredContent") or res.get("content", [{}])[0].get("text", "MCP error")
+        raise RuntimeError(json.dumps(detail, ensure_ascii=False) if isinstance(detail, dict) else str(detail))
+    text = res["content"][0]["text"]
+    return json.loads(text)
 
 
 def verified_mention(client, payload):
@@ -35,14 +107,20 @@ def verified_mention(client, payload):
     if result.get("isError"):
         raise ValueError("Harness is stopped or disconnected")
     page = json.loads(result["content"][0]["text"])
-    for field in ("scope", "epoch", "server_instance"):
-        if page[field] != payload.get(field):
-            raise ValueError("Wake does not belong to the active Harness scope")
-    if page["server_instance"] != client.connection.get("server_instance"):
+    expected_instance = client.connection.get("server_instance")
+    if page.get("server_instance") != expected_instance:
         raise ValueError("Discovery file belongs to another Harness run")
-    for event in page["events"]:
-        if event["mention_id"] == payload.get("mention_id"):
-            if event["trust"] == "VERIFIED_PLAYER_CHAT" and event["role"] == "MEMBER":
+    for field in ("scope", "epoch", "server_instance"):
+        if page.get(field) != payload.get(field):
+            raise ValueError("Wake does not belong to the active Harness scope")
+    events = page.get("events")
+    if events is None:
+        events = page.get("mentions", [])
+    for event in events:
+        if event.get("mention_id") == payload.get("mention_id"):
+            role = str(event.get("role") or (event.get("sender") or {}).get("role") or "")
+            trust = str(event.get("trust") or "")
+            if trust in VERIFIED_TRUSTS and role in AUTHORIZED_WORK_ROLES:
                 return event
     raise ValueError("Mention is unavailable or no longer authorized")
 
@@ -86,7 +164,7 @@ def wake_handler(module, connection, token, host, port):
                 client = instance_client(module, connection)
                 if self.path == "/probe":
                     status = client.call("status", lease=False)
-                    if status["server_instance"] != client.connection.get("server_instance"):
+                    if status.get("server_instance") != client.connection.get("server_instance"):
                         raise ValueError("Not the selected Harness")
                     self.reply(200, {"ok": True, "capability": "ACTIVE_WAKE", "model_calls": 0})
                     return
@@ -103,34 +181,65 @@ def wake_handler(module, connection, token, host, port):
                 delivered[mention_id] = True
                 if len(delivered) > 256:
                     delivered.popitem(last=False)
-                print(json.dumps({
-                    "event": "wake_delivered",
-                    "scope": event["scope"],
-                    "epoch": event["epoch"],
+                print(
+                    json.dumps(
+                        {
+                            "event": "wake_delivered",
+                            "scope": event.get("scope"),
+                            "epoch": event.get("epoch"),
+                            "mention_id": mention_id,
+                            "sender_uuid": event.get("sender_uuid", ""),
+                            "kind": event.get("kind", ""),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
+            self.reply(
+                200,
+                {
+                    "accepted": True,
+                    "duplicate": duplicate,
+                    "stage": "DELIVERED",
+                    "capability": "ACTIVE_WAKE",
+                    "model_calls": 0,
                     "mention_id": mention_id,
-                    "sender_uuid": event["sender_uuid"],
-                    "kind": event["kind"],
-                }, ensure_ascii=False), flush=True)
-            self.reply(200, {
-                "accepted": True,
-                "duplicate": duplicate,
-                "stage": "DELIVERED",
-                "capability": "ACTIVE_WAKE",
-                "model_calls": 0,
-                "mention_id": mention_id,
-            })
+                },
+            )
 
     return Handler
 
 
+def _load_wake_config(connection):
+    neo_path = connection.with_name("harness-neo.json")
+    if neo_path.is_file():
+        return json.loads(neo_path.read_text(encoding="utf-8"))
+    settings_path = connection.with_name("settings.json")
+    if settings_path.is_file():
+        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+        return {
+            "wake_url": settings.get("harnessWakeEndpoint", ""),
+            "wake_token": settings.get("harnessWakeToken", ""),
+        }
+    raise FileNotFoundError("Missing harness-neo.json and settings.json")
+
+
 def wake_bridge(module, connection):
-    config = json.loads(connection.with_name("harness-neo.json").read_text(encoding="utf-8"))
+    config = _load_wake_config(connection)
     endpoint = urlsplit(config["wake_url"])
     token = config["wake_token"]
-    if (endpoint.scheme != "http" or endpoint.hostname != "127.0.0.1"
-            or not endpoint.port or endpoint.username or endpoint.password
-            or endpoint.path != "/wake" or endpoint.query or endpoint.fragment
-            or not isinstance(token, str) or not token.strip()):
+    if (
+        endpoint.scheme != "http"
+        or endpoint.hostname != "127.0.0.1"
+        or not endpoint.port
+        or endpoint.username
+        or endpoint.password
+        or endpoint.path != "/wake"
+        or endpoint.query
+        or endpoint.fragment
+        or not isinstance(token, str)
+        or not token.strip()
+    ):
         raise ValueError("Expected a loopback wake_url ending in /wake and a local wake_token")
     handler = wake_handler(module, connection, token.strip(), endpoint.hostname, endpoint.port)
     with HTTPServer((endpoint.hostname, endpoint.port), handler) as server:
@@ -138,32 +247,74 @@ def wake_bridge(module, connection):
         server.serve_forever()
 
 
+def _parse_cli_args(rest):
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--args", default=None)
+    p.add_argument("--args-file", type=Path, default=None)
+    p.add_argument("--json", action="store_true")
+    known, unknown = p.parse_known_args(rest)
+    if known.args_file is not None:
+        raw = json.loads(known.args_file.read_text(encoding="utf-8"))
+    elif known.args is not None:
+        raw = json.loads(known.args)
+    else:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("Expected JSON object for --args")
+    if unknown:
+        raise ValueError("Unrecognized arguments for top-level MCP tool: " + " ".join(unknown))
+    return raw
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--instance", type=Path, help="Game instance directory")
     selection.add_argument("--connection", type=Path, help="Harness connection JSON")
-    parser.add_argument("command", nargs=argparse.REMAINDER,
-                        help="status, connect, tools, events, action, stop, wake-bridge, etc.")
+    parser.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="status, connect, mentions, work_journal, claim_work, action, stop, wake-bridge, etc.",
+    )
     args = parser.parse_args()
-    connection = (args.connection.resolve() if args.connection else
-                  (args.instance or DEFAULT_INSTANCE).resolve() / "config" / "logistics-companion" / "harness-connection.json")
+    connection = (
+        args.connection.resolve()
+        if args.connection
+        else (args.instance or DEFAULT_INSTANCE).resolve()
+        / "config"
+        / "logistics-companion"
+        / "harness-connection.json"
+    )
     module = client_module()
     try:
         if args.command == ["wake-bridge"]:
             wake_bridge(module, connection)
             return 0
         if not args.command or any(item.startswith("--connection") for item in args.command):
-            parser.error("Provide a Harness command and select its connection with --instance")
-        instance_client(module, connection)
-        if args.command[0] in {"work_journal", "claim_work", "complete_mention_task", "chest_receipt", "open_nearby_storage", "close_storage"}:
-            # These are game tools, so use the existing action envelope and receipt semantics.
-            return module.run(["--connection", str(connection), "action", *args.command])
+            parser.error("Provide a Harness command and select its connection with --instance or --connection")
+        client = instance_client(module, connection)
+        cmd = args.command[0]
+        rest = args.command[1:]
+        if cmd in ("mentions", "work_journal", "claim_work", "accept_mention_work", "complete_mention_task", "reply_to_mention", "wait_events"):
+            parsed_args = _parse_cli_args(rest)
+            out = _call_top_level_mcp(client, cmd, parsed_args)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return 0
+        if cmd in GAME_ACTION_TOOLS:
+            return module.run(["--connection", str(connection), "action", cmd, *rest])
         return module.run(["--connection", str(connection), *args.command])
     except KeyboardInterrupt:
         return 0
-    except (OSError, ValueError, KeyError, TypeError) as failure:
-        print(json.dumps({"error": type(failure).__name__, "message": "Check the selected instance and local Harness settings"}))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as failure:
+        print(
+            json.dumps(
+                {
+                    "error": type(failure).__name__,
+                    "message": str(failure) or "Check the selected instance and local Harness settings",
+                },
+                ensure_ascii=False,
+            )
+        )
         return 1
 
 

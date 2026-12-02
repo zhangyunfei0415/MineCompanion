@@ -52,6 +52,13 @@ public final class MiningExpedition extends Actions.Job {
   private boolean unknownWrite;
   private String childTool = "";
 
+  public static List<String> availableMiningModes() {
+    if ("baritone".equals(NavigationEngine.configured()) && new BaritoneNavigation().available()) {
+      return List.of("surface", "vein", "baritone");
+    }
+    return List.of("surface", "vein");
+  }
+
   MiningExpedition(JsonObject args, Consumer<String> done) {
     super(done);
     TaskReadiness.requireWorld(true);
@@ -61,6 +68,13 @@ public final class MiningExpedition extends Actions.Job {
       normalized.addProperty("delivery", Store.data.resourceDelivery);
     if (!normalized.has("source")) normalized.addProperty("source", Store.data.productionSource);
     spec = MiningSpec.parse(normalized);
+    if (!availableMiningModes().contains(spec.mode())) {
+      throw new IllegalArgumentException(
+          "[MINING_MODE_UNAVAILABLE] 当前构建后端不支持 "
+              + spec.mode()
+              + " 采矿模式，可用模式="
+              + availableMiningModes());
+    }
     deliveryTargets = deliveries(normalized, spec.delivery());
     if (!deliveryTargets.isEmpty() && deliveryTargets.stream().allMatch(Actions::otherDimension))
       Actions.requireDeliveryDimension(deliveryTargets.get(0));
@@ -905,6 +919,7 @@ public final class MiningExpedition extends Actions.Job {
     value.addProperty("historical", active() != this);
     value.add("received", Store.GSON.toJsonTree(ledger.received));
     value.add("delivered", Store.GSON.toJsonTree(ledger.delivered));
+    value.add("available_mining_modes", Store.GSON.toJsonTree(availableMiningModes()));
     return value;
   }
 
@@ -925,6 +940,7 @@ public final class MiningExpedition extends Actions.Job {
           .forEach(k -> ids.add(k.substring(7)));
       result.add("job_ids", ids);
       result.addProperty("active", false);
+      result.add("available_mining_modes", Store.GSON.toJsonTree(availableMiningModes()));
       return addResourceStatus(result);
     }
     var saved = Store.data.checkpoints.get("mining:" + requested);

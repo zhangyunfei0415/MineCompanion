@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 /** Pluggable external navigation backend seam (Edition 1: Baritone; Edition 2: NeoNavigator). */
 public interface NavigationEngine {
   AtomicReference<NavigationEngine> ACTIVE = new AtomicReference<>();
+  AtomicReference<JsonObject> LAST_STATUS = new AtomicReference<>();
 
   NavigationEngine NONE =
       new NavigationEngine() {
@@ -66,12 +67,30 @@ public interface NavigationEngine {
 
   static void registerActive(NavigationEngine engine) {
     if (engine != null && engine != NONE) {
-      ACTIVE.set(engine);
+      NavigationEngine prev = ACTIVE.getAndSet(engine);
+      if (prev != null && prev != engine) {
+        try {
+          prev.cancel("replaced_by_new_navigation");
+        } catch (RuntimeException | LinkageError ignored) {
+        }
+      }
+    }
+  }
+
+  static void recordStatus(JsonObject status) {
+    if (status != null) {
+      LAST_STATUS.set(status.deepCopy());
     }
   }
 
   static void clearActive(NavigationEngine engine) {
     if (engine != null) {
+      if (ACTIVE.get() == engine) {
+        try {
+          recordStatus(engine.engineStatus());
+        } catch (RuntimeException | LinkageError ignored) {
+        }
+      }
       ACTIVE.compareAndSet(engine, null);
     }
   }
@@ -81,10 +100,11 @@ public interface NavigationEngine {
   }
 
   static void cancelActive(String reason) {
-    NavigationEngine current = ACTIVE.get();
+    NavigationEngine current = ACTIVE.getAndSet(null);
     if (current != null && !(current instanceof BaritoneNavigation)) {
       try {
         current.cancel(reason);
+        recordStatus(current.engineStatus());
       } catch (RuntimeException | LinkageError ignored) {
       }
     }
@@ -103,18 +123,24 @@ public interface NavigationEngine {
     }
     NavigationEngine current = ACTIVE.get();
     if (current != null) {
-      return current.engineStatus();
+      JsonObject s = current.engineStatus();
+      recordStatus(s);
+      return s;
     }
-    NavigationEngine created = Navigator.createExternalEngine();
-    if (created != null && created != NONE) {
-      return created.engineStatus();
+    JsonObject recorded = LAST_STATUS.get();
+    if (recorded != null) {
+      JsonObject copy = recorded.deepCopy();
+      copy.addProperty("active", false);
+      return copy;
     }
     var out = new JsonObject();
     out.addProperty("configured_engine", configured());
-    out.addProperty("available", false);
-    out.addProperty("backend", "unregistered");
-    out.addProperty("allow_break", NavigationPermissions.canBreak());
-    out.addProperty("allow_place", NavigationPermissions.canPlace());
+    out.addProperty("engine", configured());
+    out.addProperty("available", "neonav".equals(configured()));
+    out.addProperty("active", false);
+    out.addProperty("phase", "idle");
+    out.addProperty("allow_break", "baritone".equals(configured()) && NavigationPermissions.canBreak());
+    out.addProperty("allow_place", "baritone".equals(configured()) && NavigationPermissions.canPlace());
     return out;
   }
 

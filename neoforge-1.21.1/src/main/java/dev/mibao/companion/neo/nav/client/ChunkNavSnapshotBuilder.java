@@ -12,6 +12,7 @@ import dev.mibao.companion.neo.nav.core.NavSnapshot;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -24,6 +25,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -328,6 +330,15 @@ public final class ChunkNavSnapshotBuilder {
 
   public static NavGoal.InteractStand buildInteractStandGoal(
       ClientLevel level, LocalPlayer player, BlockPos target, double reach) {
+    return buildInteractStandGoal(level, player, target, reach, false);
+  }
+
+  public static NavGoal.InteractStand buildInteractStandGoal(
+      ClientLevel level,
+      LocalPlayer player,
+      BlockPos target,
+      double reach,
+      boolean allowHoverCandidates) {
     Objects.requireNonNull(target, "target");
     double effectiveReach = Math.max(0.5, reach);
     if (level == null || player == null) {
@@ -388,19 +399,73 @@ public final class ChunkNavSnapshotBuilder {
       }
     }
 
+    if (allowHoverCandidates && candidates.isEmpty()) {
+      for (int dx = -r; dx <= r; dx++) {
+        for (int dz = -r; dz <= r; dz++) {
+          for (int y = minY; y <= maxY; y++) {
+            BlockPos cand = new BlockPos(target.getX() + dx, y, target.getZ() + dz);
+            if (cand.equals(target)
+                || !level.hasChunkAt(cand)
+                || !level.hasChunkAt(cand.above())
+                || !level.getWorldBorder().isWithinBounds(cand)) {
+              continue;
+            }
+            if (cand.getY() - 1 >= level.getMinBuildHeight() && level.hasChunkAt(cand.below())) {
+              CellKind belowKind =
+                  NavSnapshot.decodeKind(
+                      encodeBlock(level, cand.below(), level.getBlockState(cand.below())));
+              if (belowKind.isHazardous()) {
+                continue;
+              }
+            }
+            short feetEnc = encodeBlock(level, cand, level.getBlockState(cand));
+            short headEnc = encodeBlock(level, cand.above(), level.getBlockState(cand.above()));
+            if (!isBodyClearCell(feetEnc) || !isBodyClearCell(headEnc)) {
+              continue;
+            }
+            Vec3 eye = new Vec3(cand.getX() + 0.5, cand.getY() + eyeHeight, cand.getZ() + 0.5);
+            BlockHitResult hit = clipTargetBlock(level, player, target, eye, effectiveReach);
+            if (hit == null) {
+              continue;
+            }
+            double eyeDist = eye.distanceTo(hit.getLocation());
+            if (eyeDist <= effectiveReach) {
+              candidates.add(
+                  new NavGoal.InteractStand.StandCandidate(
+                      cand.getX(), cand.getY(), cand.getZ(), eyeDist));
+            }
+          }
+        }
+      }
+    }
+
     candidates.sort(Comparator.comparingDouble(NavGoal.InteractStand.StandCandidate::eyeDistance));
     return new NavGoal.InteractStand(
         target.getX(), target.getY(), target.getZ(), effectiveReach, candidates);
   }
 
-  static boolean hasFlightCapability(LocalPlayer player) {
-    if (player == null) {
+  public static boolean hasFlightCapability(Player player) {
+    if (player == null || player.isSpectator()) {
       return false;
     }
     var abilities = player.getAbilities();
-    return abilities.mayfly
-        || (player.getAttributes().hasAttribute(NeoForgeMod.CREATIVE_FLIGHT)
-            && player.getAttributeValue(NeoForgeMod.CREATIVE_FLIGHT) > 0.0);
+    if (abilities.mayfly || abilities.flying || player.mayFly()) {
+      return true;
+    }
+    if (player.getAttributes().hasAttribute(NeoForgeMod.CREATIVE_FLIGHT)
+        && player.getAttributeValue(NeoForgeMod.CREATIVE_FLIGHT) > 0.0) {
+      return true;
+    }
+    for (var inst : player.getAttributes().getSyncableAttributes()) {
+      var key = inst.getAttribute().unwrapKey().map(k -> k.location()).orElse(null);
+      if (key == null) continue;
+      String path = key.getPath().toLowerCase(Locale.ROOT);
+      if ((path.contains("creative_flight") || path.contains("allow_flight"))
+          && inst.getValue() > 0.0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean isHazardBlock(BlockState state) {

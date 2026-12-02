@@ -73,6 +73,18 @@ public final class NavPlanner {
       EdgeBlacklist blacklist,
       PlanConfig config,
       BooleanSupplier cancelled) {
+    return plan(snapshot, context, startKey, goal, blacklist, config, cancelled, false);
+  }
+
+  public NavPath plan(
+      NavSnapshot snapshot,
+      NavContext context,
+      long startKey,
+      NavGoal goal,
+      EdgeBlacklist blacklist,
+      PlanConfig config,
+      BooleanSupplier cancelled,
+      boolean startFlying) {
     Objects.requireNonNull(snapshot, "snapshot");
     Objects.requireNonNull(context, "context");
     Objects.requireNonNull(goal, "goal");
@@ -83,7 +95,22 @@ public final class NavPlanner {
     int sy = NavPos.y(startKey);
     int sz = NavPos.z(startKey);
 
-    if (goal.isSatisfied(sx, sy, sz)) {
+    if (!snapshot.isWithinWorldBorder(sx, sz)
+        || !snapshot.isPosLoaded(sx, sz)
+        || sy < context.minY()
+        || sy + 1 > context.maxY()) {
+      return NavPath.EMPTY_FAILED;
+    }
+
+    boolean startHasSupport =
+        (sy - 1 >= context.minY() && NavMoveModel.isStandableFloor(snapshot, sx, sy - 1, sz))
+            || NavSnapshot.decodeKind(snapshot.encodedCell(sx, sy, sz)).isWater()
+            || (context.allowClimb()
+                && NavSnapshot.decodeKind(snapshot.encodedCell(sx, sy, sz)).isClimbable());
+    boolean startIsGrounded = !startFlying && startHasSupport;
+
+    if (goal.isSatisfied(sx, sy, sz)
+        && (!goal.requiresGrounded() || startIsGrounded || (!context.canFly() && !startFlying))) {
       return new NavPath(
           new long[] {startKey},
           new MoveAction[0],
@@ -92,17 +119,15 @@ public final class NavPlanner {
           PlanStatus.REACHED_GOAL);
     }
 
-    if (!snapshot.isWithinWorldBorder(sx, sz)
-        || !snapshot.isPosLoaded(sx, sz)
-        || sy < context.minY()
-        || sy + 1 > context.maxY()) {
-      return NavPath.EMPTY_FAILED;
-    }
+    byte startMode =
+        (context.canFly() && (startFlying || !startHasSupport))
+            ? NavWorkspace.MODE_FLYING
+            : NavWorkspace.MODE_GROUND;
 
     double startH = goal.heuristic(sx, sy, sz, context.canFly());
     workspace.reset(startH);
 
-    int startId = workspace.getOrCreateNode(startKey, startH);
+    int startId = workspace.getOrCreateNode(startKey, startMode, startH);
     workspace.pushOrDecrease(startId, 0.0, startH, -1, (byte) -1);
 
     EdgeBlacklist blacklistSnap =
@@ -130,15 +155,19 @@ public final class NavPlanner {
             int nx = NavPos.x(toKey);
             int ny = NavPos.y(toKey);
             int nz = NavPos.z(toKey);
+            byte nextMode =
+                (action.isFlight() && action != MoveAction.FLY_LAND)
+                    ? NavWorkspace.MODE_FLYING
+                    : NavWorkspace.MODE_GROUND;
 
             double mult = avoidMultiplier(goal, nx, ny, nz);
             double edgeCost = baseCost * mult;
             double tentativeG = workspace.g(curId) + edgeCost;
 
-            int nextId = workspace.findNode(toKey);
+            int nextId = workspace.findNode(toKey, nextMode);
             if (nextId < 0) {
               double h = goal.heuristic(nx, ny, nz, context.canFly());
-              nextId = workspace.getOrCreateNode(toKey, h);
+              nextId = workspace.getOrCreateNode(toKey, nextMode, h);
             } else if (workspace.isClosed(nextId)) {
               return;
             }
@@ -212,7 +241,8 @@ public final class NavPlanner {
       int cy = NavPos.y(curKey);
       int cz = NavPos.z(curKey);
 
-      if (goal.isSatisfied(cx, cy, cz)) {
+      if (goal.isSatisfied(cx, cy, cz)
+          && (!goal.requiresGrounded() || workspace.nodeMode(curId) == NavWorkspace.MODE_GROUND)) {
         return workspace.reconstructPath(curId, nodesExpanded[0], PlanStatus.REACHED_GOAL);
       }
 
@@ -220,9 +250,10 @@ public final class NavPlanner {
       workspace.considerBestSoFar(curId, startKey);
 
       currentExpansionId[0] = curId;
+      byte curMode = workspace.nodeMode(curId);
       byte ord = workspace.parentActionOrdinal(curId);
       MoveAction incoming = ord >= 0 ? MoveAction.fromOrdinal(ord & 0xFF) : null;
-      NavMoveModel.expand(snapshot, context, cx, cy, cz, incoming, sink);
+      NavMoveModel.expand(snapshot, context, cx, cy, cz, curMode, incoming, sink);
     }
 
     if (borderHits[0] > 0 && workspace.borderNodeId() >= 0 && workspace.borderNodeId() != startId) {

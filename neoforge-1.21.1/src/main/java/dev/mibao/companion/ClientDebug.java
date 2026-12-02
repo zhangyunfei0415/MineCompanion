@@ -36,6 +36,11 @@ public final class ClientDebug {
     o.addProperty("fall_flying", p.isFallFlying());
     o.addProperty("flying", p.getAbilities().flying);
     o.addProperty("may_fly", p.getAbilities().mayfly);
+    o.addProperty("can_fly", dev.mibao.companion.neo.nav.client.ChunkNavSnapshotBuilder.hasFlightCapability(p));
+    o.addProperty(
+        "creative_flight",
+        p.getAttributes().hasAttribute(net.neoforged.neoforge.common.NeoForgeMod.CREATIVE_FLIGHT)
+            && p.getAttributeValue(net.neoforged.neoforge.common.NeoForgeMod.CREATIVE_FLIGHT) > 0.0);
     o.addProperty("saturation", p.getFoodData().getSaturationLevel());
     o.addProperty("experience_level", p.experienceLevel);
     o.addProperty("experience_progress", p.experienceProgress);

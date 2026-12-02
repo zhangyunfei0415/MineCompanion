@@ -15,6 +15,11 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
       "net/p3pp3rf1y/sophisticatedcore/network/SyncContainerStacksPayload.class";
   private static final String SOPHISTICATED_SLOT_CLASS =
       "net/p3pp3rf1y/sophisticatedcore/network/SyncSlotStackPayload.class";
+  private static volatile boolean sophisticatedMixinApplied;
+
+  public static boolean sophisticatedApplied() {
+    return sophisticatedMixinApplied;
+  }
 
   @Override
   public void onLoad(String mixinPackage) {}
@@ -49,5 +54,9 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
 
   @Override
   public void postApply(
-      String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
+      String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+    if (mixinClassName != null && mixinClassName.endsWith(".SophisticatedContainerMixin")) {
+      sophisticatedMixinApplied = true;
+    }
+  }
 }

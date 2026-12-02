@@ -329,6 +329,9 @@ public final class FollowControl {
   }
 
   private void advance() {
+    if (NavigationEngine.anyExternalActive()) {
+      NavigationEngine.cancelActive("follow_active");
+    }
     var mc = mc();
     ticks++;
     if (mc.player.isDeadOrDying() || mc.player.isPassenger() || mc.player.isFallFlying()) {
@@ -765,7 +768,7 @@ public final class FollowControl {
     landingTicks = 0;
 
     if (!selfFlying) {
-      if (takeoffAttemptTicks == 0 && player.getAbilities().mayfly) {
+      if (takeoffAttemptTicks == 0 && canSelfFly(player)) {
         player.getAbilities().flying = true;
         player.onUpdateAbilities();
         PlayerControls.motionState(false, true, false, false);
@@ -849,17 +852,7 @@ public final class FollowControl {
   }
 
   private static boolean canSelfFly(Player player) {
-    if (player == null) return false;
-    if (player.getAbilities().mayfly || player.getAbilities().flying) return true;
-    for (var inst : player.getAttributes().getSyncableAttributes()) {
-      var key = inst.getAttribute().unwrapKey().map(k -> k.location()).orElse(null);
-      if (key == null) continue;
-      String path = key.getPath().toLowerCase(Locale.ROOT);
-      if ((path.contains("creative_flight") || path.contains("allow_flight")) && inst.getValue() > 0.0) {
-        return true;
-      }
-    }
-    return false;
+    return dev.mibao.companion.neo.nav.client.ChunkNavSnapshotBuilder.hasFlightCapability(player);
   }
 
   private static double airClearanceBelow(net.minecraft.world.level.Level level, Player targetPlayer) {

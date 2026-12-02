@@ -1,32 +1,69 @@
 package dev.mibao.companion;
 
 import java.util.*;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.*;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Sync-stable ItemStack comparator that tolerates volatile RF/FE/fluid/gas/progress NBT and
- * Forge lazy capability differences during whole-inventory / whole-menu snapshot verification.
+ * Sync-stable ItemStack comparator that compares native 1.21.1 components strictly when identical
+ * and strips only explicitly allowlisted volatile energy/fluid/chemical/progress components during
+ * whole-inventory / whole-menu snapshot verification.
  */
 public final class StackSyncMatcher {
+  private static final Set<String> VOLATILE_COMPONENT_IDS =
+      Set.of(
+          "ae2:stored_energy",
+          "mekanism:energy",
+          "mekanism:fluids",
+          "mekanism:chemicals",
+          "mekanism:gases",
+          "mekanism:infuse_types",
+          "mekanism:pigments",
+          "mekanism:slurries",
+          "powah:energy",
+          "thermal:energy",
+          "industrialforegoing:energy",
+          "enderio:energy",
+          "fluxnetworks:energy",
+          "justdirethings:forge_energy");
+
   private StackSyncMatcher() {}
 
+  public static boolean isVolatileComponentKey(String componentKey) {
+    if (componentKey == null || componentKey.isEmpty()) return false;
+    String id = componentKey.startsWith("!") ? componentKey.substring(1) : componentKey;
+    return VOLATILE_COMPONENT_IDS.contains(id);
+  }
+
   public static boolean syncStable(ItemStack a, ItemStack b) {
+    return syncStable(a, b, NeoItemCompat.liveRegistryAccess().orElse(null));
+  }
+
+  public static boolean syncStable(ItemStack a, ItemStack b, HolderLookup.Provider registries) {
     if (a == null || b == null) return (a == null || a.isEmpty()) && (b == null || b.isEmpty());
     if (a.isEmpty() && b.isEmpty()) return true;
     if (a.isEmpty() || b.isEmpty()) return false;
     if (a.getItem() != b.getItem() || a.getCount() != b.getCount()) return false;
-    if (ItemStack.matches(a, b)) return true;
-    CompoundTag ta = stripVolatile(NeoItemCompat.tagOf(a), "");
-    CompoundTag tb = stripVolatile(NeoItemCompat.tagOf(b), "");
+    if (ItemStack.isSameItemSameComponents(a, b)) return true;
+    Optional<CompoundTag> pa = NeoItemCompat.encodePatchStrict(a, registries);
+    Optional<CompoundTag> pb = NeoItemCompat.encodePatchStrict(b, registries);
+    if (pa.isEmpty() || pb.isEmpty()) return false;
+    CompoundTag ta = stripVolatileComponents(pa.get());
+    CompoundTag tb = stripVolatileComponents(pb.get());
     return Objects.equals(ta, tb);
   }
 
   public static boolean isVolatileOnlyMismatch(ItemStack a, ItemStack b) {
+    return isVolatileOnlyMismatch(a, b, NeoItemCompat.liveRegistryAccess().orElse(null));
+  }
+
+  public static boolean isVolatileOnlyMismatch(
+      ItemStack a, ItemStack b, HolderLookup.Provider registries) {
     return a != null && b != null && !a.isEmpty() && !b.isEmpty()
-        && !ItemStack.matches(a, b)
-        && syncStable(a, b);
+        && !ItemStack.isSameItemSameComponents(a, b)
+        && syncStable(a, b, registries);
   }
 
   public static String itemId(ItemStack stack) {
@@ -46,6 +83,22 @@ public final class StackSyncMatcher {
     if (server.getCount() != client.getCount())
       return itemId(server) + "(" + server.getCount() + "!=" + client.getCount() + ")";
     return itemId(client) + "[nbt_diff]";
+  }
+
+  private static CompoundTag stripVolatileComponents(CompoundTag patch) {
+    if (patch == null || patch.isEmpty()) return null;
+    CompoundTag out = new CompoundTag();
+    for (String key : patch.getAllKeys()) {
+      if (isVolatileComponentKey(key)) continue;
+      Tag value = patch.get(key);
+      if ("minecraft:custom_data".equals(key) && value instanceof CompoundTag custom) {
+        CompoundTag cleanCustom = stripVolatile(custom, "");
+        if (cleanCustom != null && !cleanCustom.isEmpty()) out.put(key, cleanCustom);
+      } else if (value != null) {
+        out.put(key, value.copy());
+      }
+    }
+    return out.isEmpty() ? null : out;
   }
 
   private static CompoundTag stripVolatile(CompoundTag src, String parentKey) {

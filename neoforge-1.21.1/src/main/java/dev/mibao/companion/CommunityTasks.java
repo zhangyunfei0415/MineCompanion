@@ -96,7 +96,15 @@ public final class CommunityTasks {
             verified,
             evidenceRef,
             System.currentTimeMillis());
-    if (Set.of("WAITING", "WAITING_MATERIALS", "SUSPENDED", "PAUSED", "INTERRUPTED", "STOPPED", "PARTIAL")
+    if (Set.of(
+            "WAITING",
+            "WAITING_MATERIALS",
+            "SUSPENDED",
+            "PAUSED",
+            "HANDOFF",
+            "INTERRUPTED",
+            "STOPPED",
+            "PARTIAL")
         .contains(t.state)) {
       t.state = "ACTIVE";
     }
@@ -191,9 +199,22 @@ public final class CommunityTasks {
     receiveMention(uuid, name, extracted, extracted == null ? "" : extracted.body());
   }
 
+  private static final Map<String, Boolean> latestPlayerChatSigned =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
   public static void receiveMention(
       String uuid, String name, MentionPolicy.ExtractedMention extracted, String rawMessage) {
+    receiveMention(uuid, name, extracted, rawMessage, false);
+  }
+
+  public static void receiveMention(
+      String uuid,
+      String name,
+      MentionPolicy.ExtractedMention extracted,
+      String rawMessage,
+      boolean signatureVerified) {
     if (extracted == null) return;
+    recordChatSigned(Store.scope(), uuid, signatureVerified);
     String rawBody = rawMessage == null ? extracted.body() : rawMessage;
     MentionPolicy.ClassifiedMention classified = MentionPolicy.classify(rawBody, extracted);
     if (classified.kind() == MentionPolicy.MentionKind.QUOTED_IGNORE) {
@@ -243,6 +264,8 @@ public final class CommunityTasks {
                   mentionTtlMs);
       if (guestMention == null) return;
       guestMention.intentKind = "GUEST_CHAT";
+      guestMention.signatureVerified = signatureVerified;
+      guestMention.trust = MentionPolicy.playerChatTrust(true, signatureVerified);
       if (Store.config.driver.equals("HARNESS")) {
         HarnessController.publishPlayerMention(guestMention, "");
         HarnessController.maybeWakeOnMention(
@@ -377,7 +400,13 @@ public final class CommunityTasks {
 
   /** Receives a verified-player chat message without @ when awaiting clarification or burst continuation. */
   public static void receiveFollowup(String uuid, String name, String rawMessage) {
+    receiveFollowup(uuid, name, rawMessage, false);
+  }
+
+  public static void receiveFollowup(
+      String uuid, String name, String rawMessage, boolean signatureVerified) {
     if (uuid == null || uuid.isBlank() || name == null || name.isBlank() || rawMessage == null) return;
+    recordChatSigned(Store.scope(), uuid, signatureVerified);
     MentionPolicy.Role role =
         MentionPolicy.resolveRole(
             Store.data.members,
@@ -685,7 +714,12 @@ public final class CommunityTasks {
                     extractedText,
                     now,
                     mentionTtlMs);
-        if (mention != null) mention.intentKind = "READ_ONLY_QUERY";
+        if (mention != null) {
+          boolean signed = isLatestChatSigned(worldScope, uuid);
+          mention.intentKind = "READ_ONLY_QUERY";
+          mention.signatureVerified = signed;
+          mention.trust = MentionPolicy.playerChatTrust(true, signed);
+        }
         if (Store.config.driver.equals("HARNESS")) {
           if (mention != null) {
             HarnessController.publishPlayerMention(mention, "");
@@ -876,7 +910,12 @@ public final class CommunityTasks {
                 orderText,
                 now,
                 mentionTtlMs);
-    if (mention != null) mention.intentKind = "WORK_REQUEST";
+    if (mention != null) {
+      boolean signed = isLatestChatSigned(worldScope, uuid);
+      mention.intentKind = "WORK_REQUEST";
+      mention.signatureVerified = signed;
+      mention.trust = MentionPolicy.playerChatTrust(true, signed);
+    }
     String dedupeId = MentionPolicy.eventDedupeId(worldScope, uuid, orderText, now);
     var t = board().addWithEvent(uuid, name, orderText, dim, resolvedDelivery, worldScope, dedupeId, now);
     t.role = role.name();
@@ -1153,7 +1192,7 @@ public final class CommunityTasks {
     if (!Agent.task.isBlank() || mc().screen != null) {
       return false;
     }
-    var t = board().next(mc().level.dimension().location().toString());
+    var t = board().nextResumable(mc().level.dimension().location().toString());
     if (t == null) return false;
     if (!CompanionJournal.scopesMatch(t.worldScope, Store.scope())) return false;
     MentionPolicy.Role resolvedRole =
@@ -1170,13 +1209,8 @@ public final class CommunityTasks {
       Store.save();
       return true;
     }
-    t.state = "ACTIVE";
-    t.role = resolvedRole.name();
-    t.runId = UUID.randomUUID().toString().substring(0, 8);
     t.requires.clear();
-    board().claim(t.id, "API", "API", true, "api_dispatch", System.currentTimeMillis());
-    CompanionJournal.syncTask(Store.data.workJournal, t, Store.data.logisticsRecords, Store.scope());
-    Store.save();
+    claimWork(t.id, "API", "API", !t.pendingVerification, "api_dispatch");
     dispatching = true;
     try {
       Agent.submitFromMention(t);
@@ -1184,6 +1218,18 @@ public final class CommunityTasks {
       dispatching = false;
     }
     return true;
+  }
+
+  private static void recordChatSigned(String worldScope, String uuid, boolean signed) {
+    if (uuid == null || uuid.isBlank()) return;
+    String key = CompanionJournal.canonicalWorldScope(worldScope) + "|" + uuid;
+    latestPlayerChatSigned.put(key, signed);
+  }
+
+  private static boolean isLatestChatSigned(String worldScope, String uuid) {
+    if (uuid == null || uuid.isBlank()) return false;
+    String key = CompanionJournal.canonicalWorldScope(worldScope) + "|" + uuid;
+    return Boolean.TRUE.equals(latestPlayerChatSigned.get(key));
   }
 
   public static boolean ackSent() {

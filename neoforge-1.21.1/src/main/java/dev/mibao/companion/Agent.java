@@ -291,7 +291,7 @@ public final class Agent {
   public static void harnessDisconnected(String why) {
     FollowControl.stop("控制连接结束，已停止跟随");
     boolean inFlight = HarnessController.foregroundBusy() || TaskGateway.hasActive();
-    stopInternal(why, enabled);
+    stopInternal(why, enabled, false, true);
     CommunityTasks.handoffDriver(
         "HARNESS", Store.config.driver, why, inFlight, "", System.currentTimeMillis());
   }
@@ -300,7 +300,7 @@ public final class Agent {
     String targetDriver = "HARNESS".equals(newDriver) ? "HARNESS" : "API";
     String prevDriver = Store.config.driver == null ? "API" : Store.config.driver;
     boolean inFlight = HarnessController.foregroundBusy() || TaskGateway.hasActive();
-    stop("切换" + targetDriver + "规划入口");
+    stopInternal("切换" + targetDriver + "规划入口", false, false, true);
     CommunityTasks.handoffDriver(
         prevDriver,
         targetDriver,
@@ -319,20 +319,35 @@ public final class Agent {
   }
 
   private static void stopInternal(String why, boolean keepTakeover) {
-    stopInternal(why, keepTakeover, false);
+    stopInternal(why, keepTakeover, false, false);
   }
 
   private static void stopInternal(String why, boolean keepTakeover, boolean preserveHarness) {
+    stopInternal(why, keepTakeover, preserveHarness, false);
+  }
+
+  private static void stopInternal(
+      String why, boolean keepTakeover, boolean preserveHarness, boolean handoffMode) {
     DecisionService.invalidate();
     TaskGateway.interruptActive("interrupted_unknown_result", why);
     Cooperation.reset();
     lastEpochReason = why;
     if (enabled) CompanionIdentity.record("halt", why + "；未完成动作不自动恢复");
-    CommunityTasks.halt();
+    if (!handoffMode) CommunityTasks.halt();
     LogisticsRuntime.halt();
     HealthRecovery.reset();
     CombatEvidence.cancelDefense();
-    if (!keepTakeover) WatchMode.clear();
+    NavigationEngine.cancelActive(why);
+    PlayerControls.release();
+    VirtualInput.clear();
+    AgentPointer.clear();
+    AgentPointer.endProbe();
+    if (!handoffMode) LocalDialogue.close();
+    if (!keepTakeover) {
+      WatchMode.clear();
+      dev.mibao.companion.neo.input.InputControl.stop(why);
+      FollowControl.stop(why);
+    }
     if (!preserveHarness) HarnessController.interrupted(why);
     ActionTrace.interrupted(why);
     StreamProgress.cancel(why);
@@ -3490,6 +3505,12 @@ public final class Agent {
                         Rules.bounded(number(a, "limit", 64), 1, 96))
                     .toString());
         case "open_container" -> Actions.interact(Actions.target(a), true, done);
+        case "open_nearby_storage" ->
+            done.accept(dev.mibao.companion.neo.receipt.StorageInteraction.open(a).toString());
+        case "chest_receipt" ->
+            done.accept(dev.mibao.companion.neo.receipt.ChestEvidence.snapshot().toString());
+        case "close_storage" ->
+            done.accept(dev.mibao.companion.neo.receipt.StorageInteraction.close(a).toString());
         case "list_places" -> done.accept(Store.GSON.toJson(Store.data.places));
         case "remember_place" ->
             done.accept(

@@ -363,7 +363,7 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
       o.addProperty("ready", false);
       o.addProperty("error_type", error.getType().name());
       var tips = new JsonArray();
-      error.getTooltip().forEach(t -> tips.add(t.getString()));
+      extractTransferErrorTips(error).forEach(tips::add);
       o.add("reasons", tips);
       return o;
     }
@@ -372,7 +372,12 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
       o.addProperty("dispatched", true);
       try {
         error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, true);
-        if (error != null) o.addProperty("transfer_error", error.getType().name());
+        if (error != null) {
+          o.addProperty("transfer_error", error.getType().name());
+          var tips = new JsonArray();
+          extractTransferErrorTips(error).forEach(tips::add);
+          if (tips.size() > 0) o.add("reasons", tips);
+        }
       } catch (RuntimeException failure) {
         o.addProperty("status", "unverified");
         o.addProperty("dispatch_result_unknown", true);
@@ -384,5 +389,74 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     o.addProperty("business_success", false);
     o.addProperty("next", "转移可能填草稿或直接编码；先inspect_gui检查槽与样板NBT，再决定编码，不重复触发。");
     return o;
+  }
+
+  static List<String> extractTransferErrorTips(
+      mezz.jei.api.recipe.transfer.IRecipeTransferError error) {
+    if (error == null) return List.of();
+    Set<String> ordered = new LinkedHashSet<>();
+    var builder =
+        new mezz.jei.api.gui.builder.ITooltipBuilder() {
+          private final List<com.mojang.datafixers.util.Either<net.minecraft.network.chat.FormattedText, net.minecraft.world.inventory.tooltip.TooltipComponent>> lines =
+              new ArrayList<>();
+
+          @Override
+          public void add(net.minecraft.network.chat.FormattedText component) {
+            if (component != null) {
+              lines.add(com.mojang.datafixers.util.Either.left(component));
+              String text = component.getString();
+              if (text != null && !text.isBlank()) ordered.add(text);
+            }
+          }
+
+          @Override
+          public void addAll(java.util.Collection<? extends net.minecraft.network.chat.FormattedText> components) {
+            if (components != null) components.forEach(this::add);
+          }
+
+          @Override
+          public void add(net.minecraft.world.inventory.tooltip.TooltipComponent component) {
+            if (component != null) lines.add(com.mojang.datafixers.util.Either.right(component));
+          }
+
+          @Override
+          public void addKeyUsageComponent(String translationKey, mezz.jei.api.runtime.IJeiKeyMapping keyMapping) {}
+
+          @Override
+          public void setIngredient(ITypedIngredient<?> typedIngredient) {}
+
+          @Override
+          public void clearIngredient() {}
+
+          @Override
+          public List<com.mojang.datafixers.util.Either<net.minecraft.network.chat.FormattedText, net.minecraft.world.inventory.tooltip.TooltipComponent>> getLines() {
+            return lines;
+          }
+
+          @Override
+          public List<net.minecraft.network.chat.Component> toLegacyToComponents() {
+            return List.of();
+          }
+
+          @Override
+          public void removeAll(List<net.minecraft.network.chat.Component> components) {}
+        };
+    try {
+      error.getTooltip(builder);
+    } catch (RuntimeException | LinkageError ignored) {
+    }
+    try {
+      List<net.minecraft.network.chat.Component> legacy = error.getTooltip();
+      if (legacy != null) {
+        for (var c : legacy) {
+          if (c != null) {
+            String text = c.getString();
+            if (text != null && !text.isBlank()) ordered.add(text);
+          }
+        }
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+    }
+    return List.copyOf(ordered);
   }
 }

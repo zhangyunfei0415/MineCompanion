@@ -46,23 +46,34 @@ public final class GameCommandPolicy {
     String s = input.strip();
     if (s.startsWith("/")) s = s.substring(1);
     if (s.isBlank() || s.length() > 256)
-      throw new IllegalArgumentException("[COMMAND_LENGTH] Java 1.20.1指令协议上限为256字符，不截断发送");
+      throw new IllegalArgumentException("[COMMAND_LENGTH] Java 1.21.1指令协议上限为256字符，不截断发送");
     String[] p = s.split("\\s+");
     String root = p[0];
     if (!root.matches("[a-z0-9_.:-]+"))
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 指令名不合法");
     String name = root.startsWith("minecraft:") ? root.substring(10) : root;
     var words =
-        Set.of("tp", "teleport", "setblock", "fill", "clone", "summon").contains(name)
+        Set.of("tp", "teleport", "setblock", "fill", "clone", "summon", "give").contains(name)
             ? CommandWords.parse(s)
             : java.util.List.<CommandWords.Word>of();
     if (!words.isEmpty()) p = words.stream().map(CommandWords.Word::text).toArray(String[]::new);
     if (!profile.broadSelectors && CommandWords.broadSelector(s))
       throw new IllegalArgumentException("[COMMAND_SELECTOR_DENIED] 当前未允许广泛对象选择器；@s可用");
-    // NBT strings (e.g. a command block's Command) execute later with this player's permission, so
-    // quoted text inside NBT is not exempt from the selector rule.
-    if (!profile.broadSelectors && s.indexOf('{') >= 0 && CommandWords.selectorInNbt(s))
-      throw new IllegalArgumentException("[COMMAND_SELECTOR_DENIED] NBT内含广泛对象选择器；当前未允许");
+    boolean hasData =
+        s.indexOf('{') >= 0
+            || ("give".equals(name) && p.length >= 3 && p[2].indexOf('[') >= 0)
+            || ("summon".equals(name) && s.indexOf('[') >= 0);
+    if (!profile.broadSelectors && hasData && CommandWords.selectorInNbt(s))
+      throw new IllegalArgumentException("[COMMAND_SELECTOR_DENIED] 组件或NBT内含广泛对象选择器；当前未允许");
+    if ("give".equals(name) && p.length >= 3) {
+      String itemToken = p[2];
+      int brace = itemToken.indexOf('{');
+      int bracket = itemToken.indexOf('[');
+      if (brace >= 0 && (bracket < 0 || brace < bracket)) {
+        throw new IllegalArgumentException(
+            "[INVALID_GIVE_SYNTAX] Minecraft 1.21.1 /give 请使用方括号组件语法 item[component=value]，不支持旧版花括号 NBT");
+      }
+    }
     Set<String> players =
         new HashSet<>(
             Arrays.asList(
@@ -80,10 +91,10 @@ public final class GameCommandPolicy {
       throw new IllegalArgumentException(
           "[COMMAND_NOT_ALLOWED] 本服未允许该指令：" + root + "；可由玩家添加别名或开启自定义单行指令");
     if ((name.equals("summon") || name.equals("give"))
-        && s.indexOf('{') >= 0
+        && hasData
         && !profile.customCommands)
       throw new IllegalArgumentException(
-          "[COMMAND_NBT_DENIED] summon/give携带NBT需要本世界自定义指令开关");
+          "[COMMAND_NBT_DENIED] summon/give携带组件或NBT需要本世界自定义指令开关");
     int[] bounds = null;
     String block = "", mode = "";
     long volume = 0;

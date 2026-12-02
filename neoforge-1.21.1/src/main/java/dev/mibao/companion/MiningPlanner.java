@@ -21,6 +21,7 @@ final class MiningPlanner {
     var plan = new JsonObject();
     plan.addProperty("objective", objective);
     plan.addProperty("dimension", mc.level.dimension().location().toString());
+    plan.add("available_mining_modes", Store.GSON.toJsonTree(MiningExpedition.availableMiningModes()));
     boolean canExcavate = NavigationPermissions.canBreak()
         && mc.gameMode != null && mc.gameMode.getPlayerMode() == GameType.SURVIVAL;
     plan.addProperty("excavation_available", canExcavate);

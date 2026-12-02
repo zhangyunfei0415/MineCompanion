@@ -9,10 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
+import dev.mibao.companion.BaritoneNavigation;
+import dev.mibao.companion.MiningExpedition;
 import dev.mibao.companion.NavigationEngine;
 import dev.mibao.companion.Navigator;
 import dev.mibao.companion.neo.nav.core.NavContext;
 import dev.mibao.companion.neo.nav.core.NavGoal;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.BlockPos;
@@ -27,7 +30,7 @@ class NeoNavEngineIntegrationTest {
     if (active != null) {
       NavigationEngine.clearActive(active);
     }
-    Navigator.registerEngine("neonav", NeoNavController::new);
+    Navigator.registerEngine("neonav", NeoNavController::shared);
   }
 
   @Test
@@ -201,5 +204,63 @@ class NeoNavEngineIntegrationTest {
     assertEquals(64, goal.targetY());
     assertEquals(5, goal.targetZ());
     assertTrue(goal.candidates().isEmpty());
+  }
+
+  @Test
+  void idleStatusQueryDoesNotAllocateOrInvokeFactoryAndTerminalStatusPersists() {
+    AtomicInteger factoryCalls = new AtomicInteger();
+    String previousEngine = NavigationEngine.configured();
+    try {
+      Navigator.registerEngine(
+          "neonav",
+          () -> {
+            factoryCalls.incrementAndGet();
+            return NeoNavController.shared();
+          });
+
+      if ("neonav".equals(previousEngine)) {
+        JsonObject idle = NavigationEngine.currentStatus();
+        assertFalse(idle.get("active").getAsBoolean());
+        assertEquals(0, factoryCalls.get(), "Idle status query must not construct a controller");
+      }
+
+      NeoNavController closedController;
+      try (NeoNavController controller = new NeoNavController(false, true)) {
+        closedController = controller;
+        NavigationEngine.registerActive(controller);
+        controller.cancel("regression_cancel");
+        NavigationEngine.clearActive(controller);
+      }
+      assertEquals("cancelled", closedController.engineStatus().get("phase").getAsString());
+      assertEquals(0, factoryCalls.get(), "Status checks must not invoke engine factory");
+
+      if ("neonav".equals(previousEngine)) {
+        JsonObject afterCancel = NavigationEngine.currentStatus();
+        assertFalse(afterCancel.get("active").getAsBoolean());
+        assertEquals("cancelled", afterCancel.get("phase").getAsString());
+      }
+
+      for (int i = 0; i < 100; i++) {
+        try (NeoNavController cycle = new NeoNavController(false, true)) {
+          assertFalse(cycle.start(new BlockPos(i, 64, 0)));
+          cycle.stop();
+          assertFalse(cycle.active());
+        }
+      }
+      assertNull(NavigationEngine.activeEngine());
+    } finally {
+      Navigator.registerEngine("neonav", NeoNavController::shared);
+      assertEquals(previousEngine, NavigationEngine.configured());
+    }
+  }
+
+  @Test
+  void availableMiningModesMatchesConfiguredEngine() {
+    List<String> modes = MiningExpedition.availableMiningModes();
+    assertTrue(modes.contains("surface"));
+    assertTrue(modes.contains("vein"));
+    boolean expectBaritone =
+        "baritone".equals(NavigationEngine.configured()) && new BaritoneNavigation().available();
+    assertEquals(expectBaritone, modes.contains("baritone"));
   }
 }

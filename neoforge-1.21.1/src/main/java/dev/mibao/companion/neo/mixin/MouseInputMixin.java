@@ -19,38 +19,54 @@ abstract class MouseInputMixin {
     @Inject(method = "xpos()D", at = @At("RETURN"), cancellable = true, require = 1)
     private void minecompanion$xpos(CallbackInfoReturnable<Double> callback) {
         double original = callback.getReturnValueD();
-        double actual = InputControl.mouseX(original);
-        if (Double.compare(actual, original) == 0) actual = AgentPointer.mouseX(original);
-        if (Double.compare(actual, original) != 0) callback.setReturnValue(actual);
+        if (InputControl.hasPointerOverride()) {
+            callback.setReturnValue(InputControl.mouseX(original));
+        } else if (AgentPointer.hasPointerOverride()) {
+            callback.setReturnValue(AgentPointer.mouseX(original));
+        }
     }
 
     @Inject(method = "ypos()D", at = @At("RETURN"), cancellable = true, require = 1)
     private void minecompanion$ypos(CallbackInfoReturnable<Double> callback) {
         double original = callback.getReturnValueD();
-        double actual = InputControl.mouseY(original);
-        if (Double.compare(actual, original) == 0) actual = AgentPointer.mouseY(original);
-        if (Double.compare(actual, original) != 0) callback.setReturnValue(actual);
+        if (InputControl.hasPointerOverride()) {
+            callback.setReturnValue(InputControl.mouseY(original));
+        } else if (AgentPointer.hasPointerOverride()) {
+            callback.setReturnValue(AgentPointer.mouseY(original));
+        }
     }
 
     @Inject(method = "isLeftPressed()Z", at = @At("RETURN"), cancellable = true, require = 1)
     private void minecompanion$isLeftPressed(CallbackInfoReturnable<Boolean> callback) {
-        boolean original = callback.getReturnValueZ();
-        boolean actual = AgentPointer.mouseButton(InputControl.mouseButton(original, 0), 0);
-        if (actual != original) callback.setReturnValue(actual);
+        int inputState = InputControl.pointerButtonState(0);
+        if (inputState >= 0) {
+            callback.setReturnValue(inputState == 1);
+            return;
+        }
+        int agentState = AgentPointer.pointerButtonState(0);
+        if (agentState >= 0) callback.setReturnValue(agentState == 1);
     }
 
     @Inject(method = "isRightPressed()Z", at = @At("RETURN"), cancellable = true, require = 1)
     private void minecompanion$isRightPressed(CallbackInfoReturnable<Boolean> callback) {
-        boolean original = callback.getReturnValueZ();
-        boolean actual = AgentPointer.mouseButton(InputControl.mouseButton(original, 1), 1);
-        if (actual != original) callback.setReturnValue(actual);
+        int inputState = InputControl.pointerButtonState(1);
+        if (inputState >= 0) {
+            callback.setReturnValue(inputState == 1);
+            return;
+        }
+        int agentState = AgentPointer.pointerButtonState(1);
+        if (agentState >= 0) callback.setReturnValue(agentState == 1);
     }
 
     @Inject(method = "isMiddlePressed()Z", at = @At("RETURN"), cancellable = true, require = 1)
     private void minecompanion$isMiddlePressed(CallbackInfoReturnable<Boolean> callback) {
-        boolean original = callback.getReturnValueZ();
-        boolean actual = AgentPointer.mouseButton(InputControl.mouseButton(original, 2), 2);
-        if (actual != original) callback.setReturnValue(actual);
+        int inputState = InputControl.pointerButtonState(2);
+        if (inputState >= 0) {
+            callback.setReturnValue(inputState == 1);
+            return;
+        }
+        int agentState = AgentPointer.pointerButtonState(2);
+        if (agentState >= 0) callback.setReturnValue(agentState == 1);
     }
 
     @Inject(method = "turnPlayer(D)V", at = @At("HEAD"), cancellable = true, require = 1)

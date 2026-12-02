@@ -422,17 +422,32 @@ public final class WorldSense {
   }
 
   public static String fingerprint(ItemStack s) {
+    return fingerprint(s, NeoItemCompat.liveRegistryAccess().orElse(null));
+  }
+
+  public static String fingerprint(
+      ItemStack s, net.minecraft.core.HolderLookup.Provider registries) {
     var key = BuiltInRegistries.ITEM.getKey(s.getItem());
+    String raw;
     if (NeoItemCompat.hasTag(s)) {
-      var strict = NeoItemCompat.strictIdentity(s);
+      Optional<dev.mibao.companion.neo.identity.ItemIdentity.Key> strict =
+          registries != null
+              ? dev.mibao.companion.neo.identity.ItemIdentity.strict(s, registries)
+              : Optional.empty();
       if (strict.isPresent()) {
         String fp = strict.get().fingerprint();
         int idx = fp.indexOf("sha256:");
         if (idx >= 0) return key + "#" + fp.substring(idx);
       }
+      Optional<net.minecraft.nbt.CompoundTag> strictPatch =
+          NeoItemCompat.encodePatchStrict(s, registries);
+      if (strictPatch.isEmpty()) {
+        return "unverifiable:" + key + "#encoding_failed";
+      }
+      raw = key + "#" + canonical(strictPatch.get());
+    } else {
+      raw = key + "#";
     }
-    var tag = NeoItemCompat.tagOf(s);
-    String raw = key + "#" + (tag != null ? canonical(tag) : "");
     try {
       return key
           + "#sha256:"

@@ -180,9 +180,7 @@ public final class NeoFollowController implements AutoCloseable {
   }
 
   private static boolean canFly(LocalPlayer player) {
-    var abilities = player.getAbilities();
-    return abilities.mayfly || player.getAttributes().hasAttribute(NeoForgeMod.CREATIVE_FLIGHT)
-        && player.getAttributeValue(NeoForgeMod.CREATIVE_FLIGHT) > 0;
+    return dev.mibao.companion.neo.nav.client.ChunkNavSnapshotBuilder.hasFlightCapability(player);
   }
 
   private void setFlying(boolean flying) {

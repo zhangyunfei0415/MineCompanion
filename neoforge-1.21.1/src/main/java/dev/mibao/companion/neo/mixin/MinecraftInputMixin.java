@@ -1,5 +1,6 @@
 package dev.mibao.companion.neo.mixin;
 
+import dev.mibao.companion.Companion;
 import dev.mibao.companion.VirtualInput;
 import dev.mibao.companion.neo.input.InputControl;
 import net.minecraft.client.Minecraft;
@@ -18,6 +19,6 @@ abstract class MinecraftInputMixin {
 
     @Inject(method = "setWindowActive(Z)V", at = @At("HEAD"), require = 1)
     private void minecompanion$physicalFocus(boolean focused, CallbackInfo callback) {
-        InputControl.windowFocusChanged(focused);
+        Companion.onWindowFocusChanged(focused);
     }
 }

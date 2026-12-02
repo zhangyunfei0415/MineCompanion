@@ -52,7 +52,7 @@ public final class ItemIdentity {
     });
   }
 
-  static Optional<CompoundTag> encodedPatch(
+  public static Optional<CompoundTag> encodedPatch(
       ItemStack stack, HolderLookup.Provider registries, boolean ignoreDamage) {
     if (registries == null || itemId(stack) == null) return Optional.empty();
     try {

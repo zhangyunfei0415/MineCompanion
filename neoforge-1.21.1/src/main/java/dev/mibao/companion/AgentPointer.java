@@ -127,6 +127,15 @@ public final class AgentPointer {
     }
   }
 
+  public static boolean hasPointerOverride() {
+    return active() || probeActive();
+  }
+
+  public static int pointerButtonState(int button) {
+    if (!active()) return -1;
+    return state.down(button) ? 1 : 0;
+  }
+
   public static double mouseX(double real) {
     xHookSeen = true;
     if (active()) {

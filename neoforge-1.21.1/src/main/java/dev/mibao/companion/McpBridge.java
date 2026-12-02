@@ -7,15 +7,55 @@ import net.minecraft.client.Minecraft;
 
 /** Optional authenticated stateless MCP endpoint, with full local harness tools. */
 public final class McpBridge {
+  public static final String PLATFORM = "neoforge-1.21.1";
+  public static final int CONTRACT_VERSION = 2;
   private static HarnessHttp server;
+  private static volatile String serverInstanceId = "";
 
   private static Path discoveryFile() {
     return Store.ROOT.resolve("harness-connection.json");
   }
 
+  public static String serverInstance() {
+    return serverInstanceId;
+  }
+
+  public static JsonObject buildDiscoveryJson(int port, String token, String serverInstance) {
+    var connection = new JsonObject();
+    connection.addProperty("url", "http://127.0.0.1:" + port + "/mcp");
+    connection.addProperty("token", token == null ? "" : token);
+    connection.addProperty("version", BuildInfo.VERSION);
+    connection.addProperty("build", BuildInfo.ID);
+    connection.addProperty("platform", PLATFORM);
+    connection.addProperty("nav_engine", NavigationEngine.configured());
+    connection.addProperty("server_instance", serverInstance == null ? "" : serverInstance);
+    connection.addProperty("contract_version", CONTRACT_VERSION);
+    return connection;
+  }
+
+  public static void writeDiscoveryAtomic(Path target, JsonObject connection) throws java.io.IOException {
+    Files.createDirectories(target.toAbsolutePath().getParent());
+    Path temporary = Files.createTempFile(target.toAbsolutePath().getParent(), ".harness-conn-", ".tmp");
+    try {
+      Files.writeString(temporary, connection.toString(), java.nio.charset.StandardCharsets.UTF_8);
+      try {
+        Files.move(
+            temporary,
+            target,
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException fallback) {
+        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
+  }
+
   public static void restart() {
     if (server != null) server.close();
     server = null;
+    serverInstanceId = "";
     sync();
   }
 
@@ -25,6 +65,7 @@ public final class McpBridge {
       else HarnessController.interrupted("本机接口关闭");
       if (server != null) server.close();
       server = null;
+      serverInstanceId = "";
       try {
         Files.deleteIfExists(discoveryFile());
       } catch (Exception ignored) {
@@ -35,17 +76,14 @@ public final class McpBridge {
     try {
       server =
           new HarnessHttp(Store.config.mcpPort, () -> Store.config.mcpToken, McpBridge::dispatch);
-      var connection = new JsonObject();
-      connection.addProperty("url", "http://127.0.0.1:" + server.port() + "/mcp");
-      connection.addProperty("token", Store.config.mcpToken);
-      connection.addProperty("version", BuildInfo.VERSION);
-      connection.addProperty("build", BuildInfo.ID);
-      Files.createDirectories(Store.ROOT);
-      Files.writeString(discoveryFile(), connection.toString());
+      serverInstanceId = java.util.UUID.randomUUID().toString();
+      var connection = buildDiscoveryJson(server.port(), Store.config.mcpToken, serverInstanceId);
+      writeDiscoveryAtomic(discoveryFile(), connection);
       Companion.log("本机MCP/Harness接口已启动：" + server.port() + "；认证信息只写入本机连接文件");
     } catch (Exception failed) {
       if (server != null) server.close();
       server = null;
+      serverInstanceId = "";
       Companion.notifyUser("本机接口启动失败：" + failed.getClass().getSimpleName());
     }
   }

@@ -1,15 +1,24 @@
 package dev.mibao.companion;
 
 import com.google.gson.*;
+import com.mojang.brigadier.StringReader;
+import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.commands.arguments.item.ItemInput;
+import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 
 /** Sends once through the normal client. No integrated-server reads or implicit cheat enabling. */
 public final class CommandJob extends Actions.Job {
   private final GameCommandPolicy.Plan plan;
   private final GiveOutcome.Expected give;
+  private final ItemStack expectedGiveStack;
+  private final int exactGiveBefore;
+  private final Set<Integer> existingDropIds = new HashSet<>();
   private final ItemReplaceCheck.Expected replacement;
   private final int freeSlotsBefore;
   private InteractionOutcome outcome;
@@ -36,6 +45,34 @@ public final class CommandJob extends Actions.Job {
     super(done);
     this.plan = plan;
     give = GiveOutcome.parse(plan.command(), mc().player.getGameProfile().getName());
+    ItemStack parsedGive = ItemStack.EMPTY;
+    int beforeExact = 0;
+    if (give != null && give.hasComponents()) {
+      try {
+        var registries = NeoItemCompat.liveRegistryAccess().orElse(NeoItemCompat.registryAccess());
+        var parsed = new ItemParser(registries).parse(new StringReader(give.itemId() + give.rawComponents()));
+        parsedGive = new ItemInput(parsed.item(), parsed.components()).createItemStack(1, false);
+        for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
+          ItemStack slotStack = mc().player.getInventory().getItem(i);
+          if (!slotStack.isEmpty() && ItemStack.isSameItemSameComponents(slotStack, parsedGive)) {
+            beforeExact += slotStack.getCount();
+          }
+        }
+        if (mc().level != null) {
+          for (ItemEntity e :
+              mc().level.getEntitiesOfClass(
+                  ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
+            existingDropIds.add(e.getId());
+          }
+        }
+      } catch (Exception invalidComp) {
+        throw new IllegalArgumentException(
+            "[INVALID_GIVE_SYNTAX] 1.21.1 /give 组件语法无效或未注册："
+                + Rules.clean(String.valueOf(invalidComp.getMessage()), 140));
+      }
+    }
+    this.expectedGiveStack = parsedGive;
+    this.exactGiveBefore = beforeExact;
     replacement = ItemReplaceCheck.parse(plan.command(), mc().player.getGameProfile().getName());
     int free = 0;
     for (int i = 0; i < 36; i++) if (mc().player.getInventory().getItem(i).isEmpty()) free++;
@@ -143,7 +180,31 @@ public final class CommandJob extends Actions.Job {
       return;
     }
     if (give != null && ticks >= 20) {
-      finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore));
+      if (give.hasComponents() && !expectedGiveStack.isEmpty()) {
+        int exactAfter = 0;
+        for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
+          ItemStack slotStack = mc().player.getInventory().getItem(i);
+          if (!slotStack.isEmpty() && ItemStack.isSameItemSameComponents(slotStack, expectedGiveStack)) {
+            exactAfter += slotStack.getCount();
+          }
+        }
+        long exactDropGain = 0;
+        if (mc().level != null) {
+          for (ItemEntity e :
+              mc().level.getEntitiesOfClass(
+                  ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
+            if (!existingDropIds.contains(e.getId())
+                && !e.getItem().isEmpty()
+                && ItemStack.isSameItemSameComponents(e.getItem(), expectedGiveStack)) {
+              exactDropGain += e.getItem().getCount();
+            }
+          }
+        }
+        long exactGain = Math.max(0L, (long) exactAfter - exactGiveBefore);
+        finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore, exactGain, exactDropGain, true));
+      } else {
+        finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore));
+      }
       return;
     }
     if (!plan.expectedBlock().isEmpty() && ticks >= 10 && plan.bounds() != null) {

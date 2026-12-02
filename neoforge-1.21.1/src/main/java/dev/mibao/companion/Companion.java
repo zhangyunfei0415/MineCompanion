@@ -108,7 +108,7 @@ public final class Companion {
 
   public Companion(IEventBus modBus) {
     if (FMLEnvironment.dist != Dist.CLIENT) return;
-    Navigator.registerEngine("neonav", NeoNavController::new);
+    Navigator.registerEngine("neonav", NeoNavController::shared);
     Store.init();
     DismantleCatalog.bind(Store.ROOT.resolve(DismantleCatalog.FILE));
     modBus.addListener(this::keys);
@@ -277,21 +277,53 @@ public final class Companion {
 
   @SubscribeEvent
   public void leaveWorld(ClientPlayerNetworkEvent.LoggingOut e) {
+    dev.mibao.companion.neo.input.InputControl.disconnect();
+    NavigationEngine.cancelActive("logout");
+    FollowControl.stop("退出世界，停止跟随");
+    PlayerControls.release();
+    VirtualInput.clear();
+    AgentPointer.clear();
+    AgentPointer.endProbe();
+    LocalDialogue.close();
+    var mc = Minecraft.getInstance();
+    if (mc != null && mc.player != null && mc.gameMode != null) {
+      mc.gameMode.stopDestroyBlock();
+    }
+    Agent.stop("离开世界，已撤销输入、导航与租约");
     ExplorationMemory.leave();
     Store.flushPending();
+    connected = false;
+  }
+
+  public static void onWindowFocusChanged(boolean focused) {
+    dev.mibao.companion.neo.input.InputControl.windowFocusChanged(focused);
+    if (!focused && (Store.config == null || !Store.config.backgroundInput)) {
+      NavigationEngine.cancelActive("window_lost_focus");
+      PlayerControls.release();
+      VirtualInput.clear();
+      AgentPointer.clear();
+      AgentPointer.endProbe();
+      var mc = Minecraft.getInstance();
+      if (mc != null && mc.player != null && mc.gameMode != null) {
+        mc.gameMode.stopDestroyBlock();
+      }
+    }
   }
 
   @SubscribeEvent
   public void physicalMouse(InputEvent.MouseButton.Pre e) {
+    boolean release = e.getAction() == GLFW.GLFW_RELEASE;
     if (!WatchMode.blockButtons()) AgentPointer.intervene();
     var use = Minecraft.getInstance().options.keyUse.getKey();
     if (use.getType() == InputConstants.Type.MOUSE && use.getValue() == e.getButton()) {
-      if (e.getAction() == GLFW.GLFW_RELEASE) manualUseLatch.release();
+      if (release) manualUseLatch.release();
       else if (e.getAction() == GLFW.GLFW_PRESS) manualUseLatch.press();
     }
     if (e.getAction() == GLFW.GLFW_PRESS) Cooperation.human("人工鼠标操作", false);
-    if (LocalDialogue.mouse(e.getButton(), e.getAction()) || WatchMode.blockButtons())
+    boolean handledDialogue = LocalDialogue.mouse(e.getButton(), e.getAction());
+    if (!release && (handledDialogue || WatchMode.blockButtons())) {
       e.setCanceled(true);
+    }
   }
 
   @SubscribeEvent
@@ -445,6 +477,9 @@ public final class Companion {
           MentionPolicy.extractMention(
               text, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers);
     }
+    boolean cryptographicallySigned =
+        e instanceof ClientChatReceivedEvent.Player signedPlayer
+            && signedPlayer.getPlayerChatMessage().hasSignature();
     if (extracted == null) {
       if (e.getSender() != null && mc.getConnection() != null && !Messages.isOwnReply(text)) {
         var info = mc.getConnection().getPlayerInfo(e.getSender());
@@ -455,7 +490,7 @@ public final class Companion {
               && !MentionPolicy.mentionsOtherPlayer(
                   rawBody, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers)) {
             try {
-              CommunityTasks.receiveFollowup(senderUuid, sender, rawBody);
+              CommunityTasks.receiveFollowup(senderUuid, sender, rawBody, cryptographicallySigned);
             } catch (Exception failure) {
               Messages.teamReport(
                   sender, "续话未执行：" + Rules.clean(failure.getMessage(), 180), Store.config.teamReport);
@@ -479,7 +514,8 @@ public final class Companion {
     String sender = info.getProfile().getName();
     if (sender.equalsIgnoreCase(botGameName) && Messages.isOwnReply(text)) return;
     try {
-      CommunityTasks.receiveMention(e.getSender().toString(), sender, extracted, rawBody);
+      CommunityTasks.receiveMention(
+          e.getSender().toString(), sender, extracted, rawBody, cryptographicallySigned);
     } catch (Exception failure) {
       Messages.teamReport(
           sender, "接单未执行：" + Rules.clean(failure.getMessage(), 180), Store.config.teamReport);

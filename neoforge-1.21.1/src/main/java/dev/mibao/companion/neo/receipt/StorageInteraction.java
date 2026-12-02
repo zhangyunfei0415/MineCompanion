@@ -21,11 +21,13 @@ public final class StorageInteraction {
 
     public static JsonObject open(JsonObject args) {
         var mc = Minecraft.getInstance();
-        if (!InputControl.isArmed() || mc.player == null || mc.level == null || mc.gameMode == null)
+        boolean authorized = InputControl.isArmed() || dev.mibao.companion.Agent.enabled;
+        if (!authorized || mc.player == null || mc.level == null || mc.gameMode == null)
             return result("refused", "NO_LOCAL_AUTHORITY");
         if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu)
             return result("refused", "MENU_ALREADY_OPEN");
-        if (pendingEpoch == InputControl.epoch() && pendingUntil - System.nanoTime() > 0)
+        long currentEpoch = InputControl.isArmed() ? InputControl.epoch() : dev.mibao.companion.Agent.epoch;
+        if (pendingEpoch == currentEpoch && pendingUntil - System.nanoTime() > 0)
             return result("refused", "AWAIT_OPEN_RESPONSE");
         var inventory = mc.player.getInventory();
         int original = inventory.selected;
@@ -55,7 +57,7 @@ public final class StorageInteraction {
             }
         }
         if (hit == null) return result("refused", "NO_REACHABLE_VISIBLE_STORAGE");
-        pendingEpoch = InputControl.epoch();
+        pendingEpoch = InputControl.isArmed() ? InputControl.epoch() : dev.mibao.companion.Agent.epoch;
         pendingUntil = System.nanoTime() + 2_000_000_000L;
         // useItemOn synchronizes the selected slot before sending the interaction. The normal
         // game-mode tick synchronizes the restored selection. Neither path rearranges items.
@@ -81,7 +83,8 @@ public final class StorageInteraction {
 
     public static JsonObject close(JsonObject args) {
         var mc = Minecraft.getInstance();
-        if (!InputControl.isArmed() || mc.player == null || !(mc.screen instanceof ContainerScreen))
+        boolean authorized = InputControl.isArmed() || dev.mibao.companion.Agent.enabled;
+        if (!authorized || mc.player == null || !(mc.screen instanceof ContainerScreen))
             return result("refused", "NO_OPEN_VANILLA_STORAGE");
         if (!mc.player.containerMenu.getCarried().isEmpty())
             return result("refused", "CURSOR_NOT_EMPTY");

@@ -266,6 +266,16 @@ public final class InputControl {
                 && pointer.height() == mc.getWindow().getGuiScaledHeight();
     }
 
+    public static boolean hasPointerOverride() {
+        return livePointer(Minecraft.getInstance());
+    }
+
+    public static int pointerButtonState(int button) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!livePointer(mc)) return -1;
+        return (pointer.buttons() & (1 << button)) != 0 ? 1 : 0;
+    }
+
     public static double mouseX(double real) {
         Minecraft mc = Minecraft.getInstance();
         return livePointer(mc) ? pointer.x() * mc.getWindow().getScreenWidth() / pointer.width() : real;

@@ -50,6 +50,22 @@ public final class NavMoveModel {
       int z,
       MoveAction incomingAction,
       MoveSink sink) {
+    byte deducedMode =
+        (incomingAction != null && incomingAction.isFlight() && incomingAction != MoveAction.FLY_LAND)
+            ? NavWorkspace.MODE_FLYING
+            : NavWorkspace.MODE_GROUND;
+    expand(snap, ctx, x, y, z, deducedMode, incomingAction, sink);
+  }
+
+  public static void expand(
+      NavSnapshot snap,
+      NavContext ctx,
+      int x,
+      int y,
+      int z,
+      byte curMode,
+      MoveAction incomingAction,
+      MoveSink sink) {
     if (y < ctx.minY() || y + 1 > ctx.maxY() || !snap.isWithinWorldBorder(x, z)) {
       return;
     }
@@ -61,7 +77,8 @@ public final class NavMoveModel {
     boolean inWater = curKind.isWater();
     boolean onClimbable = ctx.allowClimb() && curKind.isClimbable() && NavSnapshot.hasFlag(curFeet, NavSnapshot.BIT_CLIMB_SUPPORT);
     boolean flyingFromFlightAction =
-        incomingAction != null && incomingAction.isFlight() && incomingAction != MoveAction.FLY_LAND;
+        curMode == NavWorkspace.MODE_FLYING
+            || (incomingAction != null && incomingAction.isFlight() && incomingAction != MoveAction.FLY_LAND);
     boolean isFlying =
         ctx.canFly() && (flyingFromFlightAction || (!standableBelow && !inWater && !onClimbable));
 
@@ -97,6 +114,13 @@ public final class NavMoveModel {
 
   private static void expandFlight(
       NavSnapshot snap, NavContext ctx, int x, int y, int z, MoveSink sink) {
+    // In-place touchdown when hovering directly above standable ground (e.g. partial Y offset)
+    if (y - 1 >= ctx.minY()
+        && isStandableFloor(snap, x, y - 1, z)
+        && isFreeAirPassable(snap, x, y, z, ctx)) {
+      sink.accept(NavPos.pack(x, y, z), MoveAction.FLY_LAND, FLY_LAND_COST);
+    }
+
     // Vertical up
     if (y + 2 <= ctx.maxY()
         && isFreeAirPassable(snap, x, y + 1, z, ctx)
@@ -581,7 +605,7 @@ public final class NavMoveModel {
     return false;
   }
 
-  private static boolean isStandableFloor(NavSnapshot snap, int x, int y, int z) {
+  public static boolean isStandableFloor(NavSnapshot snap, int x, int y, int z) {
     short enc = snap.encodedCell(x, y, z);
     CellKind kind = NavSnapshot.decodeKind(enc);
     if (kind.isHazardous() || kind.isFluid()) {

@@ -3,6 +3,7 @@ package dev.mibao.companion;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -12,63 +13,150 @@ import java.util.Locale;
 final class GiveOutcome {
   private GiveOutcome() {}
 
-  private static final java.util.regex.Pattern GIVE =
-      java.util.regex.Pattern.compile(
-          "^give\\s+(\\S+)\\s+([A-Za-z0-9_.:/-]+)(\\{.*\\}|\\[.*\\])?(?:\\s+(\\S+))?$");
-
-  /** The item and count a verifiable self-targeted /give expects to add. */
-  record Expected(String itemId, int count) {}
+  /** The item, optional 1.21.1 component spec, and count a verifiable self-targeted /give expects. */
+  record Expected(String itemId, int count, String rawComponents, boolean hasComponents) {
+    Expected(String itemId, int count) {
+      this(itemId, count, "", false);
+    }
+  }
 
   /**
-   * @return the expectation, or null when the command is not a self-targeted /give this client can
-   *     check (other targets, malformed counts, entities, etc.).
+   * @return the expectation, or null when the command is not a verifiable 1.21.1 self-targeted
+   *     /give this client can check (other targets, legacy brace NBT, malformed counts, etc.).
    */
   static Expected parse(String command, String playerName) {
     if (command == null) return null;
     String s = command.strip();
-    if (s.startsWith("/")) s = s.substring(1);
-    // 1.20.1 item NBT is {..} and may contain spaces; [..] components only exist from 1.20.5.
-    var m = GIVE.matcher(s);
-    if (!m.matches()) return null;
-    if (!targetsSelf(m.group(1), playerName)) return null;
-    String item = m.group(2);
-    if (item.isBlank()) return null;
+    if (s.startsWith("/")) s = s.substring(1).stripLeading();
+    List<CommandWords.Word> words;
+    try {
+      words = CommandWords.parse(s);
+    } catch (IllegalArgumentException invalidBrackets) {
+      return null;
+    }
+    if (words.size() < 3 || words.size() > 4) return null;
+    String root = words.get(0).text();
+    if (!"give".equals(root) && !"minecraft:give".equals(root)) return null;
+    if (!targetsSelf(words.get(1).text(), playerName)) return null;
+
+    String itemSpec = words.get(2).text();
+    if (itemSpec.isBlank()) return null;
+    int brace = itemSpec.indexOf('{');
+    int bracket = itemSpec.indexOf('[');
+    if (brace >= 0 && (bracket < 0 || brace < bracket)) {
+      // 1.21.1 /give does not accept legacy {..} NBT syntax outside [..].
+      return null;
+    }
+
+    String baseItem;
+    String rawComponents = "";
+    boolean hasComponents = false;
+    if (bracket >= 0) {
+      if (!itemSpec.endsWith("]")) return null;
+      baseItem = itemSpec.substring(0, bracket);
+      rawComponents = itemSpec.substring(bracket);
+      hasComponents = true;
+    } else {
+      baseItem = itemSpec;
+    }
+    if (!baseItem.matches("[A-Za-z0-9_.:/-]+")) return null;
+
     int count = 1;
-    if (m.group(4) != null) {
+    if (words.size() == 4) {
       try {
-        count = Integer.parseInt(m.group(4));
+        count = Integer.parseInt(words.get(3).text());
       } catch (NumberFormatException e) {
         return null;
       }
       if (count < 1 || count > 64) return null;
     }
-    return new Expected(normalize(item), count);
+    return new Expected(normalize(baseItem), count, rawComponents, hasComponents);
   }
 
   /** Grade token plus reason, e.g. {@code GIVE_OK(+8) 已确认：...}. */
   static String receipt(Expected expected, JsonObject evidence, int freeSlotsBefore) {
+    return receipt(expected, evidence, freeSlotsBefore, 0L, 0L, false);
+  }
+
+  static String receipt(
+      Expected expected,
+      JsonObject evidence,
+      int freeSlotsBefore,
+      long exactVariantGain,
+      long exactVariantDropped,
+      boolean variantCheckActive) {
     if (expected == null) return "";
-    long gained = inventoryGain(evidence, expected.itemId());
-    long dropped = droppedCount(evidence, expected.itemId());
-    if (gained >= expected.count())
+    long baseGained = inventoryGain(evidence, expected.itemId());
+    long baseDropped = droppedCount(evidence, expected.itemId());
+    if (expected.hasComponents()) {
+      if (!variantCheckActive) {
+        return "GIVE_UNVERIFIED_VARIANT 未确认：/give 含 1.21.1 组件，但当前客户端缺少实物组件核对条件；不宣告指定变体到手";
+      }
+      if (exactVariantGain >= expected.count()) {
+        return "GIVE_OK(+"
+            + exactVariantGain
+            + ") 已确认：/give 生效，背包 +"
+            + exactVariantGain
+            + " "
+            + expected.itemId()
+            + expected.rawComponents()
+            + "（客户端实物组件指纹已核对）";
+      }
+      if (exactVariantDropped >= expected.count()) {
+        return "GIVE_DROPPED_ON_GROUND 已确认：掉落指定组件变体 "
+            + expected.itemId()
+            + expected.rawComponents()
+            + "×"
+            + exactVariantDropped
+            + " 在地上（不算作已入包；不自动重发）";
+      }
+      if (exactVariantGain > 0) {
+        return "GIVE_OK(+"
+            + exactVariantGain
+            + ") 已确认：/give 指定组件变体部分生效，背包 +"
+            + exactVariantGain
+            + "/"
+            + expected.count()
+            + " "
+            + expected.itemId()
+            + expected.rawComponents()
+            + "；差额可能落地或被拒绝，先观察不重发";
+      }
+      if (baseGained > 0 || baseDropped > 0) {
+        return "GIVE_VARIANT_MISMATCH 未确认指定变体：收到基础物品 "
+            + expected.itemId()
+            + "（+"
+            + baseGained
+            + " 入包 / "
+            + baseDropped
+            + " 掉落），但组件指纹与要求 "
+            + expected.rawComponents()
+            + " 不符";
+      }
+      if (freeSlotsBefore <= 0) {
+        return "GIVE_FAILED_NO_SPACE 未确认：发送前主背包无空位，20tick内未见指定变体入包或落地；可能被服务器拒绝，不自动重发";
+      }
+      return "GIVE_UNCONFIRMED 未观察到指定组件变体的背包增量或落地掉落；不自动重发";
+    }
+    if (baseGained >= expected.count())
       return "GIVE_OK(+"
-          + gained
+          + baseGained
           + ") 已确认：/give 生效，背包 +"
-          + gained
+          + baseGained
           + " "
           + expected.itemId()
           + "（客户端背包差量核对，服务器已下发；不证明物品来源）";
-    if (dropped >= expected.count())
+    if (baseDropped >= expected.count())
       return "GIVE_DROPPED_ON_GROUND 已确认：掉落 "
           + expected.itemId()
           + "×"
-          + dropped
+          + baseDropped
           + " 在地上（背包满或未入包；不算作已入包，落地10tick后才可拾取；不自动重发）";
-    if (gained > 0)
+    if (baseGained > 0)
       return "GIVE_OK(+"
-          + gained
+          + baseGained
           + ") 已确认：/give 部分生效，背包 +"
-          + gained
+          + baseGained
           + "/"
           + expected.count()
           + " "

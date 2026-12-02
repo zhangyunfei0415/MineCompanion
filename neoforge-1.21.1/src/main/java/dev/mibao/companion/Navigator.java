@@ -1,6 +1,8 @@
 package dev.mibao.companion;
 
+import dev.mibao.companion.neo.nav.client.ChunkNavSnapshotBuilder;
 import dev.mibao.companion.neo.nav.client.NeoNavController;
+import dev.mibao.companion.neo.nav.core.NavGoal;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -16,7 +18,7 @@ public final class Navigator {
   private Vec3 last;
   private BlockPos target, requestedTarget;
   private String error = "";
-  private boolean baritone, exact, topFace, localOnly, interaction, fallbackTargetUsed, baritoneFallbackUsed;
+  private boolean baritone, flightNav, exact, topFace, localOnly, interaction, fallbackTargetUsed, baritoneFallbackUsed;
   private java.util.function.Predicate<BlockPos> allowedCell;
   private GridSearch search;
   private Set<BlockPos> goals = Set.of();
@@ -56,12 +58,13 @@ public final class Navigator {
     }
     return switch (id) {
       case "baritone" -> new BaritoneNavigation();
-      case "neonav" -> new NeoNavController();
+      case "neonav" -> NeoNavController.shared();
       default -> NavigationEngine.NONE;
     };
   }
 
   private final NavigationEngine external = createExternalEngine();
+  private final NeoNavController flightEngine = NeoNavController.shared();
   private NavigationPassage passage = new NavigationPassage();
   private JumpCycle jump = new JumpCycle();
   private ArrivalGate arrival = new ArrivalGate();
@@ -218,6 +221,36 @@ public final class Navigator {
     localOnly = false;
     baritoneFallbackUsed = false;
     return begin(goal, false);
+  }
+
+  private boolean startFlightNav(BlockPos goal, boolean use) {
+    var p = mc().player;
+    var level = mc().level;
+    if (p == null || level == null || !level.hasChunkAt(goal)) return false;
+    if (!ChunkNavSnapshotBuilder.hasFlightCapability(p)) return false;
+    NavGoal navGoal;
+    if (use) {
+      var ig =
+          ChunkNavSnapshotBuilder.buildInteractStandGoal(
+              level, p, goal, NeoItemCompat.blockReach(), true);
+      if (ig.candidates().isEmpty()) return false;
+      navGoal = ig;
+    } else if (exact) {
+      navGoal =
+          stand(goal)
+              ? new NavGoal.GroundedExactBlock(goal.getX(), goal.getY(), goal.getZ())
+              : new NavGoal.ExactBlock(goal.getX(), goal.getY(), goal.getZ());
+    } else {
+      navGoal =
+          stand(goal)
+              ? new NavGoal.GroundedNearBlock(goal.getX(), goal.getY(), goal.getZ(), 1, 0)
+              : new NavGoal.NearBlock(goal.getX(), goal.getY(), goal.getZ(), 1, 0);
+    }
+    if (!flightEngine.startFlight(goal, navGoal)) return false;
+    flightNav = true;
+    baritone = false;
+    last = p.position();
+    return true;
   }
 
   private boolean fallbackToLocal(BlockPos goal) {
@@ -484,7 +517,10 @@ public final class Navigator {
       error = "[TARGET_TOO_FAR] 内置导航目标超过96格，先设置中间点";
       return false;
     }
-    if (isDeepWaterStart(mc().player)) {
+    var player = mc().player;
+    boolean canFly = ChunkNavSnapshotBuilder.hasFlightCapability(player);
+    boolean currentlyFlying = player.getAbilities().flying && !player.onGround();
+    if (!canFly && isDeepWaterStart(player)) {
       if (++waterRecoveries > 2) {
         error = "[WATER_ESCAPE_FAILED] 本次导航两次脱水恢复预算已用完";
         return false;
@@ -493,10 +529,23 @@ public final class Navigator {
       return true;
     }
     BlockPos start = standingCell();
-    if (interaction && !exactStance && grounded() && visible(goal, mc().player.getEyePosition())) {
+    if (interaction
+        && !exactStance
+        && (grounded() || (canFly && player.getAbilities().flying))
+        && visible(goal, player.getEyePosition())) {
       goals = Set.of(start);
-      last = mc().player.position();
+      last = player.position();
       return true;
+    }
+    if (canFly && pickupBox == null && mc().level.hasChunkAt(goal)) {
+      boolean needFlightStart =
+          currentlyFlying
+              || !stand(start)
+              || (!interaction && !stand(goal))
+              || (!localOnly && Math.abs(goal.getY() - player.blockPosition().getY()) >= 3);
+      if (needFlightStart && startFlightNav(goal, interaction)) {
+        return true;
+      }
     }
     if (!stand(start)) {
       error =
@@ -515,7 +564,6 @@ public final class Navigator {
       error = "内置寻路单次限制96格，请设置中间点";
       return false;
     }
-    var player = mc().player;
     tightPickup = false;
     Set<BlockPos> options = new HashSet<>();
     if (pickupBox != null) {
@@ -626,6 +674,9 @@ public final class Navigator {
     }
     goals = Set.copyOf(options);
     if (goals.isEmpty()) {
+      if (canFly && pickupBox == null && startFlightNav(goal, use)) {
+        return true;
+      }
       String why =
           pickupBox != null
               ? "没有可站立且位于拾取范围的候选：请检查上盖、地面高差或碰撞；不自动拆障碍"
@@ -655,6 +706,10 @@ public final class Navigator {
     if (baritone && external.consumeCancelled()) {
       // Baritone was cancelled by pause/takeover/self-defense: re-plan instead of NO_PATH.
       baritone = false;
+      return begin(requestedTarget != null ? requestedTarget : target, interaction) ? 0 : -1;
+    }
+    if (flightNav && flightEngine.consumeCancelled()) {
+      flightNav = false;
       return begin(requestedTarget != null ? requestedTarget : target, interaction) ? 0 : -1;
     }
     if (water != null) {
@@ -695,17 +750,26 @@ public final class Navigator {
                     exact);
     boolean allowClimbableArrival =
         interaction || pickupBox != null || isClimbable(target, !strictWalk);
+    boolean hoverArrival =
+        pickupBox == null
+            && p.getAbilities().flying
+            && ChunkNavSnapshotBuilder.hasFlightCapability(p)
+            && (interaction
+                ? visible(target, p.getEyePosition()) && (!exactStance || atExactStance())
+                : !stand(target));
     boolean safelyStanding =
-        grounded()
-            && ClimbRules.canAcceptClimbableArrival(
-                Store.config.allowClimb && p.onClimbable(),
-                p.onGround(),
-                allowClimbableArrival);
-    if (arrival.step(range, safelyStanding, p.getDeltaMovement().y)) {
+        hoverArrival
+            || (grounded()
+                && ClimbRules.canAcceptClimbableArrival(
+                    Store.config.allowClimb && p.onClimbable(),
+                    p.onGround(),
+                    allowClimbableArrival));
+    if ((!flightNav || !flightEngine.active())
+        && arrival.step(range, safelyStanding, p.getDeltaMovement().y)) {
       stop();
       return 1;
     }
-    if (range && safelyStanding) {
+    if (!flightNav && range && safelyStanding) {
       if (ClimbRules.shouldSneakToStabilizeClimb(
           Store.config.allowClimb && p.onClimbable(),
           p.onGround(),
@@ -738,6 +802,11 @@ public final class Navigator {
             search = createSearch(standingCell());
             return 0;
           }
+        }
+        if (pickupBox == null
+            && ChunkNavSnapshotBuilder.hasFlightCapability(p)
+            && startFlightNav(requestedTarget != null ? requestedTarget : target, interaction)) {
+          return 0;
         }
         String gapNote =
             ladderTopGaps.isEmpty()
@@ -811,11 +880,39 @@ public final class Navigator {
       last = p.position();
       lastDistSqToNext = curDistSq;
     }
-    if (stuck > 40 && !baritone) {
+    if (stuck > 40 && !baritone && !flightNav) {
       if (!replan(standingCell())) return -1;
       return 0;
     }
-    if (stuck > 100 && !baritone) return fail("路线受阻或尚未到达目标高度，请检查地形");
+    if (stuck > 100 && !baritone && !flightNav) return fail("路线受阻或尚未到达目标高度，请检查地形");
+    if (flightNav) {
+      if (!flightEngine.active()) {
+        NeoNavController.Phase fPhase = flightEngine.phase();
+        if (fPhase == NeoNavController.Phase.ARRIVED && range && safelyStanding) {
+          stop();
+          return 1;
+        }
+        if (fPhase == NeoNavController.Phase.ARRIVED && ticks <= 80
+            && startFlightNav(requestedTarget != null ? requestedTarget : target, interaction)) {
+          return 0;
+        }
+        if (fPhase == NeoNavController.Phase.FAILED) {
+          return fail("[FLIGHT_NAV_FAILED] 3D飞行导航失败：" + flightEngine.detail());
+        }
+        if (ticks > 80) {
+          return fail(
+              "[NO_PATH] 3D飞行导航已停止但未到达目标（"
+                  + fPhase
+                  + ":"
+                  + flightEngine.detail()
+                  + "）");
+        }
+      }
+      if (stuck > 160) {
+        return fail("[FLIGHT_NAV_STUCK] 3D飞行连续受阻，请观察前方障碍与目标");
+      }
+      return 0;
+    }
     if (baritone) {
       if ((stuck > 100 || (ticks > 40 && !external.active()))
           && !baritoneFallbackUsed
@@ -1199,6 +1296,8 @@ public final class Navigator {
     probeCache.clear();
     if (baritone) external.stop();
     baritone = false;
+    if (flightNav) flightEngine.stop();
+    flightNav = false;
   }
 
   public static void release() {

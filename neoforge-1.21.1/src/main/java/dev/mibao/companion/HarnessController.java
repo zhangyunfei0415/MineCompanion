@@ -237,7 +237,9 @@ public final class HarnessController {
             summaryExcerpt,
             Store.config.name,
             Store.config.driver,
-            Store.config.mcpPort);
+            Store.config.mcpPort,
+            McpBridge.PLATFORM,
+            McpBridge.serverInstance());
     HarnessWakeupService.shared()
         .triggerOrCoalesceWake(
             Store.config.harnessWakeEndpoint,
@@ -365,7 +367,20 @@ public final class HarnessController {
   public static JsonObject status() {
     cachedScope = scope();
     var o = Actions.observe();
-    o.addProperty("contract_version", 1);
+    o.addProperty("contract_version", McpBridge.CONTRACT_VERSION);
+    o.addProperty("platform", McpBridge.PLATFORM);
+    o.addProperty("nav_engine", NavigationEngine.configured());
+    o.addProperty("server_instance", McpBridge.serverInstance());
+    o.addProperty("scope", cachedScope);
+    o.addProperty("server_scope", Store.scope());
+    o.addProperty(
+        "dimension",
+        mc().level == null ? "disconnected" : mc().level.dimension().location().toString());
+    o.addProperty("epoch", Agent.epoch);
+    o.addProperty("active_backend", "Companion/McpBridge");
+    o.addProperty(
+        "sophisticated_mixin_applied",
+        dev.mibao.companion.neo.receiptmixins.CompatMixinPlugin.sophisticatedApplied());
     o.add("death_recovery", DeathRecovery.observe());
     o.addProperty("death_phase", DeathRecovery.observe().get("phase").getAsString());
     o.addProperty("respawn_policy", DeathRecovery.observe().get("respawn_policy").getAsString());
@@ -450,6 +465,8 @@ public final class HarnessController {
       var o = ok("本地Harness已连接");
       o.addProperty("lease", lease);
       o.addProperty("ttl_seconds", session.ttlSeconds());
+      o.addProperty("platform", McpBridge.PLATFORM);
+      o.addProperty("server_instance", McpBridge.serverInstance());
       o.addProperty("scope", scope());
       o.addProperty("epoch", Agent.epoch);
       event(
@@ -662,7 +679,8 @@ public final class HarnessController {
                     "command_status",
                     "blueprint_list",
                     "blueprint_inspect",
-                    "terraform_preview")
+                    "terraform_preview",
+                    "chest_receipt")
                 .contains(tool)
             && !allowBlueprintControlWhenBusy(tool, args))
           return publicReceipt(session.blocked(id, signature, Agent.epoch, tool,
@@ -754,7 +772,8 @@ public final class HarnessController {
             "command_status",
             "blueprint_list",
             "blueprint_inspect",
-            "terraform_preview")
+            "terraform_preview",
+            "chest_receipt")
         .contains(tool);
   }
 
@@ -810,8 +829,41 @@ public final class HarnessController {
   private static JsonObject readMentions() {
     String sc = scope();
     cachedScope = sc;
+    String instanceId = McpBridge.serverInstance();
     var o = new JsonObject();
-    o.add("mentions", mentionInbox.listActive(sc, System.currentTimeMillis()));
+    o.addProperty("platform", McpBridge.PLATFORM);
+    o.addProperty("scope", sc);
+    o.addProperty("epoch", Agent.epoch);
+    o.addProperty("server_instance", instanceId);
+    JsonArray activeMentions = mentionInbox.listActive(sc, System.currentTimeMillis());
+    o.add("mentions", activeMentions);
+    JsonArray normalizedEvents = new JsonArray();
+    for (var el : activeMentions) {
+      if (!el.isJsonObject()) continue;
+      JsonObject src = el.getAsJsonObject();
+      JsonObject sender =
+          src.has("sender") && src.get("sender").isJsonObject()
+              ? src.getAsJsonObject("sender")
+              : new JsonObject();
+      var ev = new JsonObject();
+      ev.addProperty("mention_id", Agent.str(src, "mention_id", ""));
+      ev.addProperty("scope", sc);
+      ev.addProperty("epoch", Agent.epoch);
+      ev.addProperty("server_instance", instanceId);
+      ev.addProperty("sender_uuid", Agent.str(sender, "uuid", ""));
+      ev.addProperty("sender_name", Agent.str(sender, "name", ""));
+      ev.addProperty("role", Agent.str(sender, "role", "GUEST"));
+      ev.addProperty(
+          "trust", Agent.str(src, "trust", MentionPolicy.IdentityTrust.SESSION_PLAYER_CHAT.name()));
+      ev.addProperty(
+          "signature_verified",
+          src.has("signature_verified") && src.get("signature_verified").getAsBoolean());
+      ev.addProperty("kind", Agent.str(src, "intent_kind", ""));
+      ev.addProperty("state", Agent.str(src, "state", "PENDING"));
+      if (src.has("task_id")) ev.addProperty("task_id", Agent.str(src, "task_id", ""));
+      normalizedEvents.add(ev);
+    }
+    o.add("events", normalizedEvents);
     var active = Store.data.community.active();
     if (active != null) {
       var aObj = new JsonObject();

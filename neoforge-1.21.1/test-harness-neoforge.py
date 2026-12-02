@@ -16,23 +16,97 @@ spec = importlib.util.spec_from_file_location('bridge', HERE / 'harness-wake-bri
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
 
-EVENT = {'mention_id': 'm1', 'trust': 'VERIFIED_PLAYER_CHAT', 'role': 'MEMBER',
-         'scope': 's', 'epoch': 1, 'server_instance': 'run'}
-PAYLOAD = {'platform': 'neoforge-1.21.1', 'event': 'player_mention', 'mention_id': 'm1',
-           'scope': 's', 'epoch': 1, 'server_instance': 'run', 'work_id': 'w1'}
+EVENT = {
+    'mention_id': 'm1',
+    'trust': 'SIGNED_PLAYER_CHAT',
+    'role': 'MEMBER',
+    'scope': 's',
+    'epoch': 1,
+    'server_instance': 'run',
+    'sender_uuid': 'u1',
+    'kind': 'WORK_REQUEST',
+}
+SESSION_EVENT = {
+    'mention_id': 'm2',
+    'trust': 'SESSION_PLAYER_CHAT',
+    'role': 'OWNER',
+    'scope': 's',
+    'epoch': 1,
+    'server_instance': 'run',
+    'sender_uuid': 'u2',
+    'kind': 'WORK_REQUEST',
+}
+GUEST_EVENT = {
+    'mention_id': 'm_guest',
+    'trust': 'SESSION_PLAYER_CHAT',
+    'role': 'GUEST',
+    'scope': 's',
+    'epoch': 1,
+    'server_instance': 'run',
+}
+UNVERIFIED_EVENT = {
+    'mention_id': 'm_sys',
+    'trust': 'UNVERIFIED_SYSTEM_CHAT',
+    'role': 'MEMBER',
+    'scope': 's',
+    'epoch': 1,
+    'server_instance': 'run',
+}
+PAYLOAD = {
+    'platform': 'neoforge-1.21.1',
+    'event': 'player_mention',
+    'mention_id': 'm1',
+    'scope': 's',
+    'epoch': 1,
+    'server_instance': 'run',
+    'work_id': 'w1',
+}
 
 
 class MockHarness(BaseHTTPRequestHandler):
-    def log_message(self, *args): pass
+    recorded_calls = []
+
+    def log_message(self, *args):
+        pass
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         name = req['params']['name']
-        data = ({'server_instance': 'run', 'epoch': 1, 'server_scope': 's', 'dimension': 'd'}
-                if name == 'status' else {'events': [EVENT], 'scope': 's', 'epoch': 1, 'server_instance': 'run'}
-                if name == 'mentions' else {'state': 'returned', 'tool': name})
+        args = req['params'].get('arguments', {})
+        MockHarness.recorded_calls.append((name, args))
+        if name == 'status':
+            data = {
+                'contract_version': 2,
+                'platform': 'neoforge-1.21.1',
+                'server_instance': 'run',
+                'epoch': 1,
+                'server_scope': 's',
+                'dimension': 'minecraft:overworld',
+            }
+        elif name == 'connect':
+            data = {
+                'lease': 'lease-1',
+                'ttl_seconds': 3600,
+                'platform': 'neoforge-1.21.1',
+                'server_instance': 'run',
+                'scope': 's|minecraft:overworld',
+                'epoch': 1,
+            }
+        elif name == 'mentions':
+            data = {
+                'platform': 'neoforge-1.21.1',
+                'events': [EVENT, SESSION_EVENT, GUEST_EVENT, UNVERIFIED_EVENT],
+                'scope': 's',
+                'epoch': 1,
+                'server_instance': 'run',
+            }
+        else:
+            data = {'state': 'returned', 'tool': name, 'args': args}
         raw = json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': {'content': [{'text': json.dumps(data)}]}}).encode()
-        self.send_response(200); self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
 
 class HarnessTest(unittest.TestCase):
@@ -42,53 +116,128 @@ class HarnessTest(unittest.TestCase):
         cls.server = ThreadingHTTPServer(('127.0.0.1', 0), MockHarness)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.connection = Path(cls.tmp.name) / 'harness-connection.json'
-        cls.connection.write_text(json.dumps({'url': f'http://127.0.0.1:{cls.server.server_port}/mcp',
-                                              'token': 'local', 'platform': bridge.neo.PLATFORM,
-                                              'server_instance': 'run'}), encoding='utf-8')
+        cls.connection.write_text(
+            json.dumps(
+                {
+                    'url': f'http://127.0.0.1:{cls.server.server_port}/mcp',
+                    'token': 'local',
+                    'version': '0.9.1rc2',
+                    'build': 'atm10-0.9.1rc2-neonav-01',
+                    'platform': bridge.neo.PLATFORM,
+                    'nav_engine': 'neonav',
+                    'server_instance': 'run',
+                    'contract_version': 2,
+                }
+            ),
+            encoding='utf-8',
+        )
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown(); cls.server.server_close(); cls.tmp.cleanup()
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        MockHarness.recorded_calls.clear()
 
     def test_client_status(self):
-        result = subprocess.run([sys.executable, '-X', 'utf8', str(HERE / 'harness-neoforge.py'),
-                                 '--connection', str(self.connection), 'status', '--json'],
-                                capture_output=True, text=True, encoding='utf-8')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['server_instance'], 'run')
+        result = subprocess.run(
+            [sys.executable, '-X', 'utf8', str(HERE / 'harness-neoforge.py'),
+             '--connection', str(self.connection), 'status', '--json'],
+            capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        body = json.loads(result.stdout)
+        self.assertEqual(body['server_instance'], 'run')
+        self.assertEqual(body['platform'], 'neoforge-1.21.1')
+
+    def test_rejects_missing_platform_or_instance(self):
+        bad_conn = Path(self.tmp.name) / 'bad-connection.json'
+        bad_conn.write_text(
+            json.dumps({'url': f'http://127.0.0.1:{self.server.server_port}/mcp', 'token': 'local'}),
+            encoding='utf-8',
+        )
+        result = subprocess.run(
+            [sys.executable, '-X', 'utf8', str(HERE / 'harness-neoforge.py'),
+             '--connection', str(bad_conn), 'status'],
+            capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)['error'], 'ValueError')
+
+    def test_top_level_mcp_commands_route_directly(self):
+        for name in ('mentions', 'work_journal', 'claim_work', 'complete_mention_task'):
+            with self.subTest(name=name):
+                MockHarness.recorded_calls.clear()
+                args_json = '{"work_id":"w1"}' if name == 'claim_work' else '{}'
+                result = subprocess.run(
+                    [sys.executable, '-X', 'utf8', str(HERE / 'harness-neoforge.py'),
+                     '--connection', str(self.connection), name, '--args', args_json],
+                    capture_output=True, text=True, encoding='utf-8',
+                )
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                called_names = [call[0] for call in MockHarness.recorded_calls]
+                self.assertIn(name, called_names)
+                self.assertNotIn('action', called_names)
 
     def test_game_tool_commands_use_action_envelope(self):
-        for name in ('work_journal', 'claim_work', 'complete_mention_task', 'chest_receipt',
-                     'open_nearby_storage', 'close_storage'):
+        for name in ('chest_receipt', 'open_nearby_storage', 'close_storage',
+                     'open_container', 'inspect_gui', 'close_screen'):
             with self.subTest(name=name):
-                result = subprocess.run([sys.executable, '-X', 'utf8', str(HERE / 'harness-neoforge.py'),
-                                         '--connection', str(self.connection), name, '--args', '{}'],
-                                        capture_output=True, text=True, encoding='utf-8')
-                self.assertEqual(result.returncode, 0, result.stderr)
+                result = subprocess.run(
+                    [sys.executable, '-X', 'utf8', str(HERE / 'harness-neoforge.py'),
+                     '--connection', str(self.connection), name, '--args', '{}'],
+                    capture_output=True, text=True, encoding='utf-8',
+                )
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 self.assertEqual(json.loads(result.stdout)['tool'], 'action')
 
-    def test_bridge_http_probe_and_duplicate(self):
+    def test_bridge_http_probe_duplicate_and_security_gates(self):
         state = bridge.Bridge(self.connection, 'secret')
         server = bridge.start_server(0, state)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+
         def post(path, payload, token='secret'):
-            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/{path}',
-                data=json.dumps(payload).encode(), headers={'Authorization': 'Bearer ' + token})
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{server.server_port}/{path}',
+                data=json.dumps(payload).encode(),
+                headers={'Authorization': 'Bearer ' + token},
+            )
             return json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req))
+
         try:
             self.assertEqual(post('probe', {})['model_calls'], 0)
             self.assertFalse(post('wake', PAYLOAD)['duplicate'])
             self.assertTrue(post('wake', PAYLOAD)['duplicate'])
-            with self.assertRaises(urllib.error.HTTPError) as error: post('wake', PAYLOAD, 'bad')
-            error.exception.close()
+            # SESSION_PLAYER_CHAT (e.g. NoChatReports server) from authorized OWNER succeeds
+            session_payload = dict(PAYLOAD, mention_id='m2', work_id='w2')
+            self.assertFalse(post('wake', session_payload)['duplicate'])
+            # Reject cross-world scope, stale instance, GUEST, UNVERIFIED_SYSTEM_CHAT, bad token
+            for bad_payload in (
+                dict(PAYLOAD, scope='other'),
+                dict(PAYLOAD, epoch=999),
+                dict(PAYLOAD, server_instance='old-run'),
+                dict(PAYLOAD, mention_id='m_guest'),
+                dict(PAYLOAD, mention_id='m_sys'),
+            ):
+                with self.assertRaises(urllib.error.HTTPError) as err:
+                    post('wake', bad_payload)
+                err.exception.close()
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                post('wake', PAYLOAD, 'bad')
+            err.exception.close()
         finally:
-            server.shutdown(); server.server_close()
+            server.shutdown()
+            server.server_close()
 
     def test_failed_spawn_does_not_poison_ids(self):
         state = bridge.Bridge(self.connection, 'secret', 'codex', 'missing')
         with patch.object(bridge.subprocess, 'Popen', side_effect=OSError):
-            with self.assertRaises(OSError): state.wake(PAYLOAD)
-        self.assertFalse(state.seen_work_ids); self.assertFalse(state.seen_mention_ids)
+            with self.assertRaises(OSError):
+                state.wake(PAYLOAD)
+        self.assertFalse(state.seen_work_ids)
+        self.assertFalse(state.seen_mention_ids)
         with patch.object(bridge.subprocess, 'Popen'):
             self.assertFalse(state.wake(PAYLOAD)['duplicate'])
 

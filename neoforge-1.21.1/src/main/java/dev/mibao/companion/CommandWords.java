@@ -84,10 +84,14 @@ final class CommandWords {
    * does not apply there.
    */
   static boolean selectorInNbt(String command) {
-    // Everything from the first '{' is treated as NBT: braces inside quoted strings cannot be used
-    // to close the section early and hide a selector after it.
-    int start = command.indexOf('{');
-    return start >= 0 && NBT_SELECTOR.matcher(command.substring(start)).find();
+    if (command == null || command.isBlank()) return false;
+    int brace = command.indexOf('{');
+    if (brace >= 0 && NBT_SELECTOR.matcher(command.substring(brace)).find()) return true;
+    int firstSpace = command.indexOf(' ');
+    if (firstSpace < 0) return false;
+    int secondSpace = command.indexOf(' ', firstSpace + 1);
+    int scanFrom = secondSpace >= 0 ? command.indexOf('[', secondSpace) : command.indexOf('[', firstSpace);
+    return scanFrom >= 0 && NBT_SELECTOR.matcher(command.substring(scanFrom)).find();
   }
 
   private CommandWords() {}

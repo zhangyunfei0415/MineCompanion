@@ -25,6 +25,7 @@ public final class ClientEvidence {
     InventoryMemory.reset();
     MachineObservation.reset();
     GuiContext.invalidate();
+    dev.mibao.companion.neo.receipt.ChestEvidence.invalidate();
   }
 
   public static boolean attached() {
@@ -44,33 +45,10 @@ public final class ClientEvidence {
             NAME,
             new ReceiptTap(
                 msg -> {
-                  // Copy packet stacks before vanilla can reuse them. No world or menu reads on
-                  // Netty.
+                  // Vanilla container packets are emitted solely by ContainerPacketsMixin after vanilla
+                  // applies them on the client thread. Copy entity/world evidence off Netty safely.
                   Runnable receipt = null;
-                  if (msg instanceof ClientboundContainerSetContentPacket p) {
-                    var stacks = p.getItems().stream().map(s -> s.copy()).toList();
-                    var cursor = p.getCarriedItem().copy();
-                    receipt =
-                        () -> {
-                          MenuContext.content(p.getContainerId(), p.getStateId(), stacks, cursor);
-                          PlayerEvidence.content(p.getContainerId(), stacks);
-                          if (p.getContainerId()
-                              == Minecraft.getInstance().player.containerMenu.containerId)
-                            PlayerEvidence.cursor(cursor);
-                          InventoryEvidence.content(p.getContainerId(), stacks, cursor);
-                        };
-                  } else if (msg instanceof ClientboundContainerSetSlotPacket p) {
-                    var stack = p.getItem().copy();
-                    receipt =
-                        () -> {
-                          MenuContext.slot(p.getContainerId(), p.getStateId(), p.getSlot(), stack);
-                          PlayerEvidence.slot(p.getContainerId(), p.getSlot(), stack);
-                          InventoryEvidence.slot(p.getContainerId(), p.getSlot(), stack);
-                        };
-                  } else if (msg instanceof ClientboundContainerSetDataPacket p) {
-                    int cid = p.getContainerId(), id = p.getId(), val = p.getValue();
-                    receipt = () -> MenuContext.data(cid, id, val);
-                  } else if (msg instanceof ClientboundAddEntityPacket p) {
+                  if (msg instanceof ClientboundAddEntityPacket p) {
                     receipt =
                         () -> {
                           EntitySpawnEvidence.record(p);

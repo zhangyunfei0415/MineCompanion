@@ -149,6 +149,10 @@ public final class BaritoneNavigation implements NavigationEngine {
       java.util.List<net.minecraft.world.level.block.Block> blocks,
       boolean terrain,
       int durability) {
+    if (!"baritone".equals(NavigationEngine.configured()) || !available()) {
+      diagnostic = "disabled_by_navEngine";
+      return false;
+    }
     try {
       Object settings = acquire();
       Api a = api();

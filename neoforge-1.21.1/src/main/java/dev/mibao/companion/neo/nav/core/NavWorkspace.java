@@ -7,6 +7,8 @@ import java.util.Arrays;
  * indexed binary min-heap, generation-counter reset, and multi-weight {@code bestSoFar} tracking.
  */
 public final class NavWorkspace {
+  public static final byte MODE_GROUND = 0;
+  public static final byte MODE_FLYING = 1;
   public static final double[] WEIGHTS = {1.0, 1.5, 3.0};
   public static final double MIN_PROGRESS_DIST_SQ = 25.0;
 
@@ -14,12 +16,14 @@ public final class NavWorkspace {
   private static final int INITIAL_HASH_CAP = 8192;
 
   private long[] hashKeys = new long[INITIAL_HASH_CAP];
+  private byte[] hashModes = new byte[INITIAL_HASH_CAP];
   private int[] hashNodeIds = new int[INITIAL_HASH_CAP];
   private int[] hashGens = new int[INITIAL_HASH_CAP];
   private int hashMask = INITIAL_HASH_CAP - 1;
   private int generation = 1;
 
   private long[] nodeKeys = new long[INITIAL_NODE_CAP];
+  private byte[] nodeModes = new byte[INITIAL_NODE_CAP];
   private double[] gScore = new double[INITIAL_NODE_CAP];
   private double[] hScore = new double[INITIAL_NODE_CAP];
   private double[] fScore = new double[INITIAL_NODE_CAP];
@@ -57,9 +61,13 @@ public final class NavWorkspace {
   }
 
   public int findNode(long key) {
-    int slot = mixKey(key) & hashMask;
+    return findNode(key, MODE_GROUND);
+  }
+
+  public int findNode(long key, byte mode) {
+    int slot = mixKey(key, mode) & hashMask;
     while (hashGens[slot] == generation) {
-      if (hashKeys[slot] == key) {
+      if (hashKeys[slot] == key && hashModes[slot] == mode) {
         return hashNodeIds[slot];
       }
       slot = (slot + 1) & hashMask;
@@ -68,16 +76,20 @@ public final class NavWorkspace {
   }
 
   public int getOrCreateNode(long key, double h) {
-    int slot = mixKey(key) & hashMask;
+    return getOrCreateNode(key, MODE_GROUND, h);
+  }
+
+  public int getOrCreateNode(long key, byte mode, double h) {
+    int slot = mixKey(key, mode) & hashMask;
     while (hashGens[slot] == generation) {
-      if (hashKeys[slot] == key) {
+      if (hashKeys[slot] == key && hashModes[slot] == mode) {
         return hashNodeIds[slot];
       }
       slot = (slot + 1) & hashMask;
     }
     if ((nodeCount + 1) * 2 >= hashKeys.length) {
       rehash();
-      slot = mixKey(key) & hashMask;
+      slot = mixKey(key, mode) & hashMask;
       while (hashGens[slot] == generation) {
         slot = (slot + 1) & hashMask;
       }
@@ -86,10 +98,12 @@ public final class NavWorkspace {
     ensureNodeCapacity(nodeCount);
 
     hashKeys[slot] = key;
+    hashModes[slot] = mode;
     hashNodeIds[slot] = id;
     hashGens[slot] = generation;
 
     nodeKeys[id] = key;
+    nodeModes[id] = mode;
     gScore[id] = Double.POSITIVE_INFINITY;
     hScore[id] = h;
     fScore[id] = Double.POSITIVE_INFINITY;
@@ -145,6 +159,10 @@ public final class NavWorkspace {
 
   public long nodeKey(int nodeId) {
     return nodeKeys[nodeId];
+  }
+
+  public byte nodeMode(int nodeId) {
+    return nodeModes[nodeId];
   }
 
   public double g(int nodeId) {
@@ -276,6 +294,7 @@ public final class NavWorkspace {
     }
     int newCap = nodeKeys.length * 2;
     nodeKeys = Arrays.copyOf(nodeKeys, newCap);
+    nodeModes = Arrays.copyOf(nodeModes, newCap);
     gScore = Arrays.copyOf(gScore, newCap);
     hScore = Arrays.copyOf(hScore, newCap);
     fScore = Arrays.copyOf(fScore, newCap);
@@ -289,30 +308,34 @@ public final class NavWorkspace {
     int newCap = hashKeys.length * 2;
     int newMask = newCap - 1;
     long[] newKeys = new long[newCap];
+    byte[] newModes = new byte[newCap];
     int[] newIds = new int[newCap];
     int[] newGens = new int[newCap];
 
     for (int i = 0; i < hashKeys.length; i++) {
       if (hashGens[i] == generation) {
         long k = hashKeys[i];
-        int slot = mixKey(k) & newMask;
+        byte m = hashModes[i];
+        int slot = mixKey(k, m) & newMask;
         while (newGens[slot] == generation) {
           slot = (slot + 1) & newMask;
         }
         newKeys[slot] = k;
+        newModes[slot] = m;
         newIds[slot] = hashNodeIds[i];
         newGens[slot] = generation;
       }
     }
 
     hashKeys = newKeys;
+    hashModes = newModes;
     hashNodeIds = newIds;
     hashGens = newGens;
     hashMask = newMask;
   }
 
-  private static int mixKey(long key) {
-    long h = key * 0x9E3779B97F4A7C15L;
+  private static int mixKey(long key, byte mode) {
+    long h = (key ^ ((long) mode * 0xBF58476D1CE4E5B9L)) * 0x9E3779B97F4A7C15L;
     h ^= (h >>> 32);
     return (int) (h ^ (h >>> 16));
   }

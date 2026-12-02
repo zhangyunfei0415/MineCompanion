@@ -9,8 +9,8 @@ if (!(navEngine in ['baritone', 'neonav'])) {
 }
 
 group = 'dev.mibao.companion'
-version = '0.9.1rc1'
-def buildId = "atm10-0.9.1rc1-${navEngine}-01"
+version = '0.9.1rc2'
+def buildId = "atm10-0.9.1rc2-${navEngine}-01"
 def buildValues = [modVersion: project.version.toString(), buildId: buildId, navEngine: navEngine]
 base.archivesName = "logistics-companion-neoforge-1.21.1-${navEngine}"
 
@@ -33,6 +33,7 @@ repositories { mavenCentral() }
 
 dependencies {
     compileOnly files('.build-deps/jei-1.21.1-neoforge-19.70.0.469.jar')
+    testImplementation files('.build-deps/jei-1.21.1-neoforge-19.70.0.469.jar')
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

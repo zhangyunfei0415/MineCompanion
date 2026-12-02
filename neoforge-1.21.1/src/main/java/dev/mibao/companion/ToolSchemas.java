@@ -772,6 +772,21 @@ public final class ToolSchemas {
     schema(out, "use_block", "寻找可见站位并右键目标，检查菜单或方块状态变化", "object:s,place:s,x:i,y:i,z:i");
     schema(
         out,
+        "open_nearby_storage",
+        "空手打开触及范围内最近且可见的原版箱子或木桶（只发一次，等待服务端内容同步）",
+        "");
+    schema(
+        out,
+        "chest_receipt",
+        "只读查询当前原版箱子/木桶菜单已核实的服务端同步槽位与物品指纹",
+        "");
+    schema(
+        out,
+        "close_storage",
+        "在鼠标空手且原版容器内容已同步后关闭当前打开的原版储物界面",
+        "");
+    schema(
+        out,
         "click_slot",
         "用最新inspect_menu的menu_id/menu_state_id/view_id点击已观察槽位（inspect_gui的gui_view同源亦可）；一次观察只允许一次点击，内容改变/编号过期即拒绝。autoStow=true时若鼠标持有物品，先自动收回空/可合并的玩家槽再点击，回执注明。type=PICKUP或QUICK_MOVE",
         "slot:i!,menu_id:i!,menu_state_id:i!,view_id:i!,button:i,type:s,autoStow:b");

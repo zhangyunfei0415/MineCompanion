@@ -28,21 +28,28 @@ public final class NeoItemCompat {
     return stack != null && !stack.isEmpty() && !stack.getComponentsPatch().isEmpty();
   }
 
+  public static Optional<RegistryAccess> liveRegistryAccess() {
+    var mc = Minecraft.getInstance();
+    if (mc != null && mc.level != null) {
+      return Optional.of(mc.level.registryAccess());
+    }
+    return Optional.empty();
+  }
+
+  public static Optional<CompoundTag> encodePatchStrict(ItemStack stack) {
+    return encodePatchStrict(stack, liveRegistryAccess().orElse(null));
+  }
+
+  public static Optional<CompoundTag> encodePatchStrict(
+      ItemStack stack, net.minecraft.core.HolderLookup.Provider registries) {
+    if (stack == null || stack.isEmpty()) return Optional.of(new CompoundTag());
+    if (!hasTag(stack)) return Optional.of(new CompoundTag());
+    return ItemIdentity.encodedPatch(stack, registries, false);
+  }
+
   public static CompoundTag tagOf(ItemStack stack) {
     if (!hasTag(stack)) return null;
-    RegistryAccess registries = registryAccess();
-    var ops = registries.createSerializationContext(NbtOps.INSTANCE);
-    Optional<Tag> encoded = DataComponentPatch.CODEC.encodeStart(ops, stack.getComponentsPatch()).result();
-    if (encoded.isPresent() && encoded.get() instanceof CompoundTag compound) {
-      return compound;
-    }
-    CustomData custom = stack.get(DataComponents.CUSTOM_DATA);
-    if (custom != null && !custom.isEmpty()) {
-      return custom.copyTag();
-    }
-    var fallback = new CompoundTag();
-    fallback.putString("_components", stack.getComponentsPatch().toString());
-    return fallback;
+    return encodePatchStrict(stack).orElse(null);
   }
 
   public static String tagString(ItemStack stack, int maxLen) {

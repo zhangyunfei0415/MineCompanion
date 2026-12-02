@@ -31,6 +31,8 @@ final class BrewJob extends Actions.Job {
   private ItemStack expectedCursor;
   private boolean opening, prepared, fuelNeeded;
   private int stage, wait, received, beforeOutput;
+  private ItemStack verifiedOutputSample = ItemStack.EMPTY;
+  private int[] beforeSlotCounts = new int[0];
 
   BrewJob(JsonObject args, Consumer<String> done) {
     super(done);
@@ -139,7 +141,17 @@ final class BrewJob extends Actions.Job {
       case 3 -> {
         if (!readyPotions(recipe.result())) return;
         beforeOutput = inventoryPotions(recipe.result());
-        for (int i = 0; i < count; i++) clicks.add(new Click(i, 0, ClickType.QUICK_MOVE));
+        beforeSlotCounts = new int[menu.slots.size()];
+        for (int i = 5; i < menu.slots.size(); i++) {
+          ItemStack st = menu.getSlot(i).getItem();
+          if (potion(st, recipe.result())) beforeSlotCounts[i] = st.getCount();
+        }
+        verifiedOutputSample = ItemStack.EMPTY;
+        for (int i = 0; i < count; i++) {
+          ItemStack standStack = menu.getSlot(i).getItem();
+          if (!standStack.isEmpty()) verifiedOutputSample = standStack.copy();
+          clicks.add(new Click(i, 0, ClickType.QUICK_MOVE));
+        }
         stage++;
       }
       case 4 -> {
@@ -147,6 +159,13 @@ final class BrewJob extends Actions.Job {
         if (received != count || menu.slots.subList(0, count).stream().anyMatch(s -> s.hasItem())) {
           finishResult("NO_CAPACITY", "取出数量不齐，请核对酿造台与背包空间");
           return;
+        }
+        for (int i = 5; i < menu.slots.size(); i++) {
+          ItemStack st = menu.getSlot(i).getItem();
+          if (potion(st, recipe.result()) && i < beforeSlotCounts.length && st.getCount() > beforeSlotCounts[i]) {
+            verifiedOutputSample = st.copy();
+            break;
+          }
         }
         if (InventorySession.canClose()) mc.player.closeContainer();
         finishResult("NONE", "实际药水已入包");
@@ -229,9 +248,8 @@ final class BrewJob extends Actions.Job {
       out.addProperty("screen", screenNow == null ? "world" : screenNow.getClass().getName());
       out.addProperty("suggested_tool", "inspect_gui");
     }
-    if (received > 0)
-      out.addProperty("item_fingerprint", WorldSense.fingerprint(
-          PotionContents.createItemStack(Items.POTION, recipe.result())));
+    if (received > 0 && !verifiedOutputSample.isEmpty())
+      out.addProperty("item_fingerprint", WorldSense.fingerprint(verifiedOutputSample));
     finish(out.toString());
   }
 }
