@@ -2,6 +2,10 @@
 
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
 
+## 0.9.1rc3 · 2026-12-04
+
+- 面向 NeoForge 1.21.1 和 ATM10 8.6。Neon 团队实施 RC3 基础修复，Codex 审阅并补齐受击自保、Ultimine 键位与 HUD 自由布局。两版均通过 139 项平台测试、778 项共享测试和 7 项 Python Harness 测试。详见 [0.9.1rc3 发布说明](docs/releases/RELEASE-0.9.1rc3-20261204.md)。
+
 ## 0.9.0 · 2026-12-01
 
 - 构建标识：`release-0.9.0-20261201-01`（`logistics-companion-0.9.0.jar`，尺寸 `17,227,253` 字节，SHA-256 `82DAA1518DB389E5D7CFCDAD0F297335E7B2D9D0745898F2773FFA0534E7C30A`；源码包 `logistics-companion-0.9.0-sources.jar`，尺寸 `15,035,673` 字节，SHA-256 `07F01ACA1EEC62E7BB7499CDA37E236329722C126853DE8BB3123B63D6A74D91`）。

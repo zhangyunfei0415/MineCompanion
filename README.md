@@ -2,9 +2,9 @@
 
 **让 AI 在 Minecraft 里像另一位玩家一样，和你一起生存。**
 
-MineCompanion 提供 **Minecraft Java 1.20.1 · Forge 47.4.x · Java 17** 正式版（`0.9.0`）以及 **Minecraft Java 1.21.1 · NeoForge 21.1.266 · Java 21** 预览版（`0.9.1rc2`，面向 ATM10 8.6 试玩，[`neoforge-1.21.1` 分支](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1)），均为纯客户端模组。AI 操作安装模组的客户端账号，可以陪你探索，也能接手采矿、熔炼、补给、基地驻守与挂机生产。双人陪玩时，让主号和伙伴账号进入同一个世界，并支持同目录双开零串台与伴侣状态/地图实时联动。
+MineCompanion 提供 **Minecraft Java 1.20.1 · Forge 47.4.x · Java 17** 正式版（`0.9.0`）以及 **Minecraft Java 1.21.1 · NeoForge 21.1.266 · Java 21** 预览版（`0.9.1rc3`，面向 ATM10 8.6 试玩，[`neoforge-1.21.1` 分支](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1)），均为纯客户端模组。AI 操作安装模组的客户端账号，可以陪你探索，也能接手采矿、熔炼、补给、基地驻守与挂机生产。双人陪玩时，让主号和伙伴账号进入同一个世界，并支持同目录双开零串台与伴侣状态/地图实时联动。
 
-[下载 0.9.0 正式版（1.20.1 Forge）](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) · [下载 0.9.1rc2 预览版（1.21.1 NeoForge）](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc2) · [游戏水平评估](#当前-ai-伙伴实际游戏水平评估) · [快速开始](#快速开始) · [Harness 接入](#接入外部-harness) · [版本与贡献](VERSION-HISTORY.md) · [发布档案](docs/releases/README.md) · [English](#english)
+[下载 0.9.0 正式版（1.20.1 Forge）](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) · [下载 0.9.1rc3 预览版（1.21.1 NeoForge）](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc3) · [游戏水平评估](#当前-ai-伙伴实际游戏水平评估) · [快速开始](#快速开始) · [Harness 接入](#接入外部-harness) · [版本与贡献](VERSION-HISTORY.md) · [发布档案](docs/releases/README.md) · [English](#english)
 
 ## 它能帮你做什么
 
@@ -52,14 +52,14 @@ MineCompanion 提供 **Minecraft Java 1.20.1 · Forge 47.4.x · Java 17** 正式
 - **大模型决定“脑力上限”，本模组提供“手脚、感官与护栏”**：
   - **接轻量 / 小参数模型**：适合跟随陪玩、单步采集整理、按固定模板/已有技能干活；面对复杂多步工业链容易绕远或卡住。
   - **接主流旗舰模型**（如 DeepSeek / Claude / GPT / Gemini）：可稳定完成多步后勤规划、整合包配方拆解、多人 `@` 改单与跨驱动交接，达到上表的主力预期水平。
-  - **接外部 Agent / 本地 Harness**（Claude Code / Codex / OpenClaw 等）：可发挥外部长程编程与规划能力，把 Minecraft 当成真实沙盒环境开展长链建造或自动化实验（`1.20.1` 正式版可即插即用；`1.21.1` 外部 Harness 契约将在 `0.9.1rc2` 对齐）。
+  - **接外部 Agent / 本地 Harness**（Claude Code / Codex / OpenClaw 等）：可发挥外部长程编程与规划能力，把 Minecraft 当成真实沙盒环境开展长链建造或自动化实验（`1.20.1` 正式版可即插即用；`1.21.1` 支持 Harness v2 发现、接单与主动唤醒）。
 
 ### 3. 版本选择建议
 
 | 版本 | 适用游戏环境 | 当前成熟度 | 推荐给谁 |
 | --- | --- | --- | --- |
 | **[0.9.0 正式版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0)** | **Minecraft 1.20.1 · Forge 47.4.x** | 正式版（184 套件 / 1003 测试通过） | 想稳定用于长期生存、多人陪玩或完整外部 Harness 联动的玩家（**主力推荐**） |
-| **[0.9.1rc1 预览版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc1)** | **Minecraft 1.21.1 · NeoForge 21.1.266 · ATM10 8.6** | 预览版（双引擎各 88 平台 + 778 共享测试通过） | 想在 **1.21.1 / ATM10 8.6 独立隔离存档** 抢先体验 `NeoNavigator` / `Baritone 1.11.3` 双引擎并帮忙测 Bug 的玩家（暂不建议无人值守或直接上正式服） |
+| **[0.9.1rc3 预览版](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc3)** | **Minecraft 1.21.1 · NeoForge 21.1.266 · ATM10 8.6** | 预览版，双引擎各 139 平台 + 778 共享测试 | 想试玩内置 API 模式、作业中受击自保及 HUD 布局的玩家 |
 
 ## 快速开始
 
@@ -104,10 +104,10 @@ Linux 或 macOS 可运行 `bash gradlew build`。产物在 `build/libs`。离线
 
 ## English
 
-MineCompanion is a client-side AI player companion for **Minecraft Java 1.20.1 Forge** (`0.9.0` stable) and **Minecraft Java 1.21.1 NeoForge** (`0.9.1rc2` ATM10 8.6 pre-release preview on the [`neoforge-1.21.1`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1) branch).
+MineCompanion is a client-side AI player companion for **Minecraft Java 1.20.1 Forge** (`0.9.0` stable) and **Minecraft Java 1.21.1 NeoForge** (`0.9.1rc3` ATM10 8.6 pre-release preview on the [`neoforge-1.21.1`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1) branch).
 
 **Agent Gameplay Level Assessment**: With a capable LLM or external agent attached, MineCompanion acts as a dependable survival & base-logistics teammate rather than a blind screenshot macro or PvP bot. It reliably handles **~85%–90%** of routine survival, mining, smelting, chest organization, and delivery chores, **~85%** of multiplayer `@` triage and cross-driver order handoffs, **~75%–80%** of preset terraforming and `.litematic`/`.nbt` blueprint construction (with 500-step rollback), **~65%–75%** of supported mod GUI workflows (JEI, AE2, Refined Storage, Sophisticated Storage/Backpacks, Farmer's Delight, FTB Quests), and **~75%–85%** of navigation/3D flying follow, while leaving free-form aesthetic architecture and intense boss/PvP combat (**~25%–35%**) under human lead. Structured world/inventory snapshots, server-synced receipt verification, reusable `.mcskill.json` skill bundles, and the **F9** instant kill-switch keep agent actions grounded and safe.
 
 - **Stable (`1.20.1 Forge`)**: [Download 0.9.0](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) — 184 test suites / 1003 JUnit tests + 28 & 5 Python integration tests passing.
-- **Preview (`1.21.1 NeoForge · ATM10 8.6`)**: [Download 0.9.1rc2 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc2) — Dual navigation editions (`neonav` clean-room 3D navigator without Baritone Jar-in-Jar, or `baritone` 1.11.3 Jar-in-Jar), each passing 103 platform tests + 778 shared core tests + 6/6 Python harness checks, and live-verified on ATM10 8.6 (Harness v2 handshake, vanilla + Sophisticated chest receipts, JEI precheck, creative/modded 3D flight).
+- **Preview (`1.21.1 NeoForge · ATM10 8.6`)**: [Download 0.9.1rc3 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc3) — Dual navigation editions (`neonav` clean-room 3D navigator without Baritone Jar-in-Jar, or `baritone` 1.11.3 Jar-in-Jar), each passing 139 platform tests and 778 shared-core tests. RC3 improves built-in API task handoff, local defense, mod key handling, and HUD placement. The latest multiplayer gameplay changes await in-game verification.
 - [Version history and credits](VERSION-HISTORY.md)
