@@ -4,6 +4,9 @@
 // in the legacy project. CompanionJournal and ModelProfileStore depend on Store.
 // This suite verifies reusable logic and fixtures. It does not exercise the NeoForge adapters.
 def legacy = file('../companion-mod')
+if (!new File(legacy, 'src/main/java').isDirectory()) {
+    legacy = file('..')
+}
 def legacyMain = new File(legacy, 'src/main/java')
 def legacyTest = new File(legacy, 'src/test/java')
 def companionPackage = 'dev/mibao/companion'

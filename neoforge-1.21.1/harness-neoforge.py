@@ -13,7 +13,10 @@ from urllib.parse import urlsplit
 
 PLATFORM = "neoforge-1.21.1"
 DEFAULT_INSTANCE = Path(r"D:\123\.minecraft\versions\All the Mods 10")
-FORGE_CLIENT = Path(__file__).resolve().parents[1] / "companion-mod" / "harness-client.py"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FORGE_CLIENT = REPO_ROOT / "companion-mod" / "harness-client.py"
+if not FORGE_CLIENT.is_file():
+    FORGE_CLIENT = REPO_ROOT / "harness-client.py"
 
 READONLY_MCP_TOOLS = frozenset(
     {
