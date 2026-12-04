@@ -210,18 +210,66 @@ def wake_handler(module, connection, token, host, port):
     return Handler
 
 
+def _contract_version(data, default=0):
+    if not isinstance(data, dict):
+        return default
+    raw = data.get("contract_version")
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _has_wake_config(cfg):
+    return (
+        isinstance(cfg, dict)
+        and isinstance(cfg.get("wake_url"), str)
+        and bool(cfg["wake_url"].strip())
+        and isinstance(cfg.get("wake_token"), str)
+        and bool(cfg["wake_token"].strip())
+    )
+
+
 def _load_wake_config(connection):
-    neo_path = connection.with_name("harness-neo.json")
-    if neo_path.is_file():
-        return json.loads(neo_path.read_text(encoding="utf-8"))
-    settings_path = connection.with_name("settings.json")
-    if settings_path.is_file():
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
-        return {
-            "wake_url": settings.get("harnessWakeEndpoint", ""),
-            "wake_token": settings.get("harnessWakeToken", ""),
+    connection_path = Path(connection)
+    conn_version = 0
+    if connection_path.is_file():
+        conn_version = _contract_version(json.loads(connection_path.read_text(encoding="utf-8")), 0)
+
+    neo_path = connection_path.with_name("harness-neo.json")
+    neo_cfg = json.loads(neo_path.read_text(encoding="utf-8")) if neo_path.is_file() else None
+
+    settings_path = connection_path.with_name("settings.json")
+    settings_raw = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else None
+    settings_cfg = None
+    if isinstance(settings_raw, dict):
+        settings_cfg = {
+            "wake_url": settings_raw.get("harnessWakeEndpoint", ""),
+            "wake_token": settings_raw.get("harnessWakeToken", ""),
         }
-    raise FileNotFoundError("Missing harness-neo.json and settings.json")
+        if "contract_version" in settings_raw:
+            settings_cfg["contract_version"] = settings_raw["contract_version"]
+
+    if neo_cfg is None and settings_cfg is None:
+        raise FileNotFoundError("Missing harness-neo.json and settings.json")
+    if neo_cfg is None:
+        return settings_cfg
+    if settings_cfg is None:
+        return neo_cfg
+
+    if _has_wake_config(settings_cfg) and not _has_wake_config(neo_cfg):
+        return settings_cfg
+    if _has_wake_config(neo_cfg) and not _has_wake_config(settings_cfg):
+        return neo_cfg
+
+    neo_ver = _contract_version(neo_cfg, 1)
+    # Active settings.json targets the live mod contract unless explicitly tagged otherwise.
+    settings_ver = _contract_version(settings_raw, conn_version if conn_version > 0 else 2)
+    neo_rank = (neo_ver >= conn_version, neo_ver, 0)
+    settings_rank = (settings_ver >= conn_version, settings_ver, 1)
+    return settings_cfg if settings_rank >= neo_rank else neo_cfg
 
 
 def wake_bridge(module, connection):

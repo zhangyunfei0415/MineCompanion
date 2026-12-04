@@ -1,12 +1,17 @@
 package dev.mibao.companion;
 
 import com.google.gson.JsonObject;
+import dev.mibao.companion.neo.follow.NeoFollowController;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
 
 /** One owner of the optional pathfinder and its global settings during a navigation. */
 public final class BaritoneNavigation implements NavigationEngine {
@@ -54,6 +59,18 @@ public final class BaritoneNavigation implements NavigationEngine {
 
   private static volatile Api cachedApi;
   private static BaritoneNavigation owner;
+  private static final java.util.function.Consumer<ClientTickEvent.Pre> INPUT_GUARD =
+      event -> stopIfInputBlocked();
+  private static boolean guardInstalled;
+
+  private static boolean worldInputPermitted() {
+    return Navigator.motionAllowed() && Minecraft.getInstance().screen == null;
+  }
+
+  /** Called synchronously when the text overlay takes focus, and before each pathfinder tick. */
+  public static void stopIfInputBlocked() {
+    if (owner != null && !worldInputPermitted()) cancelActive("world_input_blocked");
+  }
   private static String diagnostic = "idle";
   private final Map<Object, Object> previous = new LinkedHashMap<>();
   private Object instance;
@@ -75,6 +92,12 @@ public final class BaritoneNavigation implements NavigationEngine {
     Api a = api();
     Object provider = a.getProvider.invoke(null);
     instance = a.getPrimaryBaritone.invoke(provider);
+    if (!guardInstalled) {
+      NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INPUT_GUARD);
+      guardInstalled = true;
+    }
+    NeoFollowController.stopForNavigation();
+    FollowControl.suspend("Baritone takeover");
     owner = this;
     NavigationEngine.registerActive(this);
     return a.getSettings.invoke(null);
@@ -98,6 +121,10 @@ public final class BaritoneNavigation implements NavigationEngine {
 
   @Override
   public boolean start(BlockPos target) {
+    if (!worldInputPermitted()) {
+      diagnostic = "world_input_blocked";
+      return false;
+    }
     if (!"baritone".equals(NavigationEngine.configured())) {
       diagnostic = "disabled_by_navEngine";
       return false;
@@ -149,6 +176,10 @@ public final class BaritoneNavigation implements NavigationEngine {
       java.util.List<net.minecraft.world.level.block.Block> blocks,
       boolean terrain,
       int durability) {
+    if (!worldInputPermitted()) {
+      diagnostic = "world_input_blocked";
+      return false;
+    }
     if (!"baritone".equals(NavigationEngine.configured()) || !available()) {
       diagnostic = "disabled_by_navEngine";
       return false;

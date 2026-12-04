@@ -12,8 +12,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class InputConstantsMixin {
     @Inject(method = "isKeyDown(JI)Z", at = @At("HEAD"), cancellable = true, require = 1)
     private static void minecompanion$virtualKey(long window, int key, CallbackInfoReturnable<Boolean> callback) {
-        int state = InputControl.keyState(window, key);
-        if (state < 0) state = VirtualInput.keyState(window, key);
+        if (VirtualInput.passthrough(window)) return;
+        int state = VirtualInput.keyState(window, key);
+        if (state < 0 && !VirtualInput.modifierKey(key)) state = InputControl.keyState(window, key);
         if (state >= 0) callback.setReturnValue(state != 0);
     }
 }

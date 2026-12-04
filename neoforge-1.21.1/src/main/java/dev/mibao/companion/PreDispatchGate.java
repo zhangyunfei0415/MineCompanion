@@ -81,6 +81,9 @@ public final class PreDispatchGate {
       return refuse("失败：[RECOVERY_REQUIRED] 生命恢复中，请先观察、进食或等待恢复。");
     }
     if (!writeGated(tool, safeArgs)) return PASS;
+    if (SoundReflex.deferringWrites()) {
+      return refuse("失败：[THREAT_ACTIVE] 正在本地避险，请查看 status 和原请求回执");
+    }
     if (cfg.fullGameControl || "FULL".equals(cfg.permission)) return PASS;
     if ("ASK".equals(cfg.permission) && env.askApproved()) return PASS;
 

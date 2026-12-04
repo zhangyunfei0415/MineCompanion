@@ -2,6 +2,7 @@ package dev.mibao.companion.neo.receipt;
 
 import com.google.gson.JsonObject;
 import dev.mibao.companion.neo.input.InputControl;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.core.BlockPos;
@@ -15,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** A normal, empty-hand use on the closest visible and reachable vanilla storage block. */
 public final class StorageInteraction {
+    private static final AtomicLong CORRELATION_SEQ = new AtomicLong();
     private static long pendingUntil;
     private static long pendingEpoch;
     private StorageInteraction() {}
@@ -68,10 +70,18 @@ public final class StorageInteraction {
         } finally {
             inventory.selected = original;
         }
+        return dispatchedOpenResult(
+                hit.getBlockPos().getX(), hit.getBlockPos().getY(), hit.getBlockPos().getZ());
+    }
+
+    public static JsonObject dispatchedOpenResult(int x, int y, int z) {
         var out = result("dispatched", "AWAIT_CHEST_RECEIPT");
-        out.addProperty("x", hit.getBlockPos().getX());
-        out.addProperty("y", hit.getBlockPos().getY());
-        out.addProperty("z", hit.getBlockPos().getZ());
+        out.addProperty("x", x);
+        out.addProperty("y", y);
+        out.addProperty("z", z);
+        out.addProperty("next_tool", "chest_receipt");
+        out.addProperty("correlation_id", nextCorrelationId("open"));
+        out.addProperty("block_position_verified", false);
         return out;
     }
 
@@ -91,7 +101,19 @@ public final class StorageInteraction {
         if (!"observed".equals(ChestEvidence.snapshot().get("status").getAsString()))
             return result("refused", "AWAIT_CHEST_RECEIPT");
         mc.player.closeContainer();
-        return result("dispatched", "CLOSE_REQUESTED");
+        return dispatchedCloseResult();
+    }
+
+    public static JsonObject dispatchedCloseResult() {
+        var out = result("dispatched", "CLOSE_REQUESTED");
+        out.addProperty("next_tool", "observe");
+        out.addProperty("correlation_id", nextCorrelationId("close"));
+        out.addProperty("await_world_state", true);
+        return out;
+    }
+
+    private static String nextCorrelationId(String op) {
+        return "storage-" + op + "-" + CORRELATION_SEQ.incrementAndGet();
     }
 
     private static JsonObject result(String status, String reason) {

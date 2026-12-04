@@ -1,6 +1,7 @@
 package dev.mibao.companion;
 
 import com.google.gson.JsonObject;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
 
@@ -8,6 +9,8 @@ import net.minecraft.core.BlockPos;
 public interface NavigationEngine {
   AtomicReference<NavigationEngine> ACTIVE = new AtomicReference<>();
   AtomicReference<JsonObject> LAST_STATUS = new AtomicReference<>();
+  /** Monotonic count of registerActive() calls; lets holders tell newer navigation from older. */
+  AtomicLong GENERATION = new AtomicLong();
 
   NavigationEngine NONE =
       new NavigationEngine() {
@@ -56,6 +59,29 @@ public interface NavigationEngine {
     stop();
   }
 
+  /**
+   * Handle of the navigation task currently owned by this engine. Zero means the engine does not
+   * support session handles (stops then apply unconditionally).
+   */
+  default long session() {
+    return 0L;
+  }
+
+  /**
+   * Stops only when {@code expectedSession} still identifies the running task, so a stale holder
+   * can never cancel a newer navigation. A zero handle falls back to an unconditional stop.
+   */
+  default boolean stopIfSession(long expectedSession, String reason) {
+    if (expectedSession != 0L && session() != expectedSession) return false;
+    stop();
+    return true;
+  }
+
+  /** Session-aware variant of {@link #consumeCancelled()}; zero consumes unconditionally. */
+  default boolean consumeCancelledIfSession(long expectedSession) {
+    return consumeCancelled();
+  }
+
   default JsonObject engineStatus() {
     var out = new JsonObject();
     out.addProperty("configured_engine", configured());
@@ -67,6 +93,7 @@ public interface NavigationEngine {
 
   static void registerActive(NavigationEngine engine) {
     if (engine != null && engine != NONE) {
+      GENERATION.incrementAndGet();
       NavigationEngine prev = ACTIVE.getAndSet(engine);
       if (prev != null && prev != engine) {
         try {
@@ -95,6 +122,10 @@ public interface NavigationEngine {
     }
   }
 
+  static long generation() {
+    return GENERATION.get();
+  }
+
   static NavigationEngine activeEngine() {
     return ACTIVE.get();
   }
@@ -118,14 +149,16 @@ public interface NavigationEngine {
   }
 
   static JsonObject currentStatus() {
-    if ("baritone".equals(configured())) {
-      return BaritoneNavigation.status();
-    }
+    // The registered owner wins over the build-configured backend: a flight engine can be active
+    // on a Baritone build, and a Baritone owner reports its own status.
     NavigationEngine current = ACTIVE.get();
     if (current != null) {
       JsonObject s = current.engineStatus();
       recordStatus(s);
       return s;
+    }
+    if ("baritone".equals(configured())) {
+      return BaritoneNavigation.status();
     }
     JsonObject recorded = LAST_STATUS.get();
     if (recorded != null) {

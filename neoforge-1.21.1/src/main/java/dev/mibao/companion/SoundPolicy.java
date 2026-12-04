@@ -33,6 +33,11 @@ public final class SoundPolicy {
           "minecraft:entity.ghast.scream",
           "minecraft:entity.blaze.shoot",
           "minecraft:entity.skeleton.shoot",
+          "minecraft:entity.skeleton.ambient",
+          "minecraft:entity.skeleton.step",
+          "minecraft:entity.arrow.hit",
+          "minecraft:entity.arrow.hit_player",
+          "minecraft:entity.player.hurt",
           "minecraft:block.lava.pop",
           "minecraft:block.lava.ambient",
           "minecraft:entity.enderman.stare",
@@ -99,7 +104,12 @@ public final class SoundPolicy {
       return Tier.WARN;
     if (WhitelistPolicy.matchesPrefixOrExact(id, customInfo) || INFO_SOUNDS.contains(id))
       return Tier.INFO;
+    if (closeHostile(src, distance, directionless)) return Tier.WARN;
     return Tier.IGNORE;
+  }
+
+  static boolean closeHostile(String source, double distance, boolean directionless) {
+    return !directionless && "HOSTILE".equals(source) && distance <= 8.0;
   }
 
   public static boolean isDirectionlessSource(String sourceName) {

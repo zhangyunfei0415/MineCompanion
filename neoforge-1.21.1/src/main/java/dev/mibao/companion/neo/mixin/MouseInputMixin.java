@@ -77,7 +77,7 @@ abstract class MouseInputMixin {
     @Inject(method = "onPress(JIII)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void minecompanion$physicalButton(long window, int button, int action, int mods,
                                               CallbackInfo callback) {
-        if (InputControl.physicalMouseButton(window, action)) callback.cancel();
+        if (WatchMode.beforePhysicalMouse(window, button, action)) callback.cancel();
     }
 
     @Inject(method = "onScroll(JDD)V", at = @At("HEAD"), cancellable = true, require = 1)

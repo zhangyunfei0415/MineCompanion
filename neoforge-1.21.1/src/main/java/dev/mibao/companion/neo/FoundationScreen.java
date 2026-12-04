@@ -10,7 +10,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
 
-final class FoundationScreen extends Screen {
+final class FoundationScreen extends Screen implements dev.mibao.companion.Panel.ManagedScreen {
     private final Foundation mod;
     private UUID selected;
     private boolean displayedEnabled;

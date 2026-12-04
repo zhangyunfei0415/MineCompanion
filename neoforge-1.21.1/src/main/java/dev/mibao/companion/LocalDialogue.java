@@ -16,6 +16,8 @@ public final class LocalDialogue {
   private static final Deque<Line> lines = new ArrayDeque<>();
   private static long sequence, lastMessage;
   private static EditBox box;
+  private static Object editingPlayer, editingLevel;
+  private static boolean restoreGrab;
   public static boolean editing;
   private static int width, height, offset;
   private static String draft = "";
@@ -40,8 +42,8 @@ public final class LocalDialogue {
   }
 
   public static void reset() {
+    close("dialogue reset", false);
     lines.clear();
-    editing = false;
     box = null;
     draft = "";
     offset = 0;
@@ -52,28 +54,62 @@ public final class LocalDialogue {
   }
 
   public static void toggle() {
-    if (mc().player == null || Panel.managing(mc().screen)) return;
+    if (editing) close();
+    else open();
+  }
+
+  private static void open() {
+    var mc = mc();
+    if (mc == null || mc.player == null || mc.level == null || mc.screen != null
+        || !Companion.physicalWindowFocused()) return;
     if (!WatchMode.keyHookSeen) {
-      Companion.notifyUser("本地输入桥未生效，请先检查启动日志");
+      Companion.notifyUser("[LOCAL_INPUT_UNAVAILABLE]");
       return;
     }
-    editing = !editing;
-    if (editing) {
-      Store.config.localDialogue = true;
-      layout();
-      box.setFocused(true);
-      PlayerControls.isolatePhysical();
-      mc().mouseHandler.releaseMouse();
-    } else close();
+    layout();
+    editingPlayer = mc.player;
+    editingLevel = mc.level;
+    restoreGrab = mc.mouseHandler.isMouseGrabbed();
+    editing = true;
+    Store.config.localDialogue = true;
+    box.setFocused(true);
+    try {
+      BaritoneNavigation.stopIfInputBlocked();
+      PlayerControls.release();
+      VirtualInput.clear();
+      AgentPointer.clear();
+      AgentPointer.endProbe();
+      dev.mibao.companion.neo.input.InputControl.stop("local dialogue took physical input");
+      LocalExecutor.textEntryStarted();
+    } finally {
+      mc.mouseHandler.releaseMouse();
+    }
   }
 
   public static void close() {
-    if (box != null) draft = box.getValue();
+    close("user closed dialogue", true);
+  }
+
+  public static void close(String reason, boolean restoreMouse) {
+    if (!editing) return;
+    var mc = mc();
+    boolean restore = restoreMouse && restoreGrab && mc != null
+        && editingPlayer == mc.player && editingLevel == mc.level;
     editing = false;
-    if (!WatchMode.active() && mc().screen == null) {
-      mc().mouseHandler.grabMouse();
-      PlayerControls.reapply();
+    editingPlayer = editingLevel = null;
+    restoreGrab = false;
+    if (box != null) {
+      draft = box.getValue();
+      box.setFocused(false);
     }
+    if (restore) WatchMode.restoreWorldMouse();
+  }
+
+  static void validateContext() {
+    if (!editing) return;
+    var mc = mc();
+    if (mc == null || mc.player != editingPlayer || mc.level != editingLevel || mc.screen != null
+        || !Companion.physicalWindowFocused()) close("dialogue context changed", false);
   }
 
   private static void layout() {
@@ -105,7 +141,7 @@ public final class LocalDialogue {
     if (!editing) return false;
     layout();
     if (key == GLFW.GLFW_KEY_TAB) {
-      close();
+      close("opening timeline", false);
       mc().setScreen(new TaskTimelineScreen(null));
       return true;
     }
@@ -128,7 +164,10 @@ public final class LocalDialogue {
   public static boolean character(int code, int mods) {
     if (!editing) return false;
     layout();
-    for (char c : Character.toChars(code)) box.charTyped(c, mods);
+    VirtualInput.physicalText(
+        () -> {
+          for (char c : Character.toChars(code)) box.charTyped(c, mods);
+        });
     return true;
   }
 
@@ -143,6 +182,7 @@ public final class LocalDialogue {
       case "/ok" -> Hud.FEED.acknowledge();
       default -> {
         Hud.FEED.acknowledge();
+        close("explicit submission", true);
         Agent.submit(text, true);
       }
     }
@@ -155,16 +195,10 @@ public final class LocalDialogue {
         y = mc().mouseHandler.ypos() * height / mc().getWindow().getScreenHeight();
     if (action == GLFW.GLFW_PRESS) {
       if (ProcessHud.click(x, y, button)) return true;
-      if (!Store.config.processDetailed && Store.config.hud && button == 0) {
-        int sw = OverlayLayout.sidebarWidth(width, Store.config.hudWidth),
-            sx = Store.config.hudLeft ? 8 : width - sw - 8,
-            sy =
-                Math.min(
-                    Store.config.hudY, Math.max(8, Hud.layout(width, height).hudBottom() - 80));
-        if (x >= sx && x < sx + sw && y >= sy + 18 && y < sy + 32) {
-          ProcessHud.toggle();
-          return true;
-        }
+      if (!Store.config.processDetailed && Store.config.hud && button == 0
+          && Hud.clickCompactToggle(x, y)) {
+        ProcessHud.toggle();
+        return true;
       }
       var r = Hud.layout(width, height).dialogue();
       String a = "推理强度:" + PlanningPolicy.title(Store.config.planningEffort),

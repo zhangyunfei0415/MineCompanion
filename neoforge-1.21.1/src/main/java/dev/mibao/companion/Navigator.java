@@ -19,6 +19,11 @@ public final class Navigator {
   private BlockPos target, requestedTarget;
   private String error = "";
   private boolean baritone, flightNav, exact, topFace, localOnly, interaction, fallbackTargetUsed, baritoneFallbackUsed;
+  private static final java.util.concurrent.atomic.AtomicLong SESSIONS =
+      new java.util.concurrent.atomic.AtomicLong();
+  private long session;
+  private long externalSession;
+  private long flightSession;
   private java.util.function.Predicate<BlockPos> allowedCell;
   private GridSearch search;
   private Set<BlockPos> goals = Set.of();
@@ -246,16 +251,23 @@ public final class Navigator {
               ? new NavGoal.GroundedNearBlock(goal.getX(), goal.getY(), goal.getZ(), 1, 0)
               : new NavGoal.NearBlock(goal.getX(), goal.getY(), goal.getZ(), 1, 0);
     }
+    if (ownsInput) {
+      release();
+      ownsInput = false;
+    }
     if (!flightEngine.startFlight(goal, navGoal)) return false;
+    flightSession = flightEngine.session();
     flightNav = true;
     baritone = false;
+    externalSession = 0L;
     last = p.position();
     return true;
   }
 
   private boolean fallbackToLocal(BlockPos goal) {
     baritoneFallbackUsed = true;
-    external.stop();
+    external.stopIfSession(externalSession, "fallback_to_local");
+    externalSession = 0L;
     baritone = false;
     localOnly = true;
     return begin(goal, false);
@@ -467,6 +479,11 @@ public final class Navigator {
 
   private boolean begin(BlockPos goal, boolean use) {
     stop();
+    if (!motionAllowed()) {
+      error = "[INPUT_BLOCKED] Navigation suspended while input is unavailable";
+      return false;
+    }
+    session = SESSIONS.incrementAndGet();
     goals = Set.of();
     search = null;
     error = "";
@@ -499,6 +516,27 @@ public final class Navigator {
       }
       mc().player.closeContainer();
     }
+    // Flight authorization is decided BEFORE the long-distance external (Baritone) delegation, so
+    // an authorized flyer gets the 3D flight engine on every build instead of a ground path.
+    if (!interaction
+        && !exact
+        && !localOnly
+        && pickupBox == null
+        && mc().level.hasChunkAt(goal)
+        && mc().player.blockPosition().distSqr(goal) <= 96 * 96
+        && mc().player.blockPosition().distSqr(goal) > 24 * 24
+        && ChunkNavSnapshotBuilder.hasFlightCapability(mc().player)) {
+      var flyer = mc().player;
+      boolean airborne = flyer.getAbilities().flying && !flyer.onGround();
+      boolean needFlight =
+          airborne
+              || !stand(standingCell())
+              || !stand(goal)
+              || Math.abs(goal.getY() - flyer.blockPosition().getY()) >= 3;
+      if (needFlight && startFlightNav(goal, false)) {
+        return true;
+      }
+    }
     if (!interaction
         && !exact
         && !localOnly
@@ -506,6 +544,7 @@ public final class Navigator {
         && external.available()
         && external.start(goal)) {
       baritone = true;
+      externalSession = external.session();
       last = mc().player.position();
       return true;
     }
@@ -700,16 +739,24 @@ public final class Navigator {
   }
 
   public int tick() {
+    if (!motionAllowed() || mc().screen != null
+        || (!flightNav && !baritone && dev.mibao.companion.neo.input.InputControl.isArmed())) {
+      return fail("[INPUT_BLOCKED] Navigation stopped while input is unavailable");
+    }
+    if (NavigationEngine.anyExternalActive() && !ownsActiveExternal()) {
+      return fail("[NAVIGATION_REPLACED] Another navigation owns movement");
+    }
     var p = mc().player;
-    if (p == null) return -1;
     ownsInput = true;
-    if (baritone && external.consumeCancelled()) {
+    if (baritone && external.consumeCancelledIfSession(externalSession)) {
       // Baritone was cancelled by pause/takeover/self-defense: re-plan instead of NO_PATH.
       baritone = false;
+      externalSession = 0L;
       return begin(requestedTarget != null ? requestedTarget : target, interaction) ? 0 : -1;
     }
-    if (flightNav && flightEngine.consumeCancelled()) {
+    if (flightNav && flightEngine.consumeCancelledIfSession(flightSession)) {
       flightNav = false;
+      flightSession = 0L;
       return begin(requestedTarget != null ? requestedTarget : target, interaction) ? 0 : -1;
     }
     if (water != null) {
@@ -1279,7 +1326,51 @@ public final class Navigator {
     return false;
   }
 
+  /** Shared gate for autonomous world movement; never spoof physical focus. */
+  public static boolean motionAllowed() {
+    var mc = mc();
+    return mc != null && mc.player != null && mc.level != null
+        && mc.player.isAlive() && !mc.player.isPassenger()
+        && acceptsWorldMovement(LocalDialogue.editing, !Agent.paused && !mc.isPaused(),
+            Companion.inputFocusPermitted());
+  }
+
+  /** Adds AI sneak without erasing the movement sample from physical input or Toggle Sneak. */
+  public static void addSneakIntent(net.minecraft.client.player.Input input, boolean sneak) {
+    if (sneak) input.shiftKeyDown = true;
+  }
+
+  public static boolean acceptsWorldMovement(boolean editing, boolean unpaused, boolean focusPermitted) {
+    return !editing && unpaused && focusPermitted;
+  }
+
+  public long session() {
+    return session;
+  }
+
+  public boolean stopIfSession(long expectedSession, String reason) {
+    if (expectedSession != 0L && session != expectedSession) {
+      return false;
+    }
+    stop();
+    return true;
+  }
+
+  boolean ownsActiveExternal() {
+    NavigationEngine active = NavigationEngine.activeEngine();
+    if (active == null) return false;
+    if (baritone
+        && active == external
+        && (externalSession == 0L || active.session() == externalSession)) {
+      return true;
+    }
+    return flightNav
+        && active == flightEngine
+        && (flightSession == 0L || flightEngine.session() == flightSession);
+  }
+
   public void stop() {
+    session = SESSIONS.incrementAndGet();
     boolean owned = ownsInput;
     ownsInput = false;
     resetParkour();
@@ -1294,10 +1385,12 @@ public final class Navigator {
       search = null;
     }
     probeCache.clear();
-    if (baritone) external.stop();
+    if (baritone) external.stopIfSession(externalSession, "navigator_stop");
     baritone = false;
-    if (flightNav) flightEngine.stop();
+    externalSession = 0L;
+    if (flightNav) flightEngine.stopIfSession(flightSession, "navigator_stop");
     flightNav = false;
+    flightSession = 0L;
   }
 
   public static void release() {

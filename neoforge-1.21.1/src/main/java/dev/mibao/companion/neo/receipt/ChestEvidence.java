@@ -74,6 +74,7 @@ public final class ChestEvidence {
         var out = new JsonObject();
         if (active == null || active != menu || mc.level != level || received == null) {
             out.addProperty("status", "unverified");
+            out.addProperty("block_position_verified", false);
             out.addProperty("reason", active == null ? "VANILLA_STORAGE_MENU_REQUIRED" : "AWAITING_SERVER_CONTENT");
             return out;
         }

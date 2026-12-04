@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Local recipe desk. Human clicks query or display definitions, never start production. */
-public final class RecipeBrowserScreen extends Screen {
+public final class RecipeBrowserScreen extends Screen implements Panel.ManagedScreen {
   private final Screen parent;
   private EditBox search;
   private String query = "minecraft:iron_ingot", mode = "items", status = "按名称或ID搜索物品，再查看做法或用途";

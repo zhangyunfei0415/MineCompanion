@@ -444,28 +444,38 @@ public final class ChunkNavSnapshotBuilder {
         target.getX(), target.getY(), target.getZ(), effectiveReach, candidates);
   }
 
+  /**
+   * Authoritative flight check matching NeoForge's server-side {@code player.mayFly()} contract.
+   * Deliberately ignores bare {@code abilities.flying} and heuristic attribute-name substring
+   * matches so removing flight gear or non-flight survival gear never over-grants flight.
+   */
+  public static boolean hasAuthoritativeFlight(
+      boolean spectator,
+      boolean creative,
+      boolean abilitiesMayFly,
+      boolean neoForgeMayFly,
+      double creativeFlightAttr) {
+    if (spectator) {
+      return false;
+    }
+    return creative || abilitiesMayFly || neoForgeMayFly || creativeFlightAttr > 0.0;
+  }
+
   public static boolean hasFlightCapability(Player player) {
-    if (player == null || player.isSpectator()) {
+    if (player == null) {
       return false;
     }
     var abilities = player.getAbilities();
-    if (abilities.mayfly || abilities.flying || player.mayFly()) {
-      return true;
-    }
-    if (player.getAttributes().hasAttribute(NeoForgeMod.CREATIVE_FLIGHT)
-        && player.getAttributeValue(NeoForgeMod.CREATIVE_FLIGHT) > 0.0) {
-      return true;
-    }
-    for (var inst : player.getAttributes().getSyncableAttributes()) {
-      var key = inst.getAttribute().unwrapKey().map(k -> k.location()).orElse(null);
-      if (key == null) continue;
-      String path = key.getPath().toLowerCase(Locale.ROOT);
-      if ((path.contains("creative_flight") || path.contains("allow_flight"))
-          && inst.getValue() > 0.0) {
-        return true;
-      }
-    }
-    return false;
+    double creativeFlight =
+        player.getAttributes().hasAttribute(NeoForgeMod.CREATIVE_FLIGHT)
+            ? player.getAttributeValue(NeoForgeMod.CREATIVE_FLIGHT)
+            : 0.0;
+    return hasAuthoritativeFlight(
+        player.isSpectator(),
+        player.isCreative(),
+        abilities.mayfly,
+        player.mayFly(),
+        creativeFlight);
   }
 
   private static boolean isHazardBlock(BlockState state) {

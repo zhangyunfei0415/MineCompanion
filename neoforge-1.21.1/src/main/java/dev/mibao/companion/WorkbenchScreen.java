@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** G4Neon Studio Command Deck: unified Ledger & Settings workbench for single-player companion control. */
-public final class WorkbenchScreen extends Screen {
+public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen {
   record SegmentOption(String label, boolean selected, Runnable action) {}
 
   record BadgeItem(String text, int color) {}
@@ -998,6 +998,7 @@ public final class WorkbenchScreen extends Screen {
         statusCardBadge,
         statusCardColor,
         () -> {
+          button("调整 HUD 位置", () -> minecraft.setScreen(new HudLayoutEditor(this)));
           if (hasSteps) {
             text("总目标 · " + p.get("goal").getAsString());
             var stepsArr = p.getAsJsonArray("steps");

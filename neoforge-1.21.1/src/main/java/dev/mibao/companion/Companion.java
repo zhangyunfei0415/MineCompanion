@@ -5,6 +5,7 @@ import dev.mibao.companion.neo.nav.client.NeoNavController;
 import java.util.*;
 import net.minecraft.client.*;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.Mod;
@@ -161,8 +162,20 @@ public final class Companion {
     Messages.notice(s);
   }
 
+  @SubscribeEvent(priority = EventPriority.LOW)
+  public void movementOverlay(MovementInputUpdateEvent event) {
+    if (event.getEntity() instanceof net.minecraft.client.player.LocalPlayer lp) {
+      PlayerControls.applyMovementOverlay(lp, event.getInput());
+    }
+  }
+
   @SubscribeEvent
   public void tickPre(ClientTickEvent.Pre e) {
+    guarded("LocalDialogue", LocalDialogue::validateContext);
+    if (Actions.job instanceof GameInputJob
+        && (!inputFocusPermitted() || LocalDialogue.editing || !Agent.enabled || Agent.paused)) {
+      Actions.job.finish("[INPUT_BLOCKED] Game input revoked before vanilla tick");
+    }
     if (Actions.job instanceof PlatformJob building)
       guarded("PlatformJob", building::guardEdge);
     guarded("AgentPointer", AgentPointer::tick);
@@ -178,6 +191,7 @@ public final class Companion {
 
   @SubscribeEvent
   public void tick(ClientTickEvent.Post e) {
+    PlayerControls.completedVanillaTick();
     Minecraft mc = Minecraft.getInstance();
     while (PANEL.consumeClick()) mc.setScreen(new WorkbenchScreen());
     while (QUICK_START.consumeClick()) WatchMode.startWatching();
@@ -224,26 +238,7 @@ public final class Companion {
     }
     if (!now && connected) {
       Agent.stop("游戏断开，休息");
-      CommunityTasks.resetTransientDialogue();
-      WatchPowerSaver.resetOnDisconnect();
-      ExplorationMemory.leave();
-      Store.disconnect();
-      Perception.reset();
-      WorldSense.reset();
-      DynamicScene.reset();
-      ClientEvidence.reset();
-      VisualAssist.reset();
-      TooltipCapture.reset();
-      AgentPointer.endProbe();
-      StatusLink.reset();
-      Messages.reset();
-      ChatBuffer.clear();
-      QuestBookBridge.reset();
-      RecentWrites.clear();
-      RestockTask.latest = null;
-      SoundSense.detach();
-      EnvironmentWatch.reset();
-      SoundReflex.reset();
+      resetOnDisconnect();
     }
     connected = now;
     if (now) {
@@ -284,18 +279,67 @@ public final class Companion {
     VirtualInput.clear();
     AgentPointer.clear();
     AgentPointer.endProbe();
-    LocalDialogue.close();
+    LocalDialogue.close("logout", false);
+    WatchMode.clearPhysicalLedger();
     var mc = Minecraft.getInstance();
     if (mc != null && mc.player != null && mc.gameMode != null) {
       mc.gameMode.stopDestroyBlock();
     }
     Agent.stop("离开世界，已撤销输入、导航与租约");
+    if (connected) resetOnDisconnect();
+    else Store.flushPending();
+  }
+
+  /**
+   * Shared, idempotent disconnect reset used by both the LoggingOut event and the tick-side
+   * connection loss detection. Guarded by {@code connected} so the second caller is a no-op and
+   * old-world data (Store scope, sound listeners, client evidence, ...) is never left behind.
+   */
+  private void resetOnDisconnect() {
+    if (!connected) return;
+    connected = false;
+    CommunityTasks.resetTransientDialogue();
+    WatchPowerSaver.resetOnDisconnect();
     ExplorationMemory.leave();
     Store.flushPending();
-    connected = false;
+    Store.disconnect();
+    Perception.reset();
+    WorldSense.reset();
+    DynamicScene.reset();
+    ClientEvidence.reset();
+    VisualAssist.reset();
+    TooltipCapture.reset();
+    AgentPointer.endProbe();
+    StatusLink.reset();
+    Messages.reset();
+    ChatBuffer.clear();
+    QuestBookBridge.reset();
+    RecentWrites.clear();
+    RestockTask.latest = null;
+    SoundSense.detach();
+    EnvironmentWatch.reset();
+    SoundReflex.reset();
+  }
+
+  /** True when virtual input may run now: window focused, or background input is enabled. */
+  public static boolean physicalWindowFocused() {
+    var mc = Minecraft.getInstance();
+    return mc != null && mc.getWindow() != null
+        && GLFW.glfwGetWindowAttrib(mc.getWindow().getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+  }
+
+  public static boolean inputFocusPermitted() {
+    var mc = Minecraft.getInstance();
+    if (mc == null || mc.getWindow() == null) return false;
+    boolean background = Store.config != null && Store.config.backgroundInput;
+    return PermissionPolicy.inputFocusPermitted(background, physicalWindowFocused());
   }
 
   public static void onWindowFocusChanged(boolean focused) {
+    if (!focused) {
+      WatchMode.clearPhysicalLedger();
+      LocalDialogue.validateContext();
+    }
     dev.mibao.companion.neo.input.InputControl.windowFocusChanged(focused);
     if (!focused && (Store.config == null || !Store.config.backgroundInput)) {
       NavigationEngine.cancelActive("window_lost_focus");
@@ -321,7 +365,11 @@ public final class Companion {
     }
     if (e.getAction() == GLFW.GLFW_PRESS) Cooperation.human("人工鼠标操作", false);
     boolean handledDialogue = LocalDialogue.mouse(e.getButton(), e.getAction());
-    if (!release && (handledDialogue || WatchMode.blockButtons())) {
+    boolean canceled = !release && (handledDialogue || WatchMode.blockButtons());
+    if (e.getAction() == GLFW.GLFW_PRESS) {
+      WatchMode.recordMousePress(e.getButton(), !canceled);
+    }
+    if (canceled) {
       e.setCanceled(true);
     }
   }
@@ -341,6 +389,11 @@ public final class Companion {
   @SubscribeEvent
   public void onRenderTooltipPre(RenderTooltipEvent.Pre e) {
     GuiTooltipProbe.onRenderPre(e);
+  }
+
+  @SubscribeEvent
+  public void releaseWorldInputOnScreenOpen(ScreenEvent.Opening e) {
+    if (e.getNewScreen() != null) PlayerControls.release();
   }
 
   @SubscribeEvent
@@ -424,10 +477,21 @@ public final class Companion {
   }
 
   @SubscribeEvent
+  public void manualMenuRelease(ScreenEvent.MouseButtonReleased.Pre e) {
+    if (!GameInputJob.injecting && !WatchMode.allowScreenMouseRelease()) {
+      e.setCanceled(true);
+    }
+  }
+
+  @SubscribeEvent
   public void stopInsideScreen(ScreenEvent.KeyPressed.Pre e) {
     // Vanilla does not click ordinary KeyMappings while a container/config screen is open.
-    // Handle the user's rebound stop key before that screen consumes it.
-    if ((Agent.enabled || Actions.job != null) && STOP.matches(e.getKeyCode(), e.getScanCode())) {
+    // Handle the user's rebound function-key stop before that screen consumes it (never hijack printable keys).
+    int keyCode = e.getKeyCode();
+    if ((Agent.enabled || Actions.job != null || LocalDialogue.editing)
+        && keyCode >= GLFW.GLFW_KEY_F1
+        && keyCode <= GLFW.GLFW_KEY_F25
+        && STOP.matches(keyCode, e.getScanCode())) {
       while (STOP.consumeClick()) {}
       Agent.stop("界面内紧急停止");
       e.setCanceled(true);

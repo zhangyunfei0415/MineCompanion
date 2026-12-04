@@ -67,7 +67,7 @@ public final class NavExecutorPolicy {
     while (cursor < lastIdx) {
       long targetKey = path.nodeKeys()[cursor + 1];
       MoveAction edgeAction = path.actions()[cursor];
-      if (hasReachedNode(bot, targetKey, edgeAction, cursor + 1 == lastIdx)) {
+      if (hasReachedNode(bot, targetKey, edgeAction, cursor + 1 == lastIdx, snapshot)) {
         cursor++;
         stalledTicks = 0;
         resetAnchor(bot);
@@ -80,7 +80,7 @@ public final class NavExecutorPolicy {
     if (cursor >= lastIdx) {
       long destKey = path.dest();
       MoveAction finalAction = lastIdx > 0 ? path.actions()[lastIdx - 1] : null;
-      if (hasReachedNode(bot, destKey, finalAction, true)) {
+      if (hasReachedNode(bot, destKey, finalAction, true, snapshot)) {
         if (path.status() != PlanStatus.REACHED_GOAL) {
           return NavControlCommand.stop(
               bot.yaw(), bot.pitch(), bot.isFlying(), false, true, cursor, "PARTIAL_TAIL_REPLAN");
@@ -368,10 +368,24 @@ public final class NavExecutorPolicy {
   }
 
   private static boolean hasReachedNode(
-      NavBotState bot, long nodeKey, MoveAction action, boolean isFinal) {
-    double tx = NavPos.x(nodeKey) + 0.5;
-    double ty = NavPos.y(nodeKey);
-    double tz = NavPos.z(nodeKey) + 0.5;
+      NavBotState bot, long nodeKey, MoveAction action, boolean isFinal, NavSnapshot snapshot) {
+    int btx = NavPos.x(nodeKey);
+    int bty = NavPos.y(nodeKey);
+    int btz = NavPos.z(nodeKey);
+    double tx = btx + 0.5;
+    double ty = bty;
+    if ((action == MoveAction.FLY_LAND || requiresStandableBelow(action))
+        && snapshot != null
+        && bty - 1 >= snapshot.minY()) {
+      short belowEnc = snapshot.encodedCell(btx, bty - 1, btz);
+      if (NavSnapshot.hasFlag(belowEnc, NavSnapshot.BIT_STANDABLE)) {
+        double surfaceTop = NavSnapshot.decodeSurfaceTop(belowEnc);
+        if (Double.isFinite(surfaceTop)) {
+          ty = (bty - 1.0) + surfaceTop;
+        }
+      }
+    }
+    double tz = btz + 0.5;
     double horizDist = Math.hypot(bot.x() - tx, bot.z() - tz);
     double dy = Math.abs(bot.y() - ty);
     if (action == MoveAction.FLY_LAND) {
@@ -458,11 +472,148 @@ public final class NavExecutorPolicy {
           STEP_UP_WALK,
           JUMP_ASCEND,
           DESCEND,
+          FALL,
           PARKOUR_SHORT,
           PARKOUR_LONG,
           FLY_LAND ->
           true;
       default -> false;
     };
+  }
+
+  /**
+   * Re-validates a planned edge against live world state using both endpoints: landing support
+   * (including {@code FALL}), vertical fall/ascend column clearance, diagonal corners, and
+   * parkour gap clearance/hazard checks.
+   */
+  public static boolean isStepSafe(
+      NavSnapshot snap, NavContext ctx, long fromKey, long toKey, MoveAction action) {
+    if (snap == null || action == null) {
+      return false;
+    }
+    int fx = NavPos.x(fromKey);
+    int fy = NavPos.y(fromKey);
+    int fz = NavPos.z(fromKey);
+    int nx = NavPos.x(toKey);
+    int ny = NavPos.y(toKey);
+    int nz = NavPos.z(toKey);
+    int minY = ctx != null ? ctx.minY() : snap.minY();
+    int maxY = ctx != null ? ctx.maxY() : snap.maxY();
+
+    boolean allowPassage = action == MoveAction.OPEN_PASSAGE;
+    if (!isStepCellClear(snap, nx, ny, nz, minY, maxY, allowPassage)
+        || !isStepCellClear(snap, nx, ny + 1, nz, minY, maxY, allowPassage)) {
+      return false;
+    }
+    if (action == MoveAction.WATER_FALL && !snap.cellKind(nx, ny, nz).isWater()) {
+      return false;
+    }
+
+    if (requiresStandableBelow(action)) {
+      if (ny - 1 < minY) {
+        return false;
+      }
+      if (action == MoveAction.FALL
+          && snap.cellKind(nx, ny, nz) == CellKind.WATER_FLOWING
+          && (ctx == null || ctx.allowSwim())) {
+        if (snap.cellKind(nx, ny - 1, nz).isHazardous()) {
+          return false;
+        }
+      } else if (!NavMoveModel.isStandableFloor(snap, nx, ny - 1, nz)) {
+        return false;
+      }
+    }
+
+    if (nx != fx && nz != fz) {
+      if (!isDiagonalCornerSafe(snap, nx, fy, fz, minY, maxY)
+          || !isDiagonalCornerSafe(snap, fx, fy, nz, minY, maxY)) {
+        return false;
+      }
+      if (ny > fy
+          && (!isStepCellClear(snap, nx, fy + 2, fz, minY, maxY, false)
+              || !isStepCellClear(snap, fx, fy + 2, nz, minY, maxY, false)
+              || !isStepCellClear(snap, nx, ny + 1, nz, minY, maxY, false))) {
+        return false;
+      }
+    }
+
+    return switch (action) {
+      case JUMP_ASCEND -> isStepCellClear(snap, fx, fy + 2, fz, minY, maxY, false);
+      case DESCEND, FALL, WATER_FALL -> {
+        int topY = Math.max(ny + 1, fy + 1);
+        for (int cy = ny; cy <= topY; cy++) {
+          if (!isStepCellClear(snap, nx, cy, nz, minY, maxY, false)) {
+            yield false;
+          }
+        }
+        yield true;
+      }
+      case PARKOUR_SHORT, PARKOUR_LONG -> {
+        if (!isStepCellClear(snap, fx, fy + 2, fz, minY, maxY, false)
+            || !isStepCellClear(snap, nx, ny + 2, nz, minY, maxY, false)) {
+          yield false;
+        }
+        int dx = Integer.compare(nx, fx);
+        int dz = Integer.compare(nz, fz);
+        int steps = Math.max(Math.abs(nx - fx), Math.abs(nz - fz));
+        for (int k = 1; k < steps; k++) {
+          int gx = fx + dx * k;
+          int gz = fz + dz * k;
+          if (!isStepCellClear(snap, gx, fy, gz, minY, maxY, false)
+              || !isStepCellClear(snap, gx, fy + 1, gz, minY, maxY, false)
+              || !isStepCellClear(snap, gx, fy + 2, gz, minY, maxY, false)
+              || hasHazardBelowColumn(snap, minY, gx, fy - 1, gz)) {
+            yield false;
+          }
+        }
+        yield true;
+      }
+      default -> true;
+    };
+  }
+
+  private static boolean isStepCellClear(
+      NavSnapshot snap, int x, int y, int z, int minY, int maxY, boolean allowClosedPassage) {
+    if (y < minY || y > maxY || !snap.isWithinWorldBorder(x, z) || !snap.isPosLoaded(x, z)) {
+      return false;
+    }
+    CellKind kind = snap.cellKind(x, y, z);
+    if (kind.isHazardous() || kind.isSolid()) {
+      return false;
+    }
+    return allowClosedPassage || !kind.isClosedPassage();
+  }
+
+  private static boolean isDiagonalCornerSafe(
+      NavSnapshot snap, int cx, int fy, int cz, int minY, int maxY) {
+    if (!isStepCellClear(snap, cx, fy, cz, minY, maxY, false)
+        || !isStepCellClear(snap, cx, fy + 1, cz, minY, maxY, false)) {
+      return false;
+    }
+    if (NavSnapshot.hasFlag(snap.encodedCell(cx, fy, cz), NavSnapshot.BIT_UNSAFE_BELOW)) {
+      return false;
+    }
+    for (int dy = -2; dy <= 1; dy++) {
+      int cy = fy + dy;
+      if (cy >= minY && cy <= maxY && snap.cellKind(cx, cy, cz).isHazardous()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean hasHazardBelowColumn(
+      NavSnapshot snap, int minY, int x, int startY, int z) {
+    int floorLimit = Math.max(minY, startY - 12);
+    for (int cy = startY; cy >= floorLimit; cy--) {
+      CellKind kind = snap.cellKind(x, cy, z);
+      if (kind.isHazardous()) {
+        return true;
+      }
+      if (kind.isSolid() || kind.isWater()) {
+        return false;
+      }
+    }
+    return false;
   }
 }

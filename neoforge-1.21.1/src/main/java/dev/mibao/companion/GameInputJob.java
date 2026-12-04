@@ -3,7 +3,9 @@ package dev.mibao.companion;
 import com.google.gson.*;
 import java.util.*;
 import java.util.function.Consumer;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.gui.screens.Screen;
 import org.lwjgl.glfw.GLFW;
 
@@ -18,7 +20,11 @@ public final class GameInputJob extends Actions.Job {
   private boolean completing;
   private JsonObject navigationBefore = new JsonObject();
   private double x, y;
-  private Set<Integer> keys = Set.of();
+  private long worldLease;
+  private long dispatchWindow;
+  private Object dispatchPlayer;
+  private KeyMapping worldMapping;
+  private boolean worldMappingOwned, pointerStarted;
 
   public GameInputJob(JsonObject a, Consumer<String> done) {
     super(done);
@@ -33,24 +39,52 @@ public final class GameInputJob extends Actions.Job {
         || button > 2)
       throw new IllegalArgumentException(
           "[ARGUMENT_INVALID] kind为key/text/click/drag/scroll/move，鼠标button为0..2");
-    if (kind.equals("key")) keys = GameInputPolicy.keys(key, mods);
+    if (kind.equals("key")) GameInputPolicy.key(key);
   }
 
   private void event(Runnable r) {
+    boolean previous = injecting;
     injecting = true;
     try {
       r.run();
     } finally {
-      injecting = false;
+      injecting = previous;
     }
   }
 
-  private void keyEvent(int k, int action) {
-    var mc = Minecraft.getInstance();
-    if (screen != null) {
-      if (action == GLFW.GLFW_RELEASE) screen.keyReleased(k, 0, mods);
-      else screen.keyPressed(k, 0, mods);
-    } else mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), k, 0, action, mods);
+  private void screenEvent(Runnable callback) {
+    if (screen == null || Minecraft.getInstance().screen != screen) return;
+    try (var scope = VirtualInput.modifierScope(screen, GameInputPolicy.modifierKeys(mods))) {
+      event(callback);
+    }
+  }
+
+  private void pressWorldMapping(KeyMapping mapping) {
+    var binding = mapping.getKey();
+    var matches = Arrays.stream(Minecraft.getInstance().options.keyMappings)
+        .filter(candidate -> candidate.getKey().equals(binding)).toList();
+    boolean toggle = matches.stream().anyMatch(ToggleKeyMapping.class::isInstance);
+    String refusal = GameInputPolicy.worldKeyRefusal(
+        binding.getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM
+            ? binding.getValue() : 0, mods, toggle);
+    if (!refusal.isEmpty()) {
+      finish("[" + refusal + "] Raw world modifier/toggle holds are unsupported");
+      return;
+    }
+    if (mapping.isUnbound() || !mapping.getKeyConflictContext().isActive()
+        || mapping.getKeyModifier() != net.neoforged.neoforge.client.settings.KeyModifier.NONE
+        || matches.size() != 1) {
+      finish("[WORLD_KEY_UNAVAILABLE] A unique, active and unmodified binding is required");
+      return;
+    }
+    worldMapping = mapping;
+    if (mapping.isDown()) {
+      finish("[INPUT_IN_USE] Binding is already held; no synthetic press sent");
+      return;
+    }
+    worldMappingOwned = true;
+    mapping.setDown(true);
+    KeyMapping.click(mapping.getKey());
   }
 
   private static net.minecraft.client.gui.components.EditBox chatInput(
@@ -76,13 +110,16 @@ public final class GameInputJob extends Actions.Job {
       finish("失败：[PERMISSION_REQUIRED] 完全游戏控制已关闭");
       return;
     }
-    if (!Store.config.backgroundInput && !mc.isWindowActive()) {
-      finish("输入已释放：后台输入关闭且当前窗口失去焦点。");
+    if (!Companion.inputFocusPermitted() || LocalDialogue.editing || mc.player == null
+        || mc.level != world || epoch != Agent.epoch) {
+      finish("[INPUT_BLOCKED] Game input not authorized in this context");
       return;
     }
     if (!started) {
       ScreenInput.validate(Rules.requiredLong(args, "screen_view"));
       screen = mc.screen;
+      dispatchWindow = mc.getWindow().getWindow();
+      dispatchPlayer = mc.player;
       if (Panel.managing(screen)) {
         finish("失败：不允许Agent修改自己的设置/授权");
         return;
@@ -139,7 +176,7 @@ public final class GameInputJob extends Actions.Job {
       }
       started = true;
       if (kind.equals("key")) {
-        for (int k : keys)
+        for (int k : GameInputPolicy.keys(key, mods))
           if (Companion.STOP.matches(k, 0)
               || Companion.PANEL.matches(k, 0)
               || Companion.QUICK_START.matches(k, 0)
@@ -149,16 +186,36 @@ public final class GameInputJob extends Actions.Job {
             finish("失败：伙伴控制快捷键保留给玩家");
             return;
           }
-        VirtualInput.begin(keys);
-        held = true;
-        event(() -> keys.forEach(k -> keyEvent(k, GLFW.GLFW_PRESS)));
+        if (screen == null) {
+          var bindings = Arrays.stream(mc.options.keyMappings)
+              .filter(mapping -> mapping.matches(key, 0)).toList();
+          String refusal = GameInputPolicy.worldKeyRefusal(key, mods,
+              bindings.stream().anyMatch(ToggleKeyMapping.class::isInstance));
+          if (!refusal.isEmpty()) {
+            finish("[" + refusal + "] Raw world modifier/toggle holds are unsupported");
+            return;
+          }
+          if (bindings.size() != 1) {
+            finish("[WORLD_KEY_UNAVAILABLE] A unique ordinary world key binding is required");
+            return;
+          }
+          worldLease = VirtualInput.acquireOwnerLease("GameInputJob", Set.of(key));
+          if (worldLease == 0) {
+            finish("[INPUT_LEASE_DENIED] World key input was not acquired");
+            return;
+          }
+          pressWorldMapping(bindings.getFirst());
+        } else {
+          held = true;
+          screenEvent(() -> screen.keyPressed(key, 0, mods));
+        }
       } else if (kind.equals("text")) {
         String text = Agent.str(args, "text", "");
         if (text.length() > 1024 || text.codePoints().anyMatch(Character::isISOControl)) {
           finish("失败：文本最多1024字符且不含控制符");
           return;
         }
-        event(() -> text.chars().forEach(c -> screen.charTyped((char) c, mods)));
+        for (int c : text.toCharArray()) screenEvent(() -> screen.charTyped((char) c, mods));
         finish("文本输入已发送到当前焦点；未按Enter，结果需观察。");
         return;
       } else if (screen == null) {
@@ -166,15 +223,21 @@ public final class GameInputJob extends Actions.Job {
           finish("失败：世界鼠标仅支持左键攻击/右键使用");
           return;
         }
-        var mapping = button == 0 ? mc.options.keyAttack : mc.options.keyUse;
-        held = true;
-        PlayerControls.hold(mapping);
-        net.minecraft.client.KeyMapping.click(mapping.getKey());
+        if (mods != 0) {
+          finish("[UNSUPPORTED_MODIFIER_HOLD] World mouse clicks do not accept raw modifiers");
+          return;
+        }
+        pressWorldMapping(button == 0 ? mc.options.keyAttack : mc.options.keyUse);
       } else {
         x = coord("x", mc.getWindow().getGuiScaledWidth());
         y = coord("y", mc.getWindow().getGuiScaledHeight());
         navigationBefore = ScreenInput.navigationState();
         AgentPointer.begin(x, y);
+        pointerStarted = AgentPointer.active();
+        if (!pointerStarted) {
+          finish("[INPUT_LEASE_DENIED] GUI pointer input was not acquired");
+          return;
+        }
         ScreenInput.position(x, y);
         if (kind.equals("move")) return;
         if (kind.equals("scroll")) {
@@ -183,34 +246,31 @@ public final class GameInputJob extends Actions.Job {
             finish("失败：滚动amount为-10..10且非0");
             return;
           }
-          // Ctrl+wheel is how FTB (and most modded GUIs) zoom; Screen.hasControlDown()
-          // reads live GLFW key state, so the modifier must be held as a virtual key
-          // for the duration of the scroll, not just passed as an event modifier.
-          // Deliberately not setting `held`: stop() would then replay a
-          // screen.mouseReleased(...) that a wheel event never had. VirtualInput.clear()
-          // runs unconditionally in stop()'s finally block, so the held keys are still freed.
-          var scrollMods = GameInputPolicy.modifierKeys(mods);
-          if (!scrollMods.isEmpty()) VirtualInput.begin(scrollMods);
-          event(() -> screen.mouseScrolled(x, y, 0, amount));
+          screenEvent(() -> screen.mouseScrolled(x, y, 0, amount));
           completing = true;
           return;
         }
         held = true;
-        // Screen.hasShiftDown()/hasControlDown() read live key state, so hold the modifiers as
-        // virtual keys for the whole click/drag; stop() clears them in its finally block.
-        var clickMods = GameInputPolicy.modifierKeys(mods);
-        if (!clickMods.isEmpty()) VirtualInput.begin(clickMods);
         AgentPointer.button(button, true);
-        event(() -> screen.mouseClicked(x, y, button));
+        screenEvent(() -> screen.mouseClicked(x, y, button));
       }
       return;
     }
-    if (mc.screen != screen) {
+    if (mc.screen != screen || mc.player != dispatchPlayer || mc.getWindow().getWindow() != dispatchWindow) {
       finish("输入已释放；界面已变化，请重新inspect_screen。");
       return;
     }
-    VirtualInput.beat();
-    if (screen != null && !kind.equals("key") && !kind.equals("text")) AgentPointer.beat();
+    if (worldLease != 0 && !VirtualInput.beatOwner(worldLease)) {
+      finish("[INPUT_LEASE_REVOKED] World key input stopped");
+      return;
+    }
+    if (pointerStarted) {
+      if (!AgentPointer.active()) {
+        finish("[INPUT_LEASE_REVOKED] GUI pointer input stopped");
+        return;
+      }
+      AgentPointer.beat();
+    }
     if (completing) {
       var after = ScreenInput.navigationState();
       finish(
@@ -224,7 +284,7 @@ public final class GameInputJob extends Actions.Job {
       return;
     }
     if (kind.equals("key") && screen != null && ticks > 0 && ticks % 4 == 0)
-      event(() -> keyEvent(key, GLFW.GLFW_REPEAT));
+      screenEvent(() -> screen.keyPressed(key, 0, mods));
     if (kind.equals("drag")) {
       double tx = coord("to_x", mc.getWindow().getGuiScaledWidth()),
           ty = coord("to_y", mc.getWindow().getGuiScaledHeight());
@@ -232,7 +292,7 @@ public final class GameInputJob extends Actions.Job {
       AgentPointer.move(nx, ny);
       ScreenInput.position(nx, ny);
       double dx = nx - x, dy = ny - y;
-      event(() -> screen.mouseDragged(nx, ny, button, dx, dy));
+      screenEvent(() -> screen.mouseDragged(nx, ny, button, dx, dy));
       x = nx;
       y = ny;
     }
@@ -241,31 +301,35 @@ public final class GameInputJob extends Actions.Job {
 
   @Override
   void stop() {
+    var mc = Minecraft.getInstance();
     try {
-      if (held)
-        event(
-            () -> {
-              if (kind.equals("key")) {
-                var list = new ArrayList<>(keys);
-                Collections.reverse(list);
-                for (int k : list) {
-                  net.minecraft.client.KeyMapping.set(
-                      com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM.getOrCreate(k), false);
-                  try {
-                    keyEvent(k, GLFW.GLFW_RELEASE);
-                  } catch (RuntimeException ignored) {
-                    // A mod callback may fail, but all remaining owned keys must still be released.
-                  }
-                }
-              } else if (screen != null) screen.mouseReleased(x, y, button);
-            });
+      boolean sameContext = epoch == Agent.epoch && mc.level == world && mc.player == dispatchPlayer
+          && mc.getWindow().getWindow() == dispatchWindow && mc.screen == screen;
+      if (held && screen != null && sameContext && !LocalDialogue.editing
+          && Companion.inputFocusPermitted()) {
+        if (kind.equals("key")) screenEvent(() -> screen.keyReleased(key, 0, mods));
+        else if (pointerStarted && AgentPointer.active()) {
+          screenEvent(() -> screen.mouseReleased(x, y, button));
+        }
+      }
+      if (worldMappingOwned && worldMapping != null) {
+        var binding = worldMapping.getKey();
+        // Only clear the ordinary state we set; preserve a real press that took over the binding.
+        boolean physicallyDown = switch (binding.getType()) {
+          case KEYSYM -> GLFW.glfwGetKey(dispatchWindow, binding.getValue()) == GLFW.GLFW_PRESS;
+          case MOUSE -> GLFW.glfwGetMouseButton(dispatchWindow, binding.getValue()) == GLFW.GLFW_PRESS;
+          default -> false;
+        };
+        if (!physicallyDown) worldMapping.setDown(false);
+      }
     } catch (RuntimeException releaseFailure) {
       RuntimeStats.add("game_input_release_errors");
     } finally {
       held = false;
-      for (int b = 0; b < 3; b++) AgentPointer.button(b, false);
-      VirtualInput.clear();
-      super.stop();
+      worldMappingOwned = false;
+      VirtualInput.releaseOwner(worldLease);
+      if (pointerStarted && AgentPointer.active()) AgentPointer.clear();
+      pointerStarted = false;
     }
   }
 }

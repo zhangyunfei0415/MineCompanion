@@ -26,7 +26,8 @@ import net.minecraft.util.FormattedCharSequence;
  * backed solely by {@link NeoSettingsPort}, {@link WorkJournalPort}, and {@link
  * NeoCapabilityRegistry}.
  */
-public final class NeoWorkbenchScreen extends Screen {
+public final class NeoWorkbenchScreen extends Screen
+    implements dev.mibao.companion.Panel.ManagedScreen {
   public record SegmentOption(String label, boolean selected, Runnable action) {}
 
   public record BadgeItem(String text, int color) {}

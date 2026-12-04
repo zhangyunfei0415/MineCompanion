@@ -84,7 +84,7 @@ public final class Agent {
   private static long nextRun, pickupAfter;
   private static int turns;
   private static Future<?> request;
-  private static boolean oldPause;
+  private static boolean oldPause, pauseOverrideApplied;
   private static String runningSkill = "", controlDimension = "";
   private static String activeCallId = "";
 
@@ -147,8 +147,13 @@ public final class Agent {
       return;
     }
     if (!enabled) {
-      oldPause = mc().options.pauseOnLostFocus;
-      mc().options.pauseOnLostFocus = false;
+      if (Store.config != null && Store.config.backgroundInput && mc().options != null) {
+        oldPause = mc().options.pauseOnLostFocus;
+        mc().options.pauseOnLostFocus = false;
+        pauseOverrideApplied = true;
+      } else {
+        pauseOverrideApplied = false;
+      }
     }
     controlDimension = mc().level.dimension().location().toString();
     enabled = true;
@@ -210,6 +215,7 @@ public final class Agent {
   }
 
   public static void stop(String why) {
+    LocalDialogue.close(why, false);
     FollowControl.stop("跟随结束 · " + why);
     DutyScheduler.disarmForSafety("停止接管 · " + why);
     stopInternal(why, false);
@@ -236,6 +242,15 @@ public final class Agent {
     Actions.cancel();
     state = paused ? "任务已取消 · 保持暂停" : "任务已取消 · 等待新任务";
     Companion.notifyUser(why);
+  }
+
+  static void cancelForTextEntry(String why) {
+    queuedTasks.clear();
+    if (!enabled) return;
+    TaskGateway.interruptActive("interrupted_unknown_result", why);
+    CommunityTasks.superseded();
+    LogisticsRuntime.halt();
+    cancelSubmittedTask(why);
   }
 
   static void cancelForegroundJob(String why) {
@@ -291,22 +306,24 @@ public final class Agent {
   public static void harnessDisconnected(String why) {
     FollowControl.stop("控制连接结束，已停止跟随");
     boolean inFlight = HarnessController.foregroundBusy() || TaskGateway.hasActive();
+    String pendingReqId = inFlight ? HarnessController.activeRequestId() : "";
     stopInternal(why, enabled, false, true);
     CommunityTasks.handoffDriver(
-        "HARNESS", Store.config.driver, why, inFlight, "", System.currentTimeMillis());
+        "HARNESS", Store.config.driver, why, inFlight, pendingReqId, System.currentTimeMillis());
   }
 
   public static void switchDriver(String newDriver) {
     String targetDriver = "HARNESS".equals(newDriver) ? "HARNESS" : "API";
     String prevDriver = Store.config.driver == null ? "API" : Store.config.driver;
     boolean inFlight = HarnessController.foregroundBusy() || TaskGateway.hasActive();
+    String pendingReqId = inFlight ? HarnessController.activeRequestId() : "";
     stopInternal("切换" + targetDriver + "规划入口", false, false, true);
     CommunityTasks.handoffDriver(
         prevDriver,
         targetDriver,
         "切换驱动：" + prevDriver + " -> " + targetDriver,
         inFlight,
-        "",
+        pendingReqId,
         System.currentTimeMillis());
     Store.config.driver = targetDriver;
     if ("HARNESS".equals(targetDriver)) {
@@ -328,52 +345,62 @@ public final class Agent {
 
   private static void stopInternal(
       String why, boolean keepTakeover, boolean preserveHarness, boolean handoffMode) {
-    DecisionService.invalidate();
-    TaskGateway.interruptActive("interrupted_unknown_result", why);
-    Cooperation.reset();
-    lastEpochReason = why;
-    if (enabled) CompanionIdentity.record("halt", why + "；未完成动作不自动恢复");
-    if (!handoffMode) CommunityTasks.halt();
-    LogisticsRuntime.halt();
-    HealthRecovery.reset();
-    CombatEvidence.cancelDefense();
-    NavigationEngine.cancelActive(why);
-    PlayerControls.release();
-    VirtualInput.clear();
-    AgentPointer.clear();
-    AgentPointer.endProbe();
-    if (!handoffMode) LocalDialogue.close();
-    if (!keepTakeover) {
-      WatchMode.clear();
-      dev.mibao.companion.neo.input.InputControl.stop(why);
-      FollowControl.stop(why);
+    try {
+      DecisionService.invalidate();
+      TaskGateway.interruptActive("interrupted_unknown_result", why);
+      Cooperation.reset();
+      lastEpochReason = why;
+      if (enabled) CompanionIdentity.record("halt", why + "；未完成动作不自动恢复");
+      if (!handoffMode) CommunityTasks.halt();
+      LogisticsRuntime.halt();
+      HealthRecovery.reset();
+      CombatEvidence.cancelDefense();
+      SoundReflex.reset();
+      NavigationEngine.cancelActive(why);
+      PlayerControls.release();
+      VirtualInput.clear();
+      AgentPointer.clear();
+      AgentPointer.endProbe();
+      LocalDialogue.close(why, false);
+      if (!keepTakeover) {
+        WatchMode.clear();
+        WatchMode.clearPhysicalLedger();
+        dev.mibao.companion.neo.input.InputControl.stop(why);
+        FollowControl.stop(why);
+      }
+      if (!preserveHarness) HarnessController.interrupted(why);
+      ActionTrace.interrupted(why);
+      StreamProgress.cancel(why);
+      epoch++;
+      cancelActiveJobs();
+      paused = keepTakeover && paused;
+      if (!paused) PauseControl.source = PauseControl.Source.NONE;
+      else if (!preserveHarness && PauseControl.source == PauseControl.Source.HARNESS)
+        PauseControl.source = PauseControl.Source.SYSTEM;
+      if (request != null) request.cancel(true);
+      request = null;
+      clearPendingApproval();
+      calls.clear();
+      skillSteps.clear();
+      queuedTasks.clear();
+      runningSkill = "";
+      task = "";
+      turns = 0;
+      clearPrivateSessionState();
+      Actions.cancel();
+      state = why;
+      Companion.notifyUser(why);
+      Store.save();
+    } finally {
+      if (!keepTakeover) {
+        if (pauseOverrideApplied && mc() != null && mc().options != null) {
+          mc().options.pauseOnLostFocus = oldPause;
+        }
+        pauseOverrideApplied = false;
+      }
+      enabled = keepTakeover;
+      busy = false;
     }
-    if (!preserveHarness) HarnessController.interrupted(why);
-    ActionTrace.interrupted(why);
-    StreamProgress.cancel(why);
-    epoch++;
-    cancelActiveJobs();
-    paused = keepTakeover && paused;
-    if (!paused) PauseControl.source = PauseControl.Source.NONE;
-    else if (!preserveHarness && PauseControl.source == PauseControl.Source.HARNESS)
-      PauseControl.source = PauseControl.Source.SYSTEM;
-    if (request != null) request.cancel(true);
-    request = null;
-    if (enabled && !keepTakeover) mc().options.pauseOnLostFocus = oldPause;
-    enabled = keepTakeover;
-    busy = false;
-    clearPendingApproval();
-    calls.clear();
-    skillSteps.clear();
-    queuedTasks.clear();
-    runningSkill = "";
-    task = "";
-    turns = 0;
-    clearPrivateSessionState();
-    Actions.cancel();
-    state = why;
-    Companion.notifyUser(why);
-    Store.save();
   }
 
   private static void cancelActiveJobs() {
@@ -393,8 +420,9 @@ public final class Agent {
 
   public static void clearContinuationTasksForSafety() {
     cancelActiveJobs();
-    clearPendingApproval();
-    calls.clear();
+    skillSteps.clear();
+    runningSkill = "";
+    abandonPendingCalls("现场有危险，作业中断。先重新观察并核实原回执。");
   }
 
   static void cancelSingleCommunityTask(String why) {
@@ -619,6 +647,7 @@ public final class Agent {
   }
 
   public static void tick() {
+    if (LocalDialogue.editing) return;
     if (!controlWorldValid()) return;
     if (!enabled || paused || mc().player == null || mc().player.isDeadOrDying()) return;
     if (HealthRecovery.restricted()) return;
@@ -772,6 +801,7 @@ public final class Agent {
   }
 
   private static void submitInternal(String text, boolean local, boolean allowLocalShortcuts) {
+    if (LocalDialogue.editing) return;
     var follow = local && allowLocalShortcuts ? ChatCommand.follow(text) : null;
     if (follow != null) {
       FollowControl.command(follow, "", Companion::notifyUser);
@@ -2058,6 +2088,10 @@ public final class Agent {
   static void execute(
       String tool, JsonObject args, java.util.function.Consumer<String> callback, Runnable preflight) {
     final java.util.function.Consumer<String> done = ActionTrace.wrap(tool, args, callback);
+    if (LocalDialogue.editing && Rules.WRITE.contains(tool)) {
+      done.accept("[LOCAL_TEXT_ACTIVE] Refusing writes while the player is typing");
+      return;
+    }
     if (Rules.WRITE.contains(tool)) DecisionService.invalidate();
     JsonObject safeArgs = args == null ? new JsonObject() : args;
     PreDispatchGate.Verdict verdict = PreDispatchGate.check(tool, safeArgs, liveGateEnv());
@@ -2181,6 +2215,10 @@ public final class Agent {
 
   private static void perform(
       String tool, JsonObject a, java.util.function.Consumer<String> done, Runnable preflight) {
+    if (LocalDialogue.editing && Rules.WRITE.contains(tool)) {
+      done.accept("[LOCAL_TEXT_ACTIVE] Refusing writes while the player is typing");
+      return;
+    }
     try {
       if (HealthRecovery.restricted() && !HealthRecovery.allowed(tool)) {
         done.accept("失败：[RECOVERY_REQUIRED] 生命恢复中，旧作业已停止；先观察、进食或等待恢复，不重复危险动作。");

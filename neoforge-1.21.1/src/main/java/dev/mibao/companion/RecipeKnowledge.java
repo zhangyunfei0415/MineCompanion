@@ -41,7 +41,11 @@ public final class RecipeKnowledge {
     o.addProperty("item", BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
     o.addProperty("count", s.getCount());
     o.addProperty("fingerprint", WorldSense.fingerprint(s));
-    if (NeoItemCompat.hasTag(s)) o.addProperty("nbt", NeoItemCompat.tagOf(s).toString());
+    if (NeoItemCompat.hasTag(s)) {
+      var tag = NeoItemCompat.tagOf(s);
+      if (tag != null) o.addProperty("nbt", tag.toString());
+      else o.addProperty("nbt_unverifiable", true);
+    }
     return o;
   }
 

@@ -7,7 +7,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
-import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -46,7 +45,6 @@ public final class PlaceJob extends Actions.Job {
   private net.minecraft.world.level.block.Block block;
   private net.minecraft.world.level.block.state.BlockState beforePlaceState;
   private boolean sneaking;
-  private int sneakWarmup;
   private final SneakHold sneakHold = new SneakHold();
   private final boolean creative;
   private BlockPos scaffoldingStackAnchor;
@@ -115,6 +113,10 @@ public final class PlaceJob extends Actions.Job {
 
   @Override
   void tick() {
+    if ((phase <= 1 || phase == 15) && (LocalDialogue.editing || !Companion.inputFocusPermitted())) {
+      finish("[INPUT_BLOCKED] Placement input not authorized");
+      return;
+    }
     if (++ticks > 2400) {
       finish("部分完成：[PLACE_TIMEOUT] 放置超时，请核对现场，不自动重复。");
       return;
@@ -235,7 +237,6 @@ public final class PlaceJob extends Actions.Job {
       nav.stop();
       aimAnchor = mc().player.position();
       aim.reset();
-      sneakWarmup = 0;
       phase = 15;
       return;
     }
@@ -279,18 +280,8 @@ public final class PlaceJob extends Actions.Job {
       if (scaffoldingStackAnchor != null) {
         sneakHold.release();
         sneaking = false;
-        if (mc().player.isShiftKeyDown()) {
+        if (blocksScaffoldingStack(true, mc().player.isShiftKeyDown())) {
           // Vanilla ScaffoldingBlockItem stacks upward only when NOT sneaking against an existing scaffold side face.
-          if (sneakReleaseTicks == 0) {
-            if (mc().getConnection() != null) {
-              mc()
-                  .getConnection()
-                  .send(
-                      new ServerboundPlayerCommandPacket(
-                          mc().player, ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
-            }
-            mc().player.setShiftKeyDown(false);
-          }
           if (++sneakReleaseTicks > 5) {
             finish("失败：[SNEAK_CONFLICT] 玩家持续潜行中，无法进行脚手架垂直叠放。");
             return;
@@ -302,10 +293,10 @@ public final class PlaceJob extends Actions.Job {
         boolean forceSneak = requiresForceSneak(stack, hit);
         boolean needSneak = forceSneak || isInteractiveSupport(hit.getBlockPos());
         if (needSneak) {
-          if (forceSneak || !mc().player.isShiftKeyDown()) {
-            sneakHold.hold();
-            sneaking = true;
-            if (forceSneak && ++sneakWarmup < 2) return;
+          sneaking = true;
+          if (!sneakHold.holdReady("PlaceJob")) {
+            if (sneakHold.failed()) finish("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed; placement not sent");
+            return;
           }
           var hitNow = resolvePlacementHit();
           if (hitNow == null) {
@@ -316,6 +307,7 @@ public final class PlaceJob extends Actions.Job {
           hit = hitNow;
         } else if (sneaking) {
           releaseSneak();
+          return; // Wait for vanilla to sample and send the new movement state.
         }
       }
       if (hit == null
@@ -356,11 +348,11 @@ public final class PlaceJob extends Actions.Job {
       }
       mc().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
       player.swing(InteractionHand.MAIN_HAND);
+      releaseSneak();
       phase = 2;
       wait = 0;
       return;
     }
-    if (sneaking) sneakHold.maintain();
     var server = PlayerEvidence.block(pos);
     var live = mc().level.getBlockState(pos);
     boolean matched =
@@ -502,17 +494,13 @@ public final class PlaceJob extends Actions.Job {
         + (candidates.isEmpty() || nav.error().contains("candidates=") ? "" : "；" + candidates);
   }
 
+  static boolean blocksScaffoldingStack(boolean stacking, boolean shiftDown) {
+    return stacking && shiftDown;
+  }
+
   private void releaseSneak() {
     sneakHold.release();
-    if (sneaking && mc().player != null) {
-      mc().player.setShiftKeyDown(false);
-      if (mc().getConnection() != null)
-        mc().getConnection()
-            .send(
-                new ServerboundPlayerCommandPacket(
-                    mc().player, ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
-      sneaking = false;
-    }
+    sneaking = false;
   }
 
   @Override

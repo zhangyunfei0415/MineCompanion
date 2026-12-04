@@ -86,16 +86,24 @@ public final class SoundSense {
             player.getX(), player.getZ(), player.getYRot(), sound.getX(), sound.getZ(), directionless);
     BUFFER.record(id, tier, bearing, dist, sound.getX(), sound.getY(), sound.getZ(), now);
 
-    if (Store.config.soundReflex) {
-      if (tier == SoundPolicy.Tier.LETHAL
-          && !directionless
-          && dist <= 9.0
-          && (id.equals("minecraft:entity.creeper.primed")
-              || id.equals("minecraft:entity.tnt.primed"))) {
-        SoundReflex.triggerDanger(id, sound.getX(), sound.getY(), sound.getZ(), dist);
-      } else if (id.equals("minecraft:block.lava.pop") && !directionless && dist <= 5.5) {
-        SoundReflex.triggerMiningLavaStop(id, sound.getX(), sound.getY(), sound.getZ(), dist);
-      }
+    if (Store.config.soundReflex && !directionless) {
+      var position = new net.minecraft.world.phys.Vec3(sound.getX(), sound.getY(), sound.getZ());
+      Runnable reflex = () -> {
+        if (mc.level != level || mc.player != player || !Store.config.soundReflex) return;
+        if (tier == SoundPolicy.Tier.LETHAL
+            && dist <= 9.0
+            && (id.equals("minecraft:entity.creeper.primed")
+                || id.equals("minecraft:entity.tnt.primed"))) {
+          SoundReflex.triggerDanger(id, position.x, position.y, position.z, dist);
+        } else if (id.equals("minecraft:block.lava.pop") && dist <= 5.5) {
+          SoundReflex.triggerMiningLavaStop(id, position.x, position.y, position.z, dist);
+        } else if (tier == SoundPolicy.Tier.WARN && dist <= 12
+            && (source.equals("HOSTILE") || SoundReflex.isAttackCue(id))) {
+          SoundReflex.warn(id, bearing, position.x, position.y, position.z);
+        }
+      };
+      if (mc.isSameThread()) reflex.run();
+      else mc.execute(reflex);
     }
   }
 

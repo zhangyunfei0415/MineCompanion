@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.mibao.companion.LocalDialogue;
+import java.util.List;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -55,6 +57,17 @@ class InputHooksTest {
         assertTrue(InputControl.mouseButton(true, 0));
         assertFalse(InputControl.mouseButton(false, 1));
         assertTrue(InputControl.permitBreak(BlockPos.ZERO));
+        assertEquals(-1, InputControl.keyState(17L, GLFW.GLFW_KEY_UNKNOWN));
+        assertEquals(-1, InputControl.keyState(17L, GLFW.GLFW_KEY_LEFT_SHIFT));
+        assertEquals(-1, InputControl.keyState(17L, GLFW.GLFW_KEY_RIGHT_SUPER));
+        assertFalse(InputControl.beginLease(InputControl.epoch(), List.of(GLFW.GLFW_KEY_LEFT_SHIFT), 100L, false));
+        boolean prev = LocalDialogue.editing;
+        try {
+            LocalDialogue.editing = true;
+            assertFalse(InputControl.character(17L, 'a'));
+        } finally {
+            LocalDialogue.editing = prev;
+        }
     }
 
     private static void signature(Class<?> target, Class<?> returns, String name, Class<?>... arguments)

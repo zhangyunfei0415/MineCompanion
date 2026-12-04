@@ -56,8 +56,16 @@ public final class ProcessHud {
     Store.save();
   }
 
+  private static int screenX, screenY;
+  private static float screenScale = 1;
+
+  static void clearHitArea() {
+    w = h = 0;
+  }
+
   public static void render(
-      GuiGraphics g, int px, int py, int width, int bottom, StatusFeed.View status) {
+      GuiGraphics g, int px, int py, int width, int bottom, StatusFeed.View status,
+      int originX, int originY, float scale) {
     var mc = Minecraft.getInstance();
     if (!scope.equals(Store.scope())) {
       scope = Store.scope();
@@ -67,6 +75,9 @@ public final class ProcessHud {
     y = py;
     w = width;
     h = Math.max(60, bottom - py);
+    screenX = originX;
+    screenY = originY;
+    screenScale = scale;
     UiTheme t = UiTheme.current();
     int fg = t.text(), muted = t.textSecondary(), accent = t.accent();
     int bg = t.hudBg(Store.config.hudOpacity);
@@ -86,8 +97,11 @@ public final class ProcessHud {
         y + 21,
         muted,
         false);
+    boolean alert = Store.config.hudAlerts && (SoundReflex.active() || SoundReflex.alerting());
+    String detail = alert ? "警报 · " + (SoundReflex.active() ? SoundReflex.observe().get("detail").getAsString()
+        : SoundReflex.observe().get("sound").getAsString()) : status.detail;
     g.drawString(
-        mc.font, mc.font.plainSubstrByWidth(status.detail, w - 18), x + 9, y + 35, fg, false);
+        mc.font, mc.font.plainSubstrByWidth(detail, w - 18), x + 9, y + 35, alert ? t.danger() : fg, false);
     if (h < 112) {
       hits.clear();
       maxOffset = 0;
@@ -175,6 +189,8 @@ public final class ProcessHud {
   }
 
   public static boolean click(double mx, double my, int button) {
+    mx = (mx - screenX) / screenScale;
+    my = (my - screenY) / screenScale;
     if (!Store.config.hud || button != 0 || !Store.config.processDetailed || !inside(mx, my))
       return false;
     if (my < y + 32) {
@@ -194,6 +210,8 @@ public final class ProcessHud {
   }
 
   public static boolean scroll(double mx, double my, double amount) {
+    mx = (mx - screenX) / screenScale;
+    my = (my - screenY) / screenScale;
     if (!Store.config.hud || !Store.config.processDetailed || !inside(mx, my)) return false;
     if (amount < 0 && frozen == null) {
       frozen = events();

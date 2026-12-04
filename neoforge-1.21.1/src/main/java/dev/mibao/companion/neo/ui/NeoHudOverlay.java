@@ -92,11 +92,17 @@ public final class NeoHudOverlay {
     boolean harnessOn = settingsPort.harnessEnabled();
     var activeOrder = journalPort == null ? null : journalPort.active(state.worldScope());
 
-    int w = Math.min(state.sidebarWidth(), Math.max(120, width - 176));
-    int x = state.leftSide() ? 8 : width - w - 8;
+    var placement = dev.mibao.companion.HudPlacement.current();
+    int w = placement.contentWidth(width);
+    int x = 0;
     int bottomLimit = Math.max(72, height - 64);
-    int y = Math.min(state.topY(), Math.max(8, bottomLimit - 84));
+    int y = 0;
     int h = activeOrder != null ? 74 : 58;
+    if (w < 75 || placement.heightBudget(bottomLimit) < h) return;
+    var rect = placement.bounds(width, bottomLimit, h);
+    g.pose().pushPose();
+    g.pose().translate(rect.x(), rect.y(), 0);
+    g.pose().scale(placement.scale(), placement.scale(), 1);
     int bg = t.hudBg(state.opacityPercent());
     int accent = harnessOn ? t.accent() : t.textMuted();
 
@@ -153,6 +159,7 @@ public final class NeoHudOverlay {
         t.textMuted(),
         false);
 
+    g.pose().popPose();
     if (state.watching() && !"OFF".equals(snap.avatarStyle())) {
       renderAvatar(g, width, height, snap, state.avatarColumn(), t);
     }
@@ -187,11 +194,13 @@ public final class NeoHudOverlay {
     int column = NeoUiTheme.bounded(rawColumn, 0, 7);
     String avatarKey = snap.avatar() == null ? "DEEPSEEK" : snap.avatar();
     boolean mcStyle = "MC".equals(snap.avatarStyle());
-    int size = Math.min(64, Math.max(0, width - 220));
+    var config = dev.mibao.companion.Store.config;
+    int size = Math.min(dev.mibao.companion.Rules.bounded(config.avatarSize, 32, 100),
+        Math.min(width, Math.max(0, height - 78)));
     if (size < 32 || height < 140) return;
 
-    int x = 10;
-    int y = 36;
+    int x = config.avatarX < 0 ? 10 : Math.max(0, Math.min(width - size, config.avatarX));
+    int y = config.avatarY < 0 ? 36 : Math.max(0, Math.min(height - 78 - size, config.avatarY));
     if ("GEMINI".equals(avatarKey)) {
       ensureGeminiSize(mc, mcStyle);
     } else if ("CHATGPT".equals(avatarKey) && !mcStyle) {

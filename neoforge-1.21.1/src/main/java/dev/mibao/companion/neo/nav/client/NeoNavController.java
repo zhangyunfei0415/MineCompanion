@@ -5,10 +5,11 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.mibao.companion.Agent;
 import dev.mibao.companion.FollowControl;
 import dev.mibao.companion.NavigationEngine;
+import dev.mibao.companion.Navigator;
 import dev.mibao.companion.Reach;
+import dev.mibao.companion.neo.follow.NeoFollowController;
 import dev.mibao.companion.neo.input.InputControl;
 import dev.mibao.companion.neo.nav.core.ArrayNavSnapshot;
-import dev.mibao.companion.neo.nav.core.CellKind;
 import dev.mibao.companion.neo.nav.core.EdgeBlacklist;
 import dev.mibao.companion.neo.nav.core.MoveAction;
 import dev.mibao.companion.neo.nav.core.NavBotState;
@@ -39,6 +40,7 @@ import net.minecraft.client.Options;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -47,6 +49,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -102,6 +105,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   private final AtomicBoolean replanInFlight = new AtomicBoolean(false);
   private final AtomicBoolean spliceInFlight = new AtomicBoolean(false);
   private final AtomicLong sessionSeq = new AtomicLong(0L);
+  private volatile long cancelledSession;
   private final AtomicLong planSeq = new AtomicLong(0L);
   private final Object commitLock = new Object();
   private final AtomicReference<NavPath> activePath = new AtomicReference<>();
@@ -126,7 +130,9 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   private boolean armedMode;
   private long leaseEpoch;
   private boolean holdsLease;
-  private boolean ownsVirtualInput;
+  private long virtualInputToken;
+  private Set<Integer> virtualInputKeys = Set.of();
+  private final String virtualInputOwner = "NeoNav:" + java.util.UUID.randomUUID();
   private boolean ownedFlight;
   private boolean ownedSprint;
   private boolean hadFlightPermission;
@@ -218,7 +224,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (mc == null || mc.player == null || mc.level == null) {
       return false;
     }
-    if (mc.screen != null || mc.isPaused() || Agent.paused) {
+    if (mc.screen != null || !Navigator.motionAllowed()) {
       return false;
     }
     boolean canFly = ChunkNavSnapshotBuilder.hasFlightCapability(mc.player);
@@ -230,6 +236,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       return false;
     }
 
+    NeoFollowController.stopForNavigation();
     FollowControl.suspend(flightBypass ? "flight nav takeover" : "neonav takeover");
     stopInternal(Phase.IDLE, "restarting");
 
@@ -295,12 +302,37 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   }
 
   @Override
+  public boolean consumeCancelledIfSession(long expectedSession) {
+    if (expectedSession != 0L && cancelledSession != expectedSession) {
+      return false;
+    }
+    return cancelled.getAndSet(false);
+  }
+
+  /** Handle of the current navigation task; changes on every start and every stop. */
+  @Override
+  public long session() {
+    return sessionSeq.get();
+  }
+
+  @Override
+  public boolean stopIfSession(long expectedSession, String reason) {
+    if (expectedSession != 0L
+        && (!running.get() || sessionSeq.get() != expectedSession)) {
+      return false;
+    }
+    stopInternal(Phase.STOPPED, reason == null || reason.isBlank() ? "stopped" : reason);
+    return true;
+  }
+
+  @Override
   public void stop() {
     stopInternal(Phase.STOPPED, "stopped");
   }
 
   @Override
   public void cancel(String reason) {
+    cancelledSession = sessionSeq.get();
     cancelled.set(true);
     stopInternal(Phase.CANCELLED, reason == null ? "cancelled" : reason);
   }
@@ -310,7 +342,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (!closed.compareAndSet(false, true)) {
       return;
     }
-    if (running.get() || holdsLease || ownsVirtualInput) {
+    if (running.get() || holdsLease || virtualInputToken != 0L) {
       stop();
     }
     if (busRegistered) {
@@ -371,10 +403,11 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
 
     LocalPlayer player = mc.player;
     ClientLevel level = mc.level;
+    if (!player.getAbilities().flying) ownedFlight = false;
     if ((hadFlightPermission || player.getAbilities().flying)
         && !ChunkNavSnapshotBuilder.hasFlightCapability(player)) {
       ownedFlight = false;
-      stopMovementOnly(mc);
+      stopMovementOnly();
       cancel("flight permission dropped");
       return;
     }
@@ -390,14 +423,17 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         return;
       }
       holdsLease = true;
-    } else {
-      updateVirtualInput(lastCmd, mc);
     }
 
     if (awaitingTouchdown) {
-      if (!player.getAbilities().flying
-          || (player.onGround() && Math.abs(player.getDeltaMovement().y) < 0.08)) {
-        setFlying(player, false);
+      // Independent ground proof (collision-derived onGround works for slabs/carpets alike); a
+      // dropped flying bit alone is not evidence of touchdown.
+      if (isTouchdownSettled(
+          player.onGround(),
+          player.getDeltaMovement().y,
+          player.isInWater(),
+          player.onClimbable())) {
+        if (ownedFlight && player.onGround()) setFlying(player, false);
         ownedFlight = false;
         awaitingTouchdown = false;
         touchdownTicks = 0;
@@ -411,7 +447,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
           touchdownRetryDone = true;
           beginReplan(mc, level, player, level.getGameTime(), "TOUCHDOWN_TIMEOUT_REPLAN");
         } else {
-          stopMovementOnly(mc);
+          stopMovementOnly();
           stopInternal(Phase.FAILED, "touchdown_timeout");
         }
         return;
@@ -499,7 +535,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         }
         return;
       }
-      if (!hoverGoal && player.getAbilities().flying && player.onGround()) {
+      if (!hoverGoal && ownedFlight && player.getAbilities().flying && player.onGround()) {
         setFlying(player, false);
         ownedFlight = false;
       }
@@ -511,7 +547,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (cmd.requestReplan()) {
       if ("PARTIAL_TAIL_REPLAN".equals(cmd.reason())) {
         if (++partialWaitRetries > MAX_PARTIAL_TAIL_RETRIES) {
-          stopMovementOnly(mc);
+          stopMovementOnly();
           stopInternal(Phase.FAILED, "PARTIAL_CHUNK_TIMEOUT");
           return;
         }
@@ -555,13 +591,28 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       activeSnapshot = snap;
       lastContext = ctx;
       nextSpliceAllowedTick = gameTick + SPLICE_RETRY_COOLDOWN_TICKS;
-      submitSplice(snap, ctx, cmd.spliceFromKey(), activeGoal, gameTick, path, cmd.nextCursor());
+      boolean spliceStartFlying = player.getAbilities().flying && !player.onGround();
+      submitSplice(
+          snap,
+          ctx,
+          cmd.spliceFromKey(),
+          activeGoal,
+          gameTick,
+          path,
+          cmd.nextCursor(),
+          spliceStartFlying);
     }
 
+    NavControlCommand finalCmd = cmd;
     if (cmd.useInteract()) {
       phase = Phase.OPEN_PASSAGE;
       lastReason = cmd.reason();
-      handleOpenPassage(mc, level, player, path, cmd, gameTick);
+      PassageResult passage = handleOpenPassage(mc, level, player, path, cmd, gameTick);
+      finalCmd = resolveCommandAfterPassage(cmd, passage, lastCmd);
+      if (finalCmd == null) {
+        // Replan/stop already issued; never write the stale policy command back.
+        return;
+      }
     } else {
       openPassageTicks = 0;
       openPassageCooldown = 0;
@@ -573,11 +624,17 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       lastReason = cmd.reason();
     }
 
-    lastCmd = cmd;
-    if (cmd.wantFlying() && !player.getAbilities().flying && ChunkNavSnapshotBuilder.hasFlightCapability(player)) {
+    lastCmd = finalCmd;
+    if (finalCmd.wantFlying()
+        && !player.getAbilities().flying
+        && ChunkNavSnapshotBuilder.hasFlightCapability(player)) {
       setFlying(player, true);
       ownedFlight = true;
-    } else if (!cmd.wantFlying() && !hoverGoal && player.getAbilities().flying && player.onGround()) {
+    } else if (!finalCmd.wantFlying()
+        && ownedFlight
+        && !hoverGoal
+        && player.getAbilities().flying
+        && player.onGround()) {
       setFlying(player, false);
       ownedFlight = false;
     }
@@ -609,7 +666,6 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     NavControlCommand cmd = lastCmd;
     var input = event.getInput();
     if (cmd == null) {
-      zeroInput(input);
       clearOwnedSprint();
       return;
     }
@@ -631,7 +687,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     input.forwardImpulse = cmd.moveForward();
     input.leftImpulse = cmd.moveStrafe();
     input.jumping = cmd.jump() || cmd.flyAscend();
-    input.shiftKeyDown = cmd.sneak() || cmd.flyDescend();
+    Navigator.addSneakIntent(input, cmd.sneak() || cmd.flyDescend());
 
     if (cmd.sprint() && forward && !input.shiftKeyDown) {
       if (!playerRef.isSprinting()) {
@@ -643,7 +699,35 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     }
   }
 
-  private void handleOpenPassage(
+  /** Independent touchdown proof so slabs/carpets settle cleanly and mid-air loss does not pass. */
+  public static boolean isTouchdownSettled(
+      boolean onGround, double velY, boolean inWater, boolean onClimbable) {
+    return (onGround && Math.abs(velY) < 0.08) || inWater || onClimbable;
+  }
+
+  /** Resolves the tick's final command from the passage handler outcome without clobbering overrides. */
+  public static NavControlCommand resolveCommandAfterPassage(
+      NavControlCommand policyCmd, PassageResult result, NavControlCommand passageCmd) {
+    if (result == PassageResult.TERMINATED) {
+      return null;
+    }
+    if (result == PassageResult.OVERRIDE && passageCmd != null) {
+      return passageCmd;
+    }
+    return policyCmd;
+  }
+
+  /** Outcome of {@link #handleOpenPassage}: who owns this tick's final command. */
+  public enum PassageResult {
+    /** Keep the policy command. */
+    POLICY,
+    /** handleOpenPassage chose its own command and stored it in lastCmd. */
+    OVERRIDE,
+    /** A replan/stop was already issued; the tick must end without writing a command. */
+    TERMINATED
+  }
+
+  private PassageResult handleOpenPassage(
       Minecraft mc,
       ClientLevel level,
       LocalPlayer player,
@@ -665,7 +749,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       triedIronTriggers.clear();
       lastClickedIronTrigger = null;
       beginReplan(mc, level, player, gameTick, "OPEN_PASSAGE_BLOCKED_REPLAN");
-      return;
+      return PassageResult.TERMINATED;
     }
 
     long interactKey = cmd.interactTargetKey();
@@ -675,7 +759,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       triedIronTriggers.add(lastClickedIronTrigger);
       lastClickedIronTrigger = null;
     }
-    BlockPos platePos = findAdjacentPressurePlate(level, doorPos);
+    BlockPos platePos = findAdjacentPressurePlate(level, player, doorPos);
     if (platePos != null) {
       Vec3 plateCenter = Vec3.atCenterOf(platePos);
       Vec3 delta = plateCenter.subtract(player.position());
@@ -702,8 +786,9 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
                 0L,
                 cmd.nextCursor(),
                 "STEP_ON_PRESSURE_PLATE");
+        return PassageResult.OVERRIDE;
       }
-      return;
+      return PassageResult.POLICY;
     }
     BlockPos clickTarget = findPassageClickTarget(level, player, doorPos, triedIronTriggers);
     if (clickTarget == null) {
@@ -716,12 +801,12 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
             NavExecutorPolicy.STUCK_BLACKLIST_TTL_TICKS);
       }
       beginReplan(mc, level, player, gameTick, "IRON_DOOR_NO_VERIFIED_TRIGGER");
-      return;
+      return PassageResult.TERMINATED;
     }
 
     BlockHitResult hit = Reach.mineFrom(clickTarget, player.getEyePosition());
     if (hit == null) {
-      return;
+      return PassageResult.POLICY;
     }
 
     Vec3 delta = hit.getLocation().subtract(player.getEyePosition());
@@ -734,7 +819,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
 
     if (openPassageCooldown > 0) {
       openPassageCooldown--;
-      return;
+      return PassageResult.POLICY;
     }
     if (mc.gameMode != null) {
       mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
@@ -743,29 +828,24 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       }
       openPassageCooldown = OPEN_PASSAGE_RETRY_COOLDOWN;
     }
+    return PassageResult.POLICY;
   }
 
-  private void stopMovementOnly(Minecraft mc) {
+  private void stopMovementOnly() {
     activePath.set(null);
     lastCmd = null;
     aimOverrideYaw = Float.NaN;
     aimOverridePitch = Float.NaN;
-    if (ownsVirtualInput) {
-      VirtualInput.clear();
-      ownsVirtualInput = false;
-    }
+    releaseVirtualInput();
     if (armedMode && holdsLease) {
       InputControl.beginLease(leaseEpoch, Set.of(), 350, false);
     }
     clearOwnedSprint();
-    if (mc != null && mc.player != null) {
-      zeroInput(mc.player.input);
-    }
   }
 
   private void beginReplan(
       Minecraft mc, ClientLevel level, LocalPlayer player, long gameTick, String reason) {
-    stopMovementOnly(mc);
+    stopMovementOnly();
     if (replanInFlight.get()) {
       return;
     }
@@ -785,41 +865,57 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
 
   public static boolean isLiveNextStepSafe(
       ClientLevel level, NavContext ctx, long fromKey, long toKey, MoveAction action) {
-    if (level == null || action == null) return false;
-    int nx = NavPos.x(toKey);
-    int ny = NavPos.y(toKey);
-    int nz = NavPos.z(toKey);
-    BlockPos feetPos = new BlockPos(nx, ny, nz);
-    if (!level.hasChunkAt(feetPos) || !level.getWorldBorder().isWithinBounds(feetPos)) {
+    if (level == null || action == null) {
       return false;
     }
-    short feetEnc = ChunkNavSnapshotBuilder.encodeBlock(level, feetPos, level.getBlockState(feetPos));
-    CellKind feetKind = NavSnapshot.decodeKind(feetEnc);
-    BlockPos headPos = feetPos.above();
-    short headEnc = ChunkNavSnapshotBuilder.encodeBlock(level, headPos, level.getBlockState(headPos));
-    CellKind headKind = NavSnapshot.decodeKind(headEnc);
-    if (feetKind.isHazardous() || headKind.isHazardous()) {
-      return false;
-    }
-    if (action != MoveAction.OPEN_PASSAGE) {
-      if (feetKind.isSolid() || feetKind.isClosedPassage()
-          || headKind.isSolid() || headKind.isClosedPassage()) {
-        return false;
-      }
-    }
-    if (NavExecutorPolicy.requiresStandableBelow(action)) {
-      int minY = ctx != null ? ctx.minY() : level.getMinBuildHeight();
-      if (ny - 1 < minY) return false;
-      BlockPos belowPos = feetPos.below();
-      short belowEnc =
-          ChunkNavSnapshotBuilder.encodeBlock(level, belowPos, level.getBlockState(belowPos));
-      CellKind belowKind = NavSnapshot.decodeKind(belowEnc);
-      if (belowKind.isHazardous() || belowKind.isFluid()
-          || !NavSnapshot.hasFlag(belowEnc, NavSnapshot.BIT_STANDABLE)) {
-        return false;
-      }
-    }
-    return true;
+    var border = level.getWorldBorder();
+    NavSnapshot liveView =
+        new NavSnapshot() {
+          @Override
+          public int minY() {
+            return level.getMinBuildHeight();
+          }
+
+          @Override
+          public int maxY() {
+            return level.getMaxBuildHeight() - 1;
+          }
+
+          @Override
+          public int borderMinX() {
+            return (int) Math.floor(border.getMinX());
+          }
+
+          @Override
+          public int borderMaxX() {
+            return (int) Math.ceil(border.getMaxX()) - 1;
+          }
+
+          @Override
+          public int borderMinZ() {
+            return (int) Math.floor(border.getMinZ());
+          }
+
+          @Override
+          public int borderMaxZ() {
+            return (int) Math.ceil(border.getMaxZ()) - 1;
+          }
+
+          @Override
+          public boolean isChunkLoaded(int cx, int cz) {
+            return level.hasChunk(cx, cz);
+          }
+
+          @Override
+          public short encodedCell(int x, int y, int z) {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (!level.hasChunkAt(pos)) {
+              return DEFAULT_AIR_CELL;
+            }
+            return ChunkNavSnapshotBuilder.encodeBlock(level, pos, level.getBlockState(pos));
+          }
+        };
+    return NavExecutorPolicy.isStepSafe(liveView, ctx, fromKey, toKey, action);
   }
 
   private void submitPlan(
@@ -899,7 +995,8 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       NavGoal goal,
       long currentTick,
       NavPath basePath,
-      int minPrefixCursor) {
+      int minPrefixCursor,
+      boolean startFlying) {
     AtomicBoolean planCancel = currentPlanCancel;
     long seq = sessionSeq.get();
     long pSeq = planSeq.get();
@@ -919,7 +1016,8 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
                     goal,
                     blacklist,
                     NavPlanner.PlanConfig.defaults(currentTick),
-                    () -> planCancel.get() || seq != sessionSeq.get() || pSeq != planSeq.get());
+                    () -> planCancel.get() || seq != sessionSeq.get() || pSeq != planSeq.get(),
+                    startFlying);
             if (planCancel.get()
                 || seq != sessionSeq.get()
                 || pSeq != planSeq.get()
@@ -984,10 +1082,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       InputControl.endLease(leaseEpoch);
       holdsLease = false;
     }
-    if (ownsVirtualInput) {
-      VirtualInput.clear();
-      ownsVirtualInput = false;
-    }
+    releaseVirtualInput();
 
     Minecraft mc = Minecraft.getInstance();
     LocalPlayer currentPlayer = mc != null ? mc.player : null;
@@ -998,7 +1093,8 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         && ownedFlight
         && playerRef != null
         && playerRef == currentPlayer
-        && playerRef.onGround()) {
+        && playerRef.onGround()
+        && Math.abs(playerRef.getDeltaMovement().y) < 0.08) {
       setFlying(playerRef, false);
     }
     ownedSprint = false;
@@ -1025,8 +1121,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         || mc.player != playerRef
         || mc.level != levelRef
         || mc.screen != null
-        || mc.isPaused()
-        || Agent.paused) {
+        || !Navigator.motionAllowed()) {
       return false;
     }
     if (playerRef.isPassenger() || playerRef.isFallFlying() || playerRef.isSpectator()) {
@@ -1098,25 +1193,83 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         Math.abs(triggerPos.getX() - doorPos.getX())
             + Math.abs(triggerPos.getY() - (doorPos.getY() + 1))
             + Math.abs(triggerPos.getZ() - doorPos.getZ());
-    if (manhattanLower == 1 || manhattanUpper == 1) {
-      return true;
-    }
-    int horizDist = Math.abs(triggerPos.getX() - doorPos.getX()) + Math.abs(triggerPos.getZ() - doorPos.getZ());
-    return horizDist <= 2 && triggerPos.getY() >= doorPos.getY() && triggerPos.getY() <= doorPos.getY() + 1;
+    return manhattanLower == 1 || manhattanUpper == 1;
   }
 
-  private static BlockPos findAdjacentPressurePlate(ClientLevel level, BlockPos doorPos) {
+  /**
+   * Returns true only when {@code triggerPos} directly touches the iron door or is attached to a
+   * supporting redstone-conductive block directly adjacent to the door's lower or upper block.
+   */
+  public static boolean isDirectlyCoupledIronDoorTrigger(
+      BlockPos doorPos, BlockPos triggerPos, BlockPos supportPos) {
+    if (isAdjacentIronDoorTrigger(doorPos, triggerPos)) {
+      return true;
+    }
+    return supportPos != null && isAdjacentIronDoorTrigger(doorPos, supportPos);
+  }
+
+  /**
+   * Ensures a trigger lies on the player's side of the door rather than behind the closed door.
+   */
+  public static boolean isSameSideTrigger(
+      double playerX, double playerY, double playerZ, BlockPos doorPos, BlockPos triggerPos) {
+    if (doorPos == null || triggerPos == null) return false;
+    double doorDistSq = doorPos.distToCenterSqr(playerX, doorPos.getY() + 0.5, playerZ);
+    double triggerDistSq = triggerPos.distToCenterSqr(playerX, triggerPos.getY() + 0.5, playerZ);
+    return triggerDistSq <= doorDistSq + 0.25;
+  }
+
+  private static BlockPos resolveTriggerSupportPos(
+      ClientLevel level, BlockPos triggerPos, BlockState state) {
+    if (level == null || triggerPos == null || state == null) return null;
+    if (!state.hasProperty(BlockStateProperties.ATTACH_FACE)
+        || !state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+      return null;
+    }
+    AttachFace face = state.getValue(BlockStateProperties.ATTACH_FACE);
+    Direction facing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+    BlockPos support =
+        switch (face) {
+          case FLOOR -> triggerPos.below();
+          case CEILING -> triggerPos.above();
+          case WALL -> triggerPos.relative(facing.getOpposite());
+        };
+    if (!level.hasChunkAt(support)) return null;
+    return level.getBlockState(support).isRedstoneConductor(level, support) ? support : null;
+  }
+
+  private static BlockPos findAdjacentPressurePlate(
+      ClientLevel level, LocalPlayer player, BlockPos doorPos) {
     if (!level.hasChunkAt(doorPos)) return null;
     BlockState lower = level.getBlockState(doorPos);
-    BlockState upper = level.hasChunkAt(doorPos.above()) ? level.getBlockState(doorPos.above()) : Blocks.AIR.defaultBlockState();
+    BlockState upper =
+        level.hasChunkAt(doorPos.above())
+            ? level.getBlockState(doorPos.above())
+            : Blocks.AIR.defaultBlockState();
     if (!lower.is(Blocks.IRON_DOOR) && !upper.is(Blocks.IRON_DOOR)) return null;
-    for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+    BlockPos best = null;
+    double bestDistSq = Double.MAX_VALUE;
+    for (var dir : Direction.Plane.HORIZONTAL) {
       BlockPos adj = doorPos.relative(dir);
-      if (level.hasChunkAt(adj) && level.getBlockState(adj).is(BlockTags.PRESSURE_PLATES)) {
+      if (!level.hasChunkAt(adj) || !level.getBlockState(adj).is(BlockTags.PRESSURE_PLATES)) {
+        continue;
+      }
+      if (player != null) {
+        if (!isSameSideTrigger(player.getX(), player.getY(), player.getZ(), doorPos, adj)
+            && Reach.mineFrom(adj, player.getEyePosition()) == null) {
+          continue;
+        }
+        double adjDistSq =
+            adj.distToCenterSqr(player.getX(), doorPos.getY() + 0.5, player.getZ());
+        if (adjDistSq < bestDistSq) {
+          bestDistSq = adjDistSq;
+          best = adj.immutable();
+        }
+      } else {
         return adj.immutable();
       }
     }
-    return null;
+    return best;
   }
 
   private static BlockPos findPassageClickTarget(
@@ -1129,23 +1282,26 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (lower.is(Blocks.IRON_DOOR) || upper.is(Blocks.IRON_DOOR)) {
       BlockPos best = null;
       double bestDist = Double.MAX_VALUE;
-      BlockPos origin = player.blockPosition();
       for (BlockPos p :
-          BlockPos.betweenClosed(doorPos.offset(-2, 0, -2), doorPos.offset(2, 1, 2))) {
+          BlockPos.betweenClosed(doorPos.offset(-2, -1, -2), doorPos.offset(2, 2, 2))) {
         if (!level.hasChunkAt(p) || (excludeTriggers != null && excludeTriggers.contains(p))) {
-          continue;
-        }
-        if (!isAdjacentIronDoorTrigger(doorPos, p)) {
           continue;
         }
         BlockState s = level.getBlockState(p);
         if (!s.is(BlockTags.BUTTONS) && !s.is(Blocks.LEVER)) {
           continue;
         }
+        BlockPos supportPos = resolveTriggerSupportPos(level, p, s);
+        if (!isDirectlyCoupledIronDoorTrigger(doorPos, p, supportPos)) {
+          continue;
+        }
+        if (!isSameSideTrigger(player.getX(), player.getY(), player.getZ(), doorPos, p)) {
+          continue;
+        }
         if (Reach.mineFrom(p, player.getEyePosition()) == null) {
           continue;
         }
-        double dist = p.distSqr(origin);
+        double dist = p.distToCenterSqr(player.position());
         if (dist < bestDist) {
           bestDist = dist;
           best = p.immutable();
@@ -1163,24 +1319,26 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   }
 
   private void updateVirtualInput(NavControlCommand cmd, Minecraft mc) {
-    if (mc == null || mc.options == null || cmd == null) {
-      if (ownsVirtualInput) {
-        VirtualInput.clear();
-        ownsVirtualInput = false;
-      }
-      return;
-    }
     Set<Integer> keys = leaseKeysForCommand(cmd, mc);
     if (keys.isEmpty()) {
-      if (ownsVirtualInput) {
-        VirtualInput.clear();
-        ownsVirtualInput = false;
-      }
+      releaseVirtualInput();
       return;
     }
-    VirtualInput.begin(keys);
-    VirtualInput.beat();
-    ownsVirtualInput = true;
+    if (keys.equals(virtualInputKeys) && VirtualInput.beatOwner(virtualInputToken)) return;
+    // The old command's keys must never survive a denied acquisition.
+    releaseVirtualInput();
+    virtualInputToken = VirtualInput.acquireOwnerLease(virtualInputOwner, keys);
+    if (virtualInputToken == 0L) {
+      cancel("virtual_input_lease_denied");
+      return;
+    }
+    virtualInputKeys = Set.copyOf(keys);
+  }
+
+  private void releaseVirtualInput() {
+    VirtualInput.releaseOwner(virtualInputToken);
+    virtualInputToken = 0L;
+    virtualInputKeys = Set.of();
   }
 
   private static Set<Integer> leaseKeysForCommand(NavControlCommand cmd, Minecraft mc) {
@@ -1195,30 +1353,20 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (cmd.jump() || cmd.flyAscend()) {
       addKeyCode(keys, opts.keyJump);
     }
-    if (cmd.sneak() || cmd.flyDescend()) {
-      addKeyCode(keys, opts.keyShift);
-    }
-    if (cmd.sprint() && cmd.moveForward() > 0.1f && !cmd.sneak() && !cmd.flyDescend()) {
-      addKeyCode(keys, opts.keySprint);
-    }
+    // Sprint/sneak are movement intents, never virtual presses of the user's toggle bindings.
+    keys.remove(opts.keySprint.getKey().getValue());
+    keys.remove(opts.keyShift.getKey().getValue());
     return keys;
   }
 
   private static void addKeyCode(Set<Integer> keys, KeyMapping mapping) {
     if (mapping != null && mapping.getKey().getType() == InputConstants.Type.KEYSYM) {
-      keys.add(mapping.getKey().getValue());
+      int code = mapping.getKey().getValue();
+      // Do not inject modifier keys (Shift/Ctrl/Alt) into VirtualInput/InputControl key polling.
+      if (code >= 0 && !VirtualInput.modifierKey(code)) {
+        keys.add(code);
+      }
     }
-  }
-
-  private static void zeroInput(net.minecraft.client.player.Input input) {
-    input.up = false;
-    input.down = false;
-    input.left = false;
-    input.right = false;
-    input.forwardImpulse = 0.0f;
-    input.leftImpulse = 0.0f;
-    input.jumping = false;
-    input.shiftKeyDown = false;
   }
 
   private void clearOwnedSprint() {

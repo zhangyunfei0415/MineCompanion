@@ -18,6 +18,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
     },
     remap = false)
 abstract class SophisticatedContainerMixin {
+  @Inject(method = "handlePayload", at = @At("HEAD"), require = 1, remap = false)
+  private static void companion$beforeHandlePayload(
+      @Coerce Object payload, IPayloadContext context, CallbackInfo ci) {
+    ModMenuReceipts.beforeHandle(payload, context);
+  }
+
   @Inject(method = "handlePayload", at = @At("RETURN"), require = 1, remap = false)
   private static void companion$onHandlePayload(
       @Coerce Object payload, IPayloadContext context, CallbackInfo ci) {

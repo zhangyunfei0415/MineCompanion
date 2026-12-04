@@ -11,20 +11,48 @@ import java.util.Locale;
  * of the next ~20 ticks. Pure helper: no Minecraft types, so offline tests cover the wording.
  */
 final class GiveOutcome {
+  static final int DEFAULT_MAX_STACK_SIZE = 64;
+  static final int VANILLA_GIVE_STACK_MULTIPLIER = 100;
+
   private GiveOutcome() {}
 
   /** The item, optional 1.21.1 component spec, and count a verifiable self-targeted /give expects. */
-  record Expected(String itemId, int count, String rawComponents, boolean hasComponents) {
+  record Expected(
+      String itemId,
+      int count,
+      String rawComponents,
+      boolean hasComponents,
+      boolean outOfRange,
+      int maxAllowed) {
     Expected(String itemId, int count) {
-      this(itemId, count, "", false);
+      this(itemId, count, "", false, false, DEFAULT_MAX_STACK_SIZE * VANILLA_GIVE_STACK_MULTIPLIER);
+    }
+
+    Expected(String itemId, int count, String rawComponents, boolean hasComponents) {
+      this(
+          itemId,
+          count,
+          rawComponents,
+          hasComponents,
+          false,
+          DEFAULT_MAX_STACK_SIZE * VANILLA_GIVE_STACK_MULTIPLIER);
     }
   }
 
   /**
-   * @return the expectation, or null when the command is not a verifiable 1.21.1 self-targeted
-   *     /give this client can check (other targets, legacy brace NBT, malformed counts, etc.).
+   * @return the expectation using vanilla's default maxStackSize=64 (max 6400), or null when the
+   *     command is not a verifiable 1.21.1 self-targeted /give.
    */
   static Expected parse(String command, String playerName) {
+    return parse(command, playerName, DEFAULT_MAX_STACK_SIZE);
+  }
+
+  /**
+   * Parses one self-targeted 1.21.1 {@code /give} with explicit item {@code maxStackSize}. Counts
+   * above {@code maxStackSize * 100} return an {@link Expected#outOfRange()} expectation instead of
+   * silently returning null.
+   */
+  static Expected parse(String command, String playerName, int maxStackSize) {
     if (command == null) return null;
     String s = command.strip();
     if (s.startsWith("/")) s = s.substring(1).stripLeading();
@@ -61,16 +89,27 @@ final class GiveOutcome {
     }
     if (!baseItem.matches("[A-Za-z0-9_.:/-]+")) return null;
 
+    int effectiveMaxStack = Math.max(1, maxStackSize);
+    int maxAllowed =
+        (int) Math.min(Integer.MAX_VALUE, (long) effectiveMaxStack * VANILLA_GIVE_STACK_MULTIPLIER);
     int count = 1;
+    boolean outOfRange = false;
     if (words.size() == 4) {
+      String countText = words.get(3).text();
       try {
-        count = Integer.parseInt(words.get(3).text());
+        count = Integer.parseInt(countText);
       } catch (NumberFormatException e) {
+        if (countText.matches("[0-9]+")) {
+          return new Expected(
+              normalize(baseItem), Integer.MAX_VALUE, rawComponents, hasComponents, true, maxAllowed);
+        }
         return null;
       }
-      if (count < 1 || count > 64) return null;
+      if (count < 1) return null;
+      if (count > maxAllowed) outOfRange = true;
     }
-    return new Expected(normalize(baseItem), count, rawComponents, hasComponents);
+    return new Expected(
+        normalize(baseItem), count, rawComponents, hasComponents, outOfRange, maxAllowed);
   }
 
   /** Grade token plus reason, e.g. {@code GIVE_OK(+8) 已确认：...}. */
@@ -86,6 +125,13 @@ final class GiveOutcome {
       long exactVariantDropped,
       boolean variantCheckActive) {
     if (expected == null) return "";
+    if (expected.outOfRange()) {
+      return "GIVE_COUNT_OUT_OF_RANGE 超出原版 /give 单次上限（请求 "
+          + expected.count()
+          + " > 上限 "
+          + expected.maxAllowed()
+          + "，即 maxStackSize×100）；服务器通常会拒绝，不计为已入包";
+    }
     long baseGained = inventoryGain(evidence, expected.itemId());
     long baseDropped = droppedCount(evidence, expected.itemId());
     if (expected.hasComponents()) {
@@ -102,14 +148,6 @@ final class GiveOutcome {
             + expected.rawComponents()
             + "（客户端实物组件指纹已核对）";
       }
-      if (exactVariantDropped >= expected.count()) {
-        return "GIVE_DROPPED_ON_GROUND 已确认：掉落指定组件变体 "
-            + expected.itemId()
-            + expected.rawComponents()
-            + "×"
-            + exactVariantDropped
-            + " 在地上（不算作已入包；不自动重发）";
-      }
       if (exactVariantGain > 0) {
         return "GIVE_OK(+"
             + exactVariantGain
@@ -120,7 +158,15 @@ final class GiveOutcome {
             + " "
             + expected.itemId()
             + expected.rawComponents()
-            + "；差额可能落地或被拒绝，先观察不重发";
+            + "；差额可能被拒绝或仅附近有掉落，先观察不重发";
+      }
+      if (exactVariantDropped > 0) {
+        return "GIVE_OBSERVED_NEARBY_DROP 未确认入包：仅观察到附近新出现同变体掉落物 "
+            + expected.itemId()
+            + expected.rawComponents()
+            + "×"
+            + exactVariantDropped
+            + "（无因果证明其来自本次 /give，且不算作已入包；先核对现场，不自动重发）";
       }
       if (baseGained > 0 || baseDropped > 0) {
         return "GIVE_VARIANT_MISMATCH 未确认指定变体：收到基础物品 "
@@ -129,14 +175,14 @@ final class GiveOutcome {
             + baseGained
             + " 入包 / "
             + baseDropped
-            + " 掉落），但组件指纹与要求 "
+            + " 附近掉落观察），但组件指纹与要求 "
             + expected.rawComponents()
             + " 不符";
       }
       if (freeSlotsBefore <= 0) {
-        return "GIVE_FAILED_NO_SPACE 未确认：发送前主背包无空位，20tick内未见指定变体入包或落地；可能被服务器拒绝，不自动重发";
+        return "GIVE_FAILED_NO_SPACE 未确认：发送前主背包无空位，20tick内未见指定变体入包或附近掉落；可能被服务器拒绝，不自动重发";
       }
-      return "GIVE_UNCONFIRMED 未观察到指定组件变体的背包增量或落地掉落；不自动重发";
+      return "GIVE_UNCONFIRMED 未观察到指定组件变体的背包增量或附近掉落；不自动重发";
     }
     if (baseGained >= expected.count())
       return "GIVE_OK(+"
@@ -146,12 +192,6 @@ final class GiveOutcome {
           + " "
           + expected.itemId()
           + "（客户端背包差量核对，服务器已下发；不证明物品来源）";
-    if (baseDropped >= expected.count())
-      return "GIVE_DROPPED_ON_GROUND 已确认：掉落 "
-          + expected.itemId()
-          + "×"
-          + baseDropped
-          + " 在地上（背包满或未入包；不算作已入包，落地10tick后才可拾取；不自动重发）";
     if (baseGained > 0)
       return "GIVE_OK(+"
           + baseGained
@@ -161,10 +201,16 @@ final class GiveOutcome {
           + expected.count()
           + " "
           + expected.itemId()
-          + "；差额可能落地或被服务器拒绝，先观察不重发";
+          + "；差额可能被拒绝或仅附近有掉落，先观察不重发";
+    if (baseDropped > 0)
+      return "GIVE_OBSERVED_NEARBY_DROP 未确认入包：仅观察到附近出现掉落物 "
+          + expected.itemId()
+          + "×"
+          + baseDropped
+          + "（无因果证明其来自本次 /give，且不算作已入包；先核对现场，不自动重发）";
     if (freeSlotsBefore <= 0)
-      return "GIVE_FAILED_NO_SPACE 未确认：发送前主背包无空位，20tick内未见入包或落地；可能被服务器拒绝，不自动重发";
-    return "GIVE_UNCONFIRMED 未观察到背包增量或落地掉落；不自动重发";
+      return "GIVE_FAILED_NO_SPACE 未确认：发送前主背包无空位，20tick内未见入包或附近掉落；可能被服务器拒绝，不自动重发";
+    return "GIVE_UNCONFIRMED 未观察到背包增量或附近掉落；不自动重发";
   }
 
   static long inventoryGain(JsonObject evidence, String itemId) {

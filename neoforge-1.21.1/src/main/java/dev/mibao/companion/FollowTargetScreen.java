@@ -5,7 +5,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 
-final class FollowTargetScreen extends Screen {
+final class FollowTargetScreen extends Screen implements Panel.ManagedScreen {
   private final Screen previous;
   private int page;
   private String message = "";

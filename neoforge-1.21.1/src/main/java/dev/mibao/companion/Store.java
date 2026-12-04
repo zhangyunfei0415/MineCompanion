@@ -143,9 +143,12 @@ public final class Store {
     public int defenseSeconds = 20;
     public int avatarX = -1, avatarY = -1, avatarSize = 68;
     public int hudWidth = 190, hudY = 42, hudOpacity = 85, hudMessages = 3, hudVersion = 0;
+    public String hudAnchor = "";
+    public int hudX = -1, hudScale = 100;
     public int perceptionRadius = 12;
     public int maxOutput = 2400, idleSeconds = 90, maxTurns = 24, mcpPort = 25579;
     public boolean soundSense = true, soundReflex = true, environmentWatch = true;
+    public String damageResponse = "RETREAT";
     public java.util.List<String> customLeftTapPrefixes = new java.util.ArrayList<>();
     public java.util.List<String> customGeneratorBlocks = new java.util.ArrayList<>();
     public java.util.List<String> customSoundWarn = new java.util.ArrayList<>();

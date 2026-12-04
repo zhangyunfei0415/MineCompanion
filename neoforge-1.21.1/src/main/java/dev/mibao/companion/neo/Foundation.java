@@ -59,9 +59,7 @@ public final class Foundation {
             startWatch = false;
             runtime.onEmergencyStop();
             if (harness.enabled()) harness.stop();
-        }, screen -> screen instanceof NeoWorkbenchScreen
-                || screen instanceof NeoNoticeScreen
-                || screen instanceof FoundationScreen);
+        }, dev.mibao.companion.Panel::managing);
         harness.registerReadOnly("chest_receipt", "读取当前原版箱子或木桶的服务端同步槽位", args -> ChestEvidence.snapshot());
         harness.registerInteraction("open_nearby_storage", "空手打开触及范围内可见的原版箱子或木桶", StorageInteraction::open);
         harness.registerInteraction("close_storage", "关闭已打开的原版储物容器", StorageInteraction::close);

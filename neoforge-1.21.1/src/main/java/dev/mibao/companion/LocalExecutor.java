@@ -25,16 +25,31 @@ public final class LocalExecutor {
     } else if (Actions.job instanceof GameInputJob) Actions.job.finish(message);
   }
 
+  static void textEntryStarted() {
+    String why = "[LOCAL_TEXT_ACTIVE] Physical input reclaimed; interrupted actions are not replayed";
+    Agent.cancelForTextEntry(why);
+    SoundReflex.relinquish();
+    interruptInput(why);
+  }
+
   public static void tick() {
+    if (LocalDialogue.editing) {
+      PlayerControls.release();
+      lane = ExecutionPolicy.Lane.PAUSED;
+      Perception.tick();
+      return;
+    }
     var mc = Minecraft.getInstance();
     boolean managing = Panel.managing(mc.screen);
     if (Cooperation.yielding()) {
+      SoundReflex.relinquish();
       interruptInput("输入已释放：人工协同介入，请重新观察。");
       lane = ExecutionPolicy.Lane.PAUSED;
       Perception.tick();
       return;
     }
     if (Agent.paused || managing) {
+      SoundReflex.relinquish();
       interruptInput("输入已释放：暂停或进入伙伴面板，不自动续按。");
       lane = ExecutionPolicy.Lane.PAUSED;
       PlayerControls.release();
@@ -42,6 +57,7 @@ public final class LocalExecutor {
       return;
     }
     if (!Agent.enabled) {
+      SoundReflex.relinquish();
       interruptInput("输入已释放：AI未接管。");
       lane = ExecutionPolicy.Lane.REST;
       PlayerControls.release();
@@ -62,6 +78,12 @@ public final class LocalExecutor {
     if (Agent.session != null && Agent.session.expired()) {
       Agent.expireSession();
       lane = ExecutionPolicy.Lane.IDLE;
+      Perception.tick();
+      return;
+    }
+    SoundReflex.sampleDamage();
+    if (SoundReflex.deferringWrites() && SoundReflex.tick()) {
+      lane = ExecutionPolicy.Lane.RECOVERY;
       Perception.tick();
       return;
     }

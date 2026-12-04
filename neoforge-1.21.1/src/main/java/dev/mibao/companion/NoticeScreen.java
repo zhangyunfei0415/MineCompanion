@@ -7,7 +7,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
 /** Scrollable full notice, themed with G4Neon surfaces and DeskButton controls. */
-public final class NoticeScreen extends Screen {
+public final class NoticeScreen extends Screen implements Panel.ManagedScreen {
   private final Screen parent;
   private final String text;
   private List<FormattedCharSequence> lines = List.of();

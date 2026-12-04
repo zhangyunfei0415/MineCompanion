@@ -48,6 +48,8 @@ final class ItemReplaceCheck {
         || actual.getCount() != expected.count()) return false;
     try {
       var actualTag = NeoItemCompat.tagOf(actual);
+      // A stack with components whose encoding failed cannot be verified: fail closed.
+      if (actualTag == null && NeoItemCompat.hasTag(actual)) return false;
       return expected.tag() == null
           ? !NeoItemCompat.hasTag(actual) || onlyZeroDamage(actualTag)
           : net.minecraft.nbt.NbtUtils.compareNbt(

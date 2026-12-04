@@ -1257,6 +1257,8 @@ final class WorkbenchPages {
         110,
         () -> {
           Store.config.hudLeft = !Store.config.hudLeft;
+          Store.config.hudAnchor = Store.config.hudLeft ? "TOP_LEFT" : "TOP_RIGHT";
+          Store.config.hudX = -1;
           Store.save();
           rebuild();
         });

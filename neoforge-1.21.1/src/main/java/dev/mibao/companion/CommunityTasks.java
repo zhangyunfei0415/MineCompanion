@@ -22,6 +22,7 @@ public final class CommunityTasks {
 
   public static void resetTransientDialogue() {
     dialogueTracker.clearAll();
+    chatSignatures.clear();
     lastAvailableTaskId = "";
     lastAvailableAtMs = 0L;
   }
@@ -199,8 +200,75 @@ public final class CommunityTasks {
     receiveMention(uuid, name, extracted, extracted == null ? "" : extracted.body());
   }
 
-  private static final Map<String, Boolean> latestPlayerChatSigned =
-      new java.util.concurrent.ConcurrentHashMap<>();
+  /**
+   * Per-message chat signature ledger. A mention/task is only trusted as signed when every piece
+   * of text it is built from was recorded as a signed chat message; a single shared "latest
+   * signed" flag per player used to leak trust from a signed message to a later unsigned one.
+   */
+  static final class ChatSignatureLedger {
+    private record Entry(String fullText, String burstText, boolean signed, long at) {}
+
+    static final long TTL_MS = 10 * 60_000L;
+    static final int MAX_PER_KEY = 32;
+    private final Map<String, ArrayDeque<Entry>> byKey = new HashMap<>();
+
+    static String squash(String s) {
+      if (s == null) return "";
+      return s.strip().replaceAll("\\s+", " ");
+    }
+
+    static String norm(String s, int max) {
+      return squash(Rules.clean(s == null ? "" : s, max));
+    }
+
+    synchronized void record(String key, String text, boolean signed, long now) {
+      String full = norm(text, 2000);
+      String burst = norm(text, 200);
+      if (key == null || key.isBlank() || full.isEmpty()) return;
+      var q = byKey.computeIfAbsent(key, k -> new ArrayDeque<>());
+      q.addLast(new Entry(full, burst, signed, now));
+      while (q.size() > MAX_PER_KEY) q.removeFirst();
+    }
+
+    /**
+     * True only when {@code aggregateText} (either a single message or a {@code ；}-joined burst)
+     * matches recorded signed messages for this key; any unsigned latest part or unknown text
+     * yields false.
+     */
+    synchronized boolean signedFor(String key, String aggregateText, long now) {
+      var q = byKey.get(key);
+      String agg = norm(aggregateText, 16000);
+      if (q == null || agg.isEmpty()) return false;
+      q.removeIf(e -> now - e.at() > TTL_MS);
+      var latestFull = new HashMap<String, Boolean>();
+      var latestBurst = new HashMap<String, Boolean>();
+      for (var e : q) {
+        latestFull.put(e.fullText(), e.signed());
+        if (!e.burstText().isEmpty()) latestBurst.put(e.burstText(), e.signed());
+      }
+      Boolean direct = latestFull.get(agg);
+      if (direct != null) return direct;
+      Boolean directBurst = latestBurst.get(agg);
+      if (directBurst != null) return directBurst;
+      if (!agg.contains("；")) return false;
+      boolean matchedAny = false;
+      for (String rawPart : agg.split("；")) {
+        String part = squash(rawPart);
+        if (part.isEmpty()) continue;
+        Boolean partSigned = latestFull.get(part);
+        if (partSigned == null) partSigned = latestBurst.get(part);
+        if (!Boolean.TRUE.equals(partSigned)) return false;
+        matchedAny = true;
+      }
+      return matchedAny;
+    }
+
+    synchronized void clear() {
+      byKey.clear();
+    }
+  }
+
+  static final ChatSignatureLedger chatSignatures = new ChatSignatureLedger();
 
   public static void receiveMention(
       String uuid, String name, MentionPolicy.ExtractedMention extracted, String rawMessage) {
@@ -214,8 +282,8 @@ public final class CommunityTasks {
       String rawMessage,
       boolean signatureVerified) {
     if (extracted == null) return;
-    recordChatSigned(Store.scope(), uuid, signatureVerified);
     String rawBody = rawMessage == null ? extracted.body() : rawMessage;
+    recordChatSigned(Store.scope(), uuid, rawBody, signatureVerified);
     MentionPolicy.ClassifiedMention classified = MentionPolicy.classify(rawBody, extracted);
     if (classified.kind() == MentionPolicy.MentionKind.QUOTED_IGNORE) {
       TaskTimeline.add("mention_quoted_ignored", name + ": " + Rules.clean(rawBody, 80), "");
@@ -406,7 +474,7 @@ public final class CommunityTasks {
   public static void receiveFollowup(
       String uuid, String name, String rawMessage, boolean signatureVerified) {
     if (uuid == null || uuid.isBlank() || name == null || name.isBlank() || rawMessage == null) return;
-    recordChatSigned(Store.scope(), uuid, signatureVerified);
+    recordChatSigned(Store.scope(), uuid, rawMessage, signatureVerified);
     MentionPolicy.Role role =
         MentionPolicy.resolveRole(
             Store.data.members,
@@ -631,6 +699,7 @@ public final class CommunityTasks {
             matchedAlias == null ? Store.config.name : matchedAlias, extractedText, false);
 
     long triageSeq = dialogueTracker.bumpPlayerSeq(worldScope, uuid);
+    final boolean mentionSigned = isMentionSigned(worldScope, uuid, rawBody);
     MentionTriageService.triageAsync(
         input,
         extractedForRules,
@@ -647,6 +716,7 @@ public final class CommunityTasks {
                 worldScope,
                 worldGen,
                 triageSeq,
+                mentionSigned,
                 decision));
   }
 
@@ -660,6 +730,7 @@ public final class CommunityTasks {
       String expectedScope,
       long expectedWorldGen,
       long triageSeq,
+      boolean mentionSigned,
       MentionTriagePolicy.TriageResult decision) {
     if (decision == null || !Agent.enabled || mc().level == null) return;
     long now = System.currentTimeMillis();
@@ -715,7 +786,7 @@ public final class CommunityTasks {
                     now,
                     mentionTtlMs);
         if (mention != null) {
-          boolean signed = isLatestChatSigned(worldScope, uuid);
+          boolean signed = mentionSigned;
           mention.intentKind = "READ_ONLY_QUERY";
           mention.signatureVerified = signed;
           mention.trust = MentionPolicy.playerChatTrust(true, signed);
@@ -802,7 +873,7 @@ public final class CommunityTasks {
         if (targetId.isBlank()) {
           // No open order to amend -> fall back smoothly into creating new order.
           createAndDispatchOrder(
-              uuid, name, liveRole, matchedAlias, extractedText, mode, delivery, decision, now, worldScope, sc, dim, mentionTtlMs, triageSeq);
+              uuid, name, liveRole, matchedAlias, extractedText, mode, delivery, decision, now, worldScope, sc, dim, mentionTtlMs, triageSeq, mentionSigned);
           return;
         }
         var target = board().byId(targetId);
@@ -847,7 +918,7 @@ public final class CommunityTasks {
       }
       case CREATE_ORDER ->
           createAndDispatchOrder(
-              uuid, name, liveRole, matchedAlias, extractedText, mode, delivery, decision, now, worldScope, sc, dim, mentionTtlMs, triageSeq);
+              uuid, name, liveRole, matchedAlias, extractedText, mode, delivery, decision, now, worldScope, sc, dim, mentionTtlMs, triageSeq, mentionSigned);
     }
   }
 
@@ -886,7 +957,8 @@ public final class CommunityTasks {
       String sc,
       String dim,
       long mentionTtlMs,
-      long triageSeq) {
+      long triageSeq,
+      boolean mentionSigned) {
     dialogueTracker.clearPlayerIfSeq(worldScope, uuid, triageSeq);
     String orderText = extractedText;
     String resolvedDelivery = memberDefaultDelivery;
@@ -911,7 +983,7 @@ public final class CommunityTasks {
                 now,
                 mentionTtlMs);
     if (mention != null) {
-      boolean signed = isLatestChatSigned(worldScope, uuid);
+      boolean signed = mentionSigned;
       mention.intentKind = "WORK_REQUEST";
       mention.signatureVerified = signed;
       mention.trust = MentionPolicy.playerChatTrust(true, signed);
@@ -1192,7 +1264,9 @@ public final class CommunityTasks {
     if (!Agent.task.isBlank() || mc().screen != null) {
       return false;
     }
-    var t = board().nextResumable(mc().level.dimension().location().toString());
+    // Tasks still carrying an unverified in-flight action (pendingVerification) are never
+    // auto-dispatched here; they need a real observation + explicit claim_work evidence.
+    var t = board().nextAutoDispatchable(mc().level.dimension().location().toString());
     if (t == null) return false;
     if (!CompanionJournal.scopesMatch(t.worldScope, Store.scope())) return false;
     MentionPolicy.Role resolvedRole =
@@ -1209,8 +1283,10 @@ public final class CommunityTasks {
       Store.save();
       return true;
     }
+    if (t.pendingVerification) return false;
     t.requires.clear();
-    claimWork(t.id, "API", "API", !t.pendingVerification, "api_dispatch");
+    // No fabricated evidence: never pass a static evidence ref nor verified=true from the tick.
+    claimWork(t.id, "API", "API", false, "");
     dispatching = true;
     try {
       Agent.submitFromMention(t);
@@ -1220,16 +1296,21 @@ public final class CommunityTasks {
     return true;
   }
 
-  private static void recordChatSigned(String worldScope, String uuid, boolean signed) {
+  private static void recordChatSigned(
+      String worldScope, String uuid, String text, boolean signed) {
     if (uuid == null || uuid.isBlank()) return;
-    String key = CompanionJournal.canonicalWorldScope(worldScope) + "|" + uuid;
-    latestPlayerChatSigned.put(key, signed);
+    chatSignatures.record(chatKey(worldScope, uuid), text, signed, System.currentTimeMillis());
   }
 
-  private static boolean isLatestChatSigned(String worldScope, String uuid) {
+  private static String chatKey(String worldScope, String uuid) {
+    return CompanionJournal.canonicalWorldScope(worldScope) + "|" + uuid;
+  }
+
+  /** Signature state of exactly the text this mention was built from (burst-aware). */
+  private static boolean isMentionSigned(String worldScope, String uuid, String aggregateRaw) {
     if (uuid == null || uuid.isBlank()) return false;
-    String key = CompanionJournal.canonicalWorldScope(worldScope) + "|" + uuid;
-    return Boolean.TRUE.equals(latestPlayerChatSigned.get(key));
+    return chatSignatures.signedFor(
+        chatKey(worldScope, uuid), aggregateRaw, System.currentTimeMillis());
   }
 
   public static boolean ackSent() {

@@ -9,7 +9,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
 /** Scrollable full-text notice viewer themed with G4Neon surfaces for NeoForge 1.21.1. */
-public final class NeoNoticeScreen extends Screen {
+public final class NeoNoticeScreen extends Screen
+    implements dev.mibao.companion.Panel.ManagedScreen {
   private final Screen parent;
   private final String text;
   private final Supplier<NeoUiTheme> themeSupplier;

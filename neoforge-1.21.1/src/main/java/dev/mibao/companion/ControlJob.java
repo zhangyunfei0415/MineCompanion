@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 /** Short leases follow current in-game bindings. Opening inventory verifies the actual screen. */
 public final class ControlJob extends Actions.Job {
   private final String action, key, modifiers;
+  private final SneakHold sneak = new SneakHold();
   private final int duration;
   private final InventorySession inventory = new InventorySession();
   private long lease, closeRevision;
@@ -32,6 +33,15 @@ public final class ControlJob extends Actions.Job {
   @Override
   void tick() {
     var mc = Minecraft.getInstance();
+    String blocked = inputRefusal(LocalDialogue.editing, Companion.inputFocusPermitted());
+    if (mc.player == null || mc.level != world || epoch != Agent.epoch) {
+      finish("[INPUT_BLOCKED] No matching player/world" );
+      return;
+    }
+    if (!blocked.isEmpty()) {
+      finish("[" + blocked + "] Input not authorized");
+      return;
+    }
     if (action.equals("open_inventory")) {
       Actions.status = "打开背包 · 等待真实界面与服务器快照";
       int r = inventory.tick();
@@ -121,23 +131,32 @@ public final class ControlJob extends Actions.Job {
     if (!started) {
       if (mc.screen != null
           || mc.player.containerMenu != mc.player.inventoryMenu
-          || (!Store.config.backgroundInput && !mc.isWindowActive())) {
+          || !Companion.inputFocusPermitted()) {
         finish("失败：[WRONG_CONTEXT] 请回到游戏世界；后台输入关闭时才要求前台焦点。");
         return;
       }
       before = mc.player.position();
       lease = PlayerControls.generation;
       started = true;
-      if (action.equals("mod_key")) PlayerControls.pressMod(key, modifiers);
-      else {
+      if (action.equals("mod_key")) {
+        if (!PlayerControls.pressMod(key, modifiers)) {
+          finish("[MOD_KEY_DENIED] Key input was not dispatched");
+          return;
+        }
+      } else if (action.equals("sprint")) {
+        PlayerControls.motionState(true, false, true, false);
+      } else if (!action.equals("sneak")) {
         PlayerControls.hold(PlayerControls.motion(action));
-        if (action.equals("sprint")) PlayerControls.hold(mc.options.keyUp);
       }
       Actions.status = "按键操作 · " + action + "（最多" + duration + "刻）";
       return;
     }
-    if (mc.screen != null || (!Store.config.backgroundInput && !mc.isWindowActive())) {
+    if (mc.screen != null || !Companion.inputFocusPermitted()) {
       finish("操作按键已释放；界面或焦点发生变化，效果待观察。");
+      return;
+    }
+    if (action.equals("sneak") && !sneak.holdReady("ControlJob")) {
+      if (sneak.failed()) finish("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed");
       return;
     }
     if (++ticks >= duration)
@@ -148,5 +167,17 @@ public final class ControlJob extends Actions.Job {
               + String.format(
                   java.util.Locale.ROOT, "%.2f", mc.player.position().distanceTo(before))
               + " 格。动作效果仍需结合现场核验。");
+  }
+
+  static String inputRefusal(boolean editing, boolean focusPermitted) {
+    return editing || !focusPermitted ? "INPUT_BLOCKED" : "";
+  }
+
+  @Override
+  void stop() {
+    sneak.release();
+    if (started && lease == PlayerControls.generation && !action.equals("sneak")) {
+      PlayerControls.release();
+    }
   }
 }

@@ -109,11 +109,13 @@ public final class ScaffoldJob extends Actions.Job {
       BLOCKED
     }
 
+    private final SneakHold sneak = new SneakHold();
     private int descentTicks, stuckTicks, stepOutTicks;
     private double lastY = Double.NaN;
     private BlockPos stepOutCell;
 
     void reset() {
+      sneak.release();
       descentTicks = 0;
       stuckTicks = 0;
       stepOutTicks = 0;
@@ -123,7 +125,7 @@ public final class ScaffoldJob extends Actions.Job {
 
     ExitState step(Minecraft mc) {
       var p = mc.player;
-      if (p == null || mc.level == null) {
+      if (p == null || mc.level == null || LocalDialogue.editing || !Companion.inputFocusPermitted()) {
         PlayerControls.release();
         return ExitState.BLOCKED;
       }
@@ -166,8 +168,11 @@ public final class ScaffoldJob extends Actions.Job {
             return ExitState.SAFE;
           }
           case DESCEND -> {
+            PlayerControls.motionState(false, false, false, false);
+            if (!sneak.holdReady("ScaffoldExit")) {
+              return sneak.failed() ? ExitState.BLOCKED : ExitState.MOVING;
+            }
             descentTicks++;
-            PlayerControls.motionState(false, false, false, true);
             Actions.status = "脚手架安全下降准备拆架...";
             return ExitState.MOVING;
           }
@@ -177,6 +182,9 @@ public final class ScaffoldJob extends Actions.Job {
           }
           case STEP_OUT -> stepOutCell = chosen;
         }
+      }
+      if (!sneak.holdReady("ScaffoldExit")) {
+        return sneak.failed() ? ExitState.BLOCKED : ExitState.MOVING;
       }
       stepOutTicks++;
       if (!p.onClimbable() && !belowScaffolding && !inScaffolding) {
@@ -191,7 +199,7 @@ public final class ScaffoldJob extends Actions.Job {
       double dz = stepOutCell.getZ() + 0.5 - p.getZ();
       p.setYRot((float) Math.toDegrees(Math.atan2(-dx, dz)));
       p.setXRot(0f);
-      PlayerControls.motionState(true, false, false, true);
+      PlayerControls.motionState(true, false, false, false);
       Actions.status = "离开脚手架柱体...";
       return ExitState.MOVING;
     }
@@ -374,9 +382,15 @@ public final class ScaffoldJob extends Actions.Job {
     return choice.blockId();
   }
 
+  private final SneakHold pillarSneak = new SneakHold();
+
   @Override
   void tick() {
     if (finishedNormally) return;
+    if ((LocalDialogue.editing || !Companion.inputFocusPermitted()) && pillarPhase != 3) {
+      finishSafely("[INPUT_BLOCKED] Input not authorized");
+      return;
+    }
     if (++ticks > 7200) {
       finishSafely("部分完成：[SCAFFOLD_TIMEOUT] 脚手架作业超时，完成 " + completed + "，跳过 " + skipped + "，失败 " + failed);
       return;
@@ -520,9 +534,14 @@ public final class ScaffoldJob extends Actions.Job {
         float yaw = (float) Math.toDegrees(Math.atan2(-(cx - p.getX()), cz - p.getZ()));
         p.setYRot(yaw);
         p.setXRot(88f);
-        PlayerControls.motionState(true, false, false, true);
+        if (!pillarSneak.holdReady("ScaffoldPillar")) {
+          if (pillarSneak.failed()) finishSafely("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed");
+          return;
+        }
+        PlayerControls.motionState(true, false, false, false);
         if (++pillarStepTicks < 18) return;
       }
+      pillarSneak.release();
       PlayerControls.release();
       p.setXRot(89f);
       p.setYHeadRot(p.getYRot());
@@ -936,6 +955,7 @@ public final class ScaffoldJob extends Actions.Job {
 
   @Override
   void stop() {
+    pillarSneak.release();
     stopChildren();
     super.stop();
   }

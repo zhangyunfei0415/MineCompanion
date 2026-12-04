@@ -1,6 +1,7 @@
 package dev.mibao.companion.neo.follow;
 
 import dev.mibao.companion.NavigationEngine;
+import dev.mibao.companion.Navigator;
 import dev.mibao.companion.NeoFollowPolicyAccess;
 import dev.mibao.companion.neo.input.InputControl;
 import java.util.Objects;
@@ -38,6 +39,13 @@ public final class NeoFollowController implements AutoCloseable {
   }
 
   private static final int MAX_LANDING_TICKS = 80;
+  // The client thread owns lifecycle transitions for this independently armed lane.
+  private static NeoFollowController activeController;
+
+  /** Relinquishes the armed follow lease before another engine acquires movement. */
+  public static void stopForNavigation() {
+    if (activeController != null) activeController.stop();
+  }
   private final BooleanSupplier permitted;
   private final Consumer<ClientTickEvent.Pre> tickListener = this::tick;
   private final Consumer<MovementInputUpdateEvent> movementListener = this::movement;
@@ -66,11 +74,12 @@ public final class NeoFollowController implements AutoCloseable {
 
   public boolean start(UUID playerToFollow, String rangeMode, boolean allowSprint) {
     Minecraft mc = Minecraft.getInstance();
-    if (playerToFollow == null || !InputControl.isArmed() || !permitted.getAsBoolean()
+    if (playerToFollow == null || !Navigator.motionAllowed()
+        || !InputControl.isArmed() || !permitted.getAsBoolean()
         || mc.screen != null || playerToFollow.equals(mc.player.getUUID())) return false;
     NavigationEngine.cancelActive("follow takeover");
     if (target == null && InputControl.hasLease(InputControl.epoch())) return false;
-    stop();
+    stopForNavigation();
     target = playerToFollow;
     player = mc.player;
     level = mc.level;
@@ -79,6 +88,7 @@ public final class NeoFollowController implements AutoCloseable {
     sprint = allowSprint;
     hadFlightPermission = canFly(player);
     motion = Motion.idle(Phase.WAITING_TARGET);
+    activeController = this;
     return true;
   }
 
@@ -87,6 +97,7 @@ public final class NeoFollowController implements AutoCloseable {
   }
 
   public void stop() {
+    if (activeController == this) activeController = null;
     if (lease) InputControl.endLease(epoch);
     if (ownedSprint && player != null) player.setSprinting(false);
     if (ownedFlight && player != null && player.onGround() && authorized()) setFlying(false);
@@ -113,7 +124,8 @@ public final class NeoFollowController implements AutoCloseable {
 
   private boolean authorized() {
     var mc = Minecraft.getInstance();
-    return InputControl.isArmed() && InputControl.epoch() == epoch && permitted.getAsBoolean()
+    return Navigator.motionAllowed()
+        && InputControl.isArmed() && InputControl.epoch() == epoch && permitted.getAsBoolean()
         && player == mc.player && level == mc.level && mc.screen == null && !mc.isPaused();
   }
 
@@ -146,17 +158,20 @@ public final class NeoFollowController implements AutoCloseable {
     landingTicks = motion.phase() == Phase.LANDING
         || landingTicks >= MAX_LANDING_TICKS && motion.phase() == Phase.HOVER ? landingTicks + 1 : 0;
     chasing = motion.forward() || motion.phase() == Phase.BLOCKED && chasing;
-    if (motion.engageFlight()) {
+    if (!sample.flying()) ownedFlight = false;
+    if (motion.engageFlight() && !sample.flying()) {
       setFlying(true);
       ownedFlight = true;
-    } else if (motion.disengageFlight() && ownedFlight) {
+    } else if (motion.disengageFlight() && ownedFlight
+        && player.onGround() && Math.abs(player.getDeltaMovement().y) < 0.08) {
       setFlying(false);
       ownedFlight = false;
     }
   }
 
   private void movement(MovementInputUpdateEvent event) {
-    if (target == null || event.getEntity() != player || !authorized() || !InputControl.hasLease(epoch)) return;
+    if (target == null || event.getEntity() != player || !authorized()
+        || NavigationEngine.anyExternalActive() || !InputControl.hasLease(epoch)) return;
     if (hadFlightPermission && !canFly(player)) {
       stop();
       return;
@@ -169,7 +184,7 @@ public final class NeoFollowController implements AutoCloseable {
     input.forwardImpulse = motion.forward() ? 1 : 0;
     input.leftImpulse = 0;
     input.jumping = motion.up();
-    input.shiftKeyDown = motion.down();
+    Navigator.addSneakIntent(input, motion.down());
     if (motion.sprint() && !player.isSprinting()) {
       player.setSprinting(true);
       ownedSprint = true;

@@ -6,7 +6,6 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.*;
@@ -27,7 +26,8 @@ public final class PlatformJob extends Actions.Job {
   private final String scope = Store.scope() + "|" + dimension;
   private final int oldSlot, delay;
   private final boolean creative;
-  private boolean originalSneak, started, finished, sneakSent;
+  private boolean started, finished;
+  private final SneakHold sneakHold = new SneakHold();
   private int phase, placed, wait, stepTicks, before;
   private long generation;
   private InventoryMove prepare;
@@ -231,26 +231,20 @@ public final class PlatformJob extends Actions.Job {
     halt("BUILD_INTERRUPTED", reason);
   }
 
-  private void crouch() {
-    PlayerControls.hold(mc().options.keyShift);
-    mc().player.setSprinting(false);
-    if (!sneakSent && !mc().player.isShiftKeyDown()) {
-      sneakSent = true;
-      mc().player.setShiftKeyDown(true);
-      mc().getConnection()
-          .send(
-              new ServerboundPlayerCommandPacket(
-                  mc().player, ServerboundPlayerCommandPacket.Action.PRESS_SHIFT_KEY));
-    }
+  private boolean crouch() {
+    if (sneakHold.holdReady("PlatformJob")) return true;
+    still();
+    if (sneakHold.failed()) halt("SNEAK_UNAVAILABLE", "Sneak overlay not confirmed; no movement or placement sent");
+    return false;
   }
 
   private void still() {
-    PlayerControls.motionState(false, false, false, true);
+    PlayerControls.motionState(false, false, false, false);
   }
 
   public void guardEdge() {
     if (mc().player == null || mc().level == null) return;
-    if (!started || phase == 0 || mc().screen != null || !Agent.enabled || Agent.paused) return;
+    if (!started || phase == 0 || mc().screen != null || !Agent.enabled || Agent.paused || LocalDialogue.editing || !Companion.inputFocusPermitted()) return;
     var p = mc().player;
     var v = p.getDeltaMovement();
     if (!supported(p.getX() + v.x * 1.5, p.getZ() + v.z * 1.5))
@@ -278,7 +272,7 @@ public final class PlatformJob extends Actions.Job {
     }
     p.setYRot((float) Math.toDegrees(Math.atan2(-dx, dz)));
     p.setXRot(35);
-    PlayerControls.motionState(true, false, false, true);
+    PlayerControls.motionState(true, false, false, false);
     return false;
   }
 
@@ -348,13 +342,16 @@ public final class PlatformJob extends Actions.Job {
 
   @Override
   void tick() {
+    if (phase < 3 && (LocalDialogue.editing || !Companion.inputFocusPermitted())) {
+      halt("INPUT_BLOCKED", "Input not authorized");
+      return;
+    }
     if (++ticks > 72000) {
       halt("BUILD_TIMEOUT", "单批施工超过一小时");
       return;
     }
     var p = mc().player;
     if (!started) {
-      originalSneak = p.isShiftKeyDown();
       PlayerControls.release();
       generation = PlayerControls.generation;
       started = true;
@@ -369,26 +366,27 @@ public final class PlatformJob extends Actions.Job {
             + placed
             + "格 · "
             + (phase == 3 ? "等待服务器放置核验" : phase == 1 || phase == 2 ? "潜行安全推进" : "准备下一格");
-    if (phase != 0 && generation != PlayerControls.generation) {
+    if (phase > 0 && phase < 3 && generation != PlayerControls.generation) {
       halt("BUILD_INTERRUPTED", "控制输入已被其他操作释放");
       return;
     }
-    if (prepare == null && (mc().screen != null || p.containerMenu != p.inventoryMenu)) {
+    if (phase < 3 && prepare == null && (mc().screen != null || p.containerMenu != p.inventoryMenu)) {
       halt("SCREEN_BLOCKING", "施工时界面发生变化");
       return;
     }
-    if (Math.abs(p.getY() - (area.y() + 1)) > .18
+    if (phase < 3 && (Math.abs(p.getY() - (area.y() + 1)) > .18
         || !p.onGround()
         || p.isInWater()
-        || p.isInLava()) {
+        || p.isInLava())) {
       halt("BUILD_FOOTING", "离地、受击或高度改变，释放移动；无法保证外力下绝不掉落");
       return;
     }
-    if (!supported(p.getX(), p.getZ())) {
+    if (phase < 3 && !supported(p.getX(), p.getZ())) {
       halt("BUILD_EDGE", "当前支撑不足，停止移动");
       return;
     }
     if (phase == 0) {
+      sneakHold.release();
       still();
       if (prepare == null && survey(area).get("missing_air_cells").getAsInt() == 0) {
         finished = true;
@@ -424,11 +422,10 @@ public final class PlatformJob extends Actions.Job {
       p.getInventory().selected = hot;
       fingerprint = WorldSense.fingerprint(p.getMainHandItem());
       PlayerEvidence.begin();
-      crouch();
       choose();
       return;
     }
-    crouch();
+    if ((phase == 1 || phase == 2) && !crouch()) return;
     if (phase == 1) {
       if (route.isEmpty()) {
         phase = 2;
@@ -470,12 +467,12 @@ public final class PlatformJob extends Actions.Job {
       PlayerEvidence.forget(target);
       mc().gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
       p.swing(InteractionHand.MAIN_HAND);
+      sneakHold.release();
       phase = 3;
       wait = 0;
       return;
     }
     if (phase == 3) {
-      still();
       var target = pos(pending);
       var server = PlayerEvidence.block(target);
       boolean match =
@@ -511,14 +508,7 @@ public final class PlatformJob extends Actions.Job {
   @Override
   void stop() {
     PlayerControls.release();
-    if (started && mc().player != null && !originalSneak) {
-      mc().player.setShiftKeyDown(false);
-      if (mc().getConnection() != null)
-        mc().getConnection()
-            .send(
-                new ServerboundPlayerCommandPacket(
-                    mc().player, ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
-    }
+    sneakHold.release();
     if (mc().player != null) mc().player.getInventory().selected = oldSlot;
     if (!finished && started) {
       try {

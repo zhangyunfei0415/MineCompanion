@@ -12,6 +12,24 @@ public final class ToolSchemas {
     return BASE_ALL.deepCopy();
   }
 
+  /** Mining modes advertised for the build-configured navigation engine. */
+  public static java.util.List<String> miningModes() {
+    String engine;
+    try {
+      engine = NavigationEngine.configured();
+    } catch (RuntimeException | LinkageError e) {
+      engine = "neonav";
+    }
+    return miningModes(engine);
+  }
+
+  /** The "baritone" mining mode only exists with the Baritone engine; other engines get 2 modes. */
+  public static java.util.List<String> miningModes(String engine) {
+    return "baritone".equals(engine)
+        ? java.util.List.of("surface", "vein", "baritone")
+        : java.util.List.of("surface", "vein");
+  }
+
   private static JsonArray buildAll() {
     JsonArray out = new JsonArray();
     schema(out, "follow_targets", "观察其他玩家。仅已追踪玩家有位置", "");
@@ -66,7 +84,7 @@ public final class ToolSchemas {
         schema(
             out,
             "mine_expedition",
-            "连续采矿作业。goal=blocks/items/deliver，count为相应挖除/新增/交付数量；block为ID/#标签，item为目标物品ID/指纹。mode=surface/vein/baritone，terrain=detour/modify，modify需允许导航破坏。半径2..32，高度范围1..64，目标与方块预算1..4096，seconds30..7200；工具偏好auto/fortune/silk。按矿区边界、耐久、新掉落拾取和库存核验，满包归仓再返回；source补料箱、delivery交付箱，支持job_id与明确resume。可用task_submit异步启动，结果查mining_status，停止用task_cancel或急停",
+            "连续采矿作业。goal=blocks/items/deliver，count为相应挖除/新增/交付数量；block为ID/#标签，item为目标物品ID/指纹。mode=" + String.join("/", miningModes()) + "，terrain=detour/modify，modify需允许导航破坏。半径2..32，高度范围1..64，目标与方块预算1..4096，seconds30..7200；工具偏好auto/fortune/silk。按矿区边界、耐久、新掉落拾取和库存核验，满包归仓再返回；source补料箱、delivery交付箱，支持job_id与明确resume。可用task_submit异步启动，结果查mining_status，停止用task_cancel或急停",
             "block:s!,item:s,goal:s,count:i,mode:s,terrain:s,radius:i,vertical_range:i,max_blocks:i,seconds:i,min_durability:i,free_slots:i,delivery:s,source:s,tool_policy:s,auto_craft:b,lighting:b,return_home:b,job_id:s,resume:b");
     var miningProperties = mining.getAsJsonObject("properties");
     var fallbacks = new JsonObject();
@@ -83,7 +101,7 @@ public final class ToolSchemas {
                 "goal",
                 java.util.List.of("blocks", "items", "deliver"),
                 "mode",
-                java.util.List.of("surface", "vein", "baritone"),
+                miningModes(),
                 "terrain",
                 java.util.List.of("detour", "modify"),
                 "tool_policy",

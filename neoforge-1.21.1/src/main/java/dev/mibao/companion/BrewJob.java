@@ -1,24 +1,87 @@
 package dev.mibao.companion;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.mibao.companion.neo.identity.ItemIdentity;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.world.inventory.BrewingStandMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.Potion;
-import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
 
 /** Bounded two-stage vanilla brewing. Each menu write waits for authoritative sync. */
 final class BrewJob extends Actions.Job {
   private record Click(int slot, int button, ClickType type) {}
   private record Recipe(String name, Holder<Potion> result, Item ingredient) {}
+
+  record OutputGroup(int count, boolean identityVerified, String itemFingerprint) {}
+
+  record OutputSummary(List<OutputGroup> groups) {
+    static final OutputSummary EMPTY = new OutputSummary(List.of());
+
+    boolean heterogeneousOutputs() {
+      return groups.size() > 1;
+    }
+
+    Optional<String> singleVerifiedFingerprint() {
+      if (groups.size() != 1) return Optional.empty();
+      OutputGroup only = groups.get(0);
+      if (!only.identityVerified()
+          || only.itemFingerprint() == null
+          || only.itemFingerprint().isEmpty()) {
+        return Optional.empty();
+      }
+      return Optional.of(only.itemFingerprint());
+    }
+
+    void applyTo(JsonObject out) {
+      if (groups.isEmpty()) return;
+      JsonArray arr = new JsonArray();
+      for (OutputGroup group : groups) {
+        JsonObject g = new JsonObject();
+        g.addProperty("count", group.count());
+        g.addProperty("identity_verified", group.identityVerified());
+        if (group.identityVerified() && group.itemFingerprint() != null) {
+          g.addProperty("item_fingerprint", group.itemFingerprint());
+        }
+        arr.add(g);
+      }
+      out.add("output_groups", arr);
+      if (heterogeneousOutputs()) {
+        out.addProperty("heterogeneous_outputs", true);
+      }
+      singleVerifiedFingerprint().ifPresent(fp -> out.addProperty("item_fingerprint", fp));
+    }
+  }
+
+  private static final class GroupAccumulator {
+    final ItemStack sample;
+    final String strictKey;
+    final String fingerprint;
+    final boolean identityVerified;
+    int count;
+
+    GroupAccumulator(
+        ItemStack sample, String strictKey, String fingerprint, boolean identityVerified, int count) {
+      this.sample = sample;
+      this.strictKey = strictKey;
+      this.fingerprint = fingerprint;
+      this.identityVerified = identityVerified;
+      this.count = count;
+    }
+  }
 
   private final Recipe recipe;
   private final int count;
@@ -31,8 +94,8 @@ final class BrewJob extends Actions.Job {
   private ItemStack expectedCursor;
   private boolean opening, prepared, fuelNeeded;
   private int stage, wait, received, beforeOutput;
-  private ItemStack verifiedOutputSample = ItemStack.EMPTY;
-  private int[] beforeSlotCounts = new int[0];
+  private ItemStack[] beforeSlots = new ItemStack[0];
+  private OutputSummary outputSummary = OutputSummary.EMPTY;
 
   BrewJob(JsonObject args, Consumer<String> done) {
     super(done);
@@ -141,31 +204,32 @@ final class BrewJob extends Actions.Job {
       case 3 -> {
         if (!readyPotions(recipe.result())) return;
         beforeOutput = inventoryPotions(recipe.result());
-        beforeSlotCounts = new int[menu.slots.size()];
-        for (int i = 5; i < menu.slots.size(); i++) {
-          ItemStack st = menu.getSlot(i).getItem();
-          if (potion(st, recipe.result())) beforeSlotCounts[i] = st.getCount();
+        beforeSlots = new ItemStack[menu.slots.size()];
+        for (int i = 0; i < beforeSlots.length; i++) {
+          beforeSlots[i] = i >= 5 ? menu.getSlot(i).getItem().copy() : ItemStack.EMPTY;
         }
-        verifiedOutputSample = ItemStack.EMPTY;
+        outputSummary = OutputSummary.EMPTY;
         for (int i = 0; i < count; i++) {
-          ItemStack standStack = menu.getSlot(i).getItem();
-          if (!standStack.isEmpty()) verifiedOutputSample = standStack.copy();
           clicks.add(new Click(i, 0, ClickType.QUICK_MOVE));
         }
         stage++;
       }
       case 4 -> {
         received = Math.max(0, inventoryPotions(recipe.result()) - beforeOutput);
+        ItemStack[] afterSlots = new ItemStack[menu.slots.size()];
+        for (int i = 0; i < afterSlots.length; i++) {
+          afterSlots[i] = i >= 5 ? menu.getSlot(i).getItem() : ItemStack.EMPTY;
+        }
+        outputSummary =
+            summarizeAddedOutputs(
+                beforeSlots,
+                afterSlots,
+                5,
+                NeoItemCompat.liveRegistryAccess().orElse(null),
+                st -> potion(st, recipe.result()));
         if (received != count || menu.slots.subList(0, count).stream().anyMatch(s -> s.hasItem())) {
           finishResult("NO_CAPACITY", "取出数量不齐，请核对酿造台与背包空间");
           return;
-        }
-        for (int i = 5; i < menu.slots.size(); i++) {
-          ItemStack st = menu.getSlot(i).getItem();
-          if (potion(st, recipe.result()) && i < beforeSlotCounts.length && st.getCount() > beforeSlotCounts[i]) {
-            verifiedOutputSample = st.copy();
-            break;
-          }
         }
         if (InventorySession.canClose()) mc.player.closeContainer();
         finishResult("NONE", "实际药水已入包");
@@ -248,8 +312,78 @@ final class BrewJob extends Actions.Job {
       out.addProperty("screen", screenNow == null ? "world" : screenNow.getClass().getName());
       out.addProperty("suggested_tool", "inspect_gui");
     }
-    if (received > 0 && !verifiedOutputSample.isEmpty())
-      out.addProperty("item_fingerprint", WorldSense.fingerprint(verifiedOutputSample));
+    if (received > 0) {
+      outputSummary.applyTo(out);
+    }
     finish(out.toString());
+  }
+
+  /** Pure helper: groups newly added inventory stacks by exact component identity. */
+  static OutputSummary summarizeAddedOutputs(
+      ItemStack[] beforeSlots,
+      ItemStack[] afterSlots,
+      int startSlot,
+      HolderLookup.Provider registries) {
+    return summarizeAddedOutputs(beforeSlots, afterSlots, startSlot, registries, st -> true);
+  }
+
+  static OutputSummary summarizeAddedOutputs(
+      ItemStack[] beforeSlots,
+      ItemStack[] afterSlots,
+      int startSlot,
+      HolderLookup.Provider registries,
+      Predicate<ItemStack> filter) {
+    if (afterSlots == null || afterSlots.length == 0) return OutputSummary.EMPTY;
+    int start = Math.max(0, startSlot);
+    List<GroupAccumulator> groups = new ArrayList<>();
+    for (int i = start; i < afterSlots.length; i++) {
+      ItemStack after = afterSlots[i];
+      if (after == null || after.isEmpty() || (filter != null && !filter.test(after))) continue;
+      ItemStack before =
+          beforeSlots != null && i < beforeSlots.length && beforeSlots[i] != null
+              ? beforeSlots[i]
+              : ItemStack.EMPTY;
+      int added;
+      if (before.isEmpty()) {
+        added = after.getCount();
+      } else if (ItemStack.isSameItemSameComponents(before, after)) {
+        added = Math.max(0, after.getCount() - before.getCount());
+      } else {
+        added = after.getCount();
+      }
+      if (added <= 0) continue;
+
+      Optional<ItemIdentity.Key> strict =
+          registries != null ? ItemIdentity.strict(after, registries) : Optional.empty();
+      boolean verified = strict.isPresent();
+      String strictKey = strict.map(ItemIdentity.Key::fingerprint).orElse(null);
+      String fp = verified ? WorldSense.fingerprint(after, registries) : null;
+
+      GroupAccumulator match = null;
+      for (GroupAccumulator g : groups) {
+        if (verified) {
+          if (g.identityVerified
+              && Objects.equals(g.strictKey, strictKey)
+              && ItemStack.isSameItemSameComponents(g.sample, after)) {
+            match = g;
+            break;
+          }
+        } else if (!g.identityVerified && ItemStack.isSameItemSameComponents(g.sample, after)) {
+          match = g;
+          break;
+        }
+      }
+      if (match != null) {
+        match.count += added;
+      } else {
+        groups.add(new GroupAccumulator(after.copyWithCount(1), strictKey, fp, verified, added));
+      }
+    }
+    if (groups.isEmpty()) return OutputSummary.EMPTY;
+    List<OutputGroup> out = new ArrayList<>(groups.size());
+    for (GroupAccumulator g : groups) {
+      out.add(new OutputGroup(g.count, g.identityVerified, g.fingerprint));
+    }
+    return new OutputSummary(List.copyOf(out));
   }
 }

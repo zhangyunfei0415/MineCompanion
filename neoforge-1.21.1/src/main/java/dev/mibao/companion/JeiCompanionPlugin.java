@@ -359,13 +359,20 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     mezz.jei.api.recipe.transfer.IRecipeTransferHandler h =
         (mezz.jei.api.recipe.transfer.IRecipeTransferHandler) handler.get();
     var error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, false);
-    if (error != null) {
+    if (blocksTransfer(error)) {
       o.addProperty("ready", false);
       o.addProperty("error_type", error.getType().name());
       var tips = new JsonArray();
       extractTransferErrorTips(error).forEach(tips::add);
       o.add("reasons", tips);
       return o;
+    }
+    if (error != null) {
+      // COSMETIC errors only decorate the JEI button; the transfer itself may still proceed.
+      o.addProperty("cosmetic_warning", error.getType().name());
+      var warnings = new JsonArray();
+      extractTransferErrorTips(error).forEach(warnings::add);
+      if (warnings.size() > 0) o.add("warnings", warnings);
     }
     o.addProperty("ready", true);
     if (execute) {
@@ -389,6 +396,12 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     o.addProperty("business_success", false);
     o.addProperty("next", "转移可能填草稿或直接编码；先inspect_gui检查槽与样板NBT，再决定编码，不重复触发。");
     return o;
+  }
+
+  /** JEI COSMETIC errors are display-only hints and must not block a legitimate transfer. */
+  static boolean blocksTransfer(mezz.jei.api.recipe.transfer.IRecipeTransferError error) {
+    return error != null
+        && error.getType() != mezz.jei.api.recipe.transfer.IRecipeTransferError.Type.COSMETIC;
   }
 
   static List<String> extractTransferErrorTips(

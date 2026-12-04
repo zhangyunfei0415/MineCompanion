@@ -6,7 +6,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Native task reading surface; text wraps at current GUI scale, detail expands in place. */
-public final class TaskTimelineScreen extends Screen {
+public final class TaskTimelineScreen extends Screen implements Panel.ManagedScreen {
   private final Map<String, List<net.minecraft.util.FormattedCharSequence>> wraps = new HashMap<>();
 
   private List<net.minecraft.util.FormattedCharSequence> wrapped(

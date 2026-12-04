@@ -263,4 +263,137 @@ class NeoNavEngineIntegrationTest {
         "baritone".equals(NavigationEngine.configured()) && new BaritoneNavigation().available();
     assertEquals(expectBaritone, modes.contains("baritone"));
   }
+
+  @Test
+  void sessionHandlesGuardAgainstStaleStopsAndCurrentStatusPrefersActiveEngine() {
+    AtomicBoolean active = new AtomicBoolean(true);
+    AtomicBoolean cancelled = new AtomicBoolean(false);
+    AtomicInteger stopCalls = new AtomicInteger(0);
+    NavigationEngine stub =
+        new NavigationEngine() {
+          private volatile long session = 1L;
+          private volatile long cancelledSession = 0L;
+
+          @Override
+          public String id() {
+            return "neonav";
+          }
+
+          @Override
+          public boolean available() {
+            return true;
+          }
+
+          @Override
+          public boolean start(BlockPos target) {
+            session++;
+            active.set(true);
+            return true;
+          }
+
+          @Override
+          public boolean active() {
+            return active.get();
+          }
+
+          @Override
+          public long session() {
+            return session;
+          }
+
+          @Override
+          public boolean consumeCancelled() {
+            return cancelled.getAndSet(false);
+          }
+
+          @Override
+          public boolean consumeCancelledIfSession(long expectedSession) {
+            if (expectedSession != 0L && cancelledSession != expectedSession) {
+              return false;
+            }
+            return consumeCancelled();
+          }
+
+          @Override
+          public void stop() {
+            stopCalls.incrementAndGet();
+            active.set(false);
+            session++;
+            NavigationEngine.clearActive(this);
+          }
+
+          @Override
+          public void cancel(String reason) {
+            cancelledSession = session;
+            cancelled.set(true);
+            stop();
+          }
+        };
+
+    long genBefore = NavigationEngine.generation();
+    NavigationEngine.registerActive(stub);
+    assertTrue(NavigationEngine.generation() > genBefore);
+
+    // Active registered flight/NeoNav engine must win over build-configured baritone status
+    JsonObject status = NavigationEngine.currentStatus();
+    assertEquals("neonav", status.get("engine").getAsString());
+    assertTrue(status.get("active").getAsBoolean());
+
+    // Stale session stop must be ignored
+    assertFalse(stub.stopIfSession(999L, "stale_holder"));
+    assertTrue(stub.active());
+    assertEquals(0, stopCalls.get());
+
+    // Matching session stop succeeds
+    assertTrue(stub.stopIfSession(1L, "owner_stop"));
+    assertFalse(stub.active());
+    assertEquals(1, stopCalls.get());
+
+    // Session-scoped cancellation does not leak across sessions
+    stub.start(new BlockPos(5, 64, 5));
+    long s2 = stub.session();
+    NavigationEngine.registerActive(stub);
+    stub.cancel("takeover");
+    assertFalse(stub.consumeCancelledIfSession(1L));
+    assertTrue(stub.consumeCancelledIfSession(s2));
+    assertFalse(stub.consumeCancelledIfSession(s2));
+
+    // Navigator session handle increments monotonically and rejects stale stops
+    Navigator nav = new Navigator();
+    long navSession = nav.session();
+    assertFalse(nav.stopIfSession(navSession + 1, "stale"));
+    assertEquals(navSession, nav.session());
+    assertTrue(nav.stopIfSession(navSession, "current"));
+    assertTrue(nav.session() > navSession);
+  }
+
+  @Test
+  void worldMovementBlocksTextOverlayAndUsesAnAdditiveSneakSample() {
+    assertTrue(Navigator.acceptsWorldMovement(false, true, true));
+    assertFalse(Navigator.acceptsWorldMovement(true, true, true));
+    assertFalse(Navigator.acceptsWorldMovement(false, true, false));
+    assertFalse(Navigator.acceptsWorldMovement(false, false, true));
+
+    var input = new net.minecraft.client.player.Input();
+    input.shiftKeyDown = true; // Vanilla sample from physical Shift or Toggle Sneak.
+    Navigator.addSneakIntent(input, false);
+    assertTrue(input.shiftKeyDown);
+    input.shiftKeyDown = false; // A new vanilla sample after release.
+    Navigator.addSneakIntent(input, true);
+    assertTrue(input.shiftKeyDown);
+    input.shiftKeyDown = false; // A new vanilla sample after revoking AI sneak.
+    Navigator.addSneakIntent(input, false);
+    assertFalse(input.shiftKeyDown);
+  }
+
+  @Test
+  void strictFlightAuthorizationRejectsBareSurvivalAndRequiresAuthoritativeCapability() {
+    assertFalse(ChunkNavSnapshotBuilder.hasFlightCapability(null));
+    assertFalse(ChunkNavSnapshotBuilder.hasAuthoritativeFlight(false, false, false, false, 0.0));
+    assertTrue(ChunkNavSnapshotBuilder.hasAuthoritativeFlight(false, true, false, false, 0.0));
+    assertTrue(ChunkNavSnapshotBuilder.hasAuthoritativeFlight(false, false, true, false, 0.0));
+    assertTrue(ChunkNavSnapshotBuilder.hasAuthoritativeFlight(false, false, false, true, 0.0));
+    assertTrue(ChunkNavSnapshotBuilder.hasAuthoritativeFlight(false, false, false, false, 1.0));
+    assertFalse(ChunkNavSnapshotBuilder.hasAuthoritativeFlight(true, true, true, true, 1.0));
+  }
 }

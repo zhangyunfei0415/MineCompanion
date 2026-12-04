@@ -6,7 +6,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Readable history and identity notebook; importing text never replays game actions. */
-public final class CompanionHistoryScreen extends Screen {
+public final class CompanionHistoryScreen extends Screen implements Panel.ManagedScreen {
   private final Screen parent;
   private List<net.minecraft.util.FormattedCharSequence> lines = List.of();
   private int scroll;

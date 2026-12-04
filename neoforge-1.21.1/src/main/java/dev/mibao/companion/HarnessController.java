@@ -35,6 +35,7 @@ public final class HarnessController {
           },
           new ThreadPoolExecutor.AbortPolicy());
   private static long unsafeFrame;
+  private static volatile String activeRequestId = "";
 
   public static void frame(Object screen) {
     if (LocalDialogue.editing
@@ -116,7 +117,13 @@ public final class HarnessController {
     }
   }
 
+  /** Request id of the write action currently in flight through the Harness, or "" when none. */
+  public static String activeRequestId() {
+    return activeRequestId == null ? "" : activeRequestId;
+  }
+
   public static void interrupted(String why) {
+    activeRequestId = "";
     session.interrupt(why);
     mentionInbox.expireAll(why);
     connectionScope = "";
@@ -310,6 +317,11 @@ public final class HarnessController {
     return stored;
   }
 
+  static void publishThreat(String kind, String text) {
+    cachedScope = scope();
+    write(hub.publish(cachedScope, kind, text, SoundReflex.observe()));
+  }
+
   private static void write(JsonObject e) {
     var active = recorder;
     if (active == null) return;
@@ -382,6 +394,11 @@ public final class HarnessController {
         "sophisticated_mixin_applied",
         dev.mibao.companion.neo.receiptmixins.CompatMixinPlugin.sophisticatedApplied());
     o.add("death_recovery", DeathRecovery.observe());
+    var threat = SoundReflex.observe();
+    o.add("threat", threat);
+    o.add("alert_state", threat.get("alert_state"));
+    o.add("combat_state", threat.get("combat_state"));
+    o.add("recent_sounds", SoundSense.recentJson());
     o.addProperty("death_phase", DeathRecovery.observe().get("phase").getAsString());
     o.addProperty("respawn_policy", DeathRecovery.observe().get("respawn_policy").getAsString());
     o.addProperty("enabled", Agent.enabled);
@@ -560,6 +577,25 @@ public final class HarnessController {
                     id, signature, Agent.epoch, tool, "失败：" + claimErr.getMessage()));
           }
         } else if (Rules.WRITE.contains(tool)) {
+          var pendingVerifyTask =
+              Store.data != null && Store.data.community != null
+                  ? Store.data.community.firstPendingVerification(Store.scope())
+                  : null;
+          if (pendingVerifyTask != null) {
+            return publicReceipt(
+                session.blocked(
+                    id,
+                    signature,
+                    Agent.epoch,
+                    tool,
+                    "失败：[WORK_PENDING_VERIFICATION] 任务 work_id="
+                        + pendingVerifyTask.id
+                        + " 存在待核实前序在途动作（pending_request_id="
+                        + (pendingVerifyTask.pendingRequestId == null
+                            ? ""
+                            : pendingVerifyTask.pendingRequestId)
+                        + "），请先核实并带 verified=true 或 evidence_ref 认领后再执行写动作"));
+          }
           var activeCommunity = Store.data != null && Store.data.community != null
               ? Store.data.community.active()
               : null;
@@ -694,7 +730,10 @@ public final class HarnessController {
         }
         var r = session.begin(id, signature, Agent.epoch, tool);
         boolean trackInflight = !isControlOrQueryTool(tool) && !allowBlueprintControlWhenBusy(tool, args);
-        if (trackInflight) session.markInflight(id, Agent.epoch);
+        if (trackInflight) {
+          session.markInflight(id, Agent.epoch);
+          activeRequestId = id == null ? "" : id;
+        }
         Agent.localConversation = true;
         Hud.FEED.acknowledge();
         if (RestockTask.latest != null && RestockTask.latest.ended > 0) RestockTask.latest = null;
@@ -703,7 +742,10 @@ public final class HarnessController {
             tool,
             args,
             result -> {
-              if (trackInflight) session.clearInflight(id);
+              if (trackInflight) {
+                session.clearInflight(id);
+                if (id != null && id.equals(activeRequestId)) activeRequestId = "";
+              }
               if (r.get("state").getAsString().equals("running")) {
                 r.addProperty("state", Rules.actionFailed(result) ? "blocked" : "returned");
                 r.addProperty("result", result);

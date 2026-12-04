@@ -241,6 +241,75 @@ class HarnessTest(unittest.TestCase):
         with patch.object(bridge.subprocess, 'Popen'):
             self.assertFalse(state.wake(PAYLOAD)['duplicate'])
 
+    def test_load_wake_config_selects_by_contract_version(self):
+        with tempfile.TemporaryDirectory(dir=HERE) as d:
+            root = Path(d)
+            conn = root / 'harness-connection.json'
+            neo_cfg = root / 'harness-neo.json'
+            settings_cfg = root / 'settings.json'
+
+            conn.write_text(json.dumps({'contract_version': 2}), encoding='utf-8')
+            # Legacy harness-neo.json without contract_version must not shadow active settings.json
+            neo_cfg.write_text(
+                json.dumps({'wake_url': 'http://127.0.0.1:25580/wake', 'wake_token': 'legacy-tok'}),
+                encoding='utf-8',
+            )
+            settings_cfg.write_text(
+                json.dumps({'harnessWakeEndpoint': 'http://127.0.0.1:25581/wake', 'harnessWakeToken': 'active-tok'}),
+                encoding='utf-8',
+            )
+            chosen = bridge.neo._load_wake_config(conn)
+            self.assertEqual(chosen['wake_token'], 'active-tok')
+            self.assertEqual(chosen['wake_url'], 'http://127.0.0.1:25581/wake')
+
+            # Explicit lower contract_version on harness-neo.json also loses to active settings.json
+            neo_cfg.write_text(
+                json.dumps({'contract_version': 1, 'wake_url': 'http://127.0.0.1:25580/wake', 'wake_token': 'v1-tok'}),
+                encoding='utf-8',
+            )
+            chosen = bridge.neo._load_wake_config(conn)
+            self.assertEqual(chosen['wake_token'], 'active-tok')
+
+            # Higher contract_version on harness-neo.json wins when settings.json is older/default
+            neo_cfg.write_text(
+                json.dumps({'contract_version': 3, 'wake_url': 'http://127.0.0.1:25582/wake', 'wake_token': 'v3-tok'}),
+                encoding='utf-8',
+            )
+            chosen = bridge.neo._load_wake_config(conn)
+            self.assertEqual(chosen['wake_token'], 'v3-tok')
+
+            # Matching contract_version=2 on harness-neo.json wins when settings.json explicitly carries v1
+            neo_cfg.write_text(
+                json.dumps({'contract_version': 2, 'wake_url': 'http://127.0.0.1:25583/wake', 'wake_token': 'v2-neo'}),
+                encoding='utf-8',
+            )
+            settings_cfg.write_text(
+                json.dumps({
+                    'contract_version': 1,
+                    'harnessWakeEndpoint': 'http://127.0.0.1:25581/wake',
+                    'harnessWakeToken': 'v1-settings',
+                }),
+                encoding='utf-8',
+            )
+            chosen = bridge.neo._load_wake_config(conn)
+            self.assertEqual(chosen['wake_token'], 'v2-neo')
+
+            # On tie (both contract_version=2), active settings.json is preferred
+            settings_cfg.write_text(
+                json.dumps({
+                    'harnessWakeEndpoint': 'http://127.0.0.1:25584/wake',
+                    'harnessWakeToken': 'active-v2',
+                }),
+                encoding='utf-8',
+            )
+            chosen = bridge.neo._load_wake_config(conn)
+            self.assertEqual(chosen['wake_token'], 'active-v2')
+
+            # Fallback to harness-neo.json when settings.json has no wake token
+            settings_cfg.write_text(json.dumps({'harnessWakeEndpoint': '', 'harnessWakeToken': ''}), encoding='utf-8')
+            chosen = bridge.neo._load_wake_config(conn)
+            self.assertEqual(chosen['wake_token'], 'v2-neo')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

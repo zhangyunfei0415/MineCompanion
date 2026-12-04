@@ -13,16 +13,15 @@ abstract class KeyboardInputMixin {
     @Inject(method = "keyPress(JIIII)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void minecompanion$physicalKey(long window, int key, int scan, int action, int mods,
                                            CallbackInfo callback) {
-        if (InputControl.keyboard(window, key, scan, action)
-                || WatchMode.key(window, key, scan, action, mods)) {
+        if (WatchMode.physicalKey(window, key, scan, action, mods)) {
             callback.cancel();
         }
     }
 
     @Inject(method = "charTyped(JII)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void minecompanion$localText(long window, int codePoint, int mods, CallbackInfo callback) {
-        if (InputControl.character(window, codePoint)
-                || WatchMode.character(window, codePoint, mods)) {
+        if (WatchMode.character(window, codePoint, mods)
+                || InputControl.character(window, codePoint)) {
             callback.cancel();
         }
     }

@@ -174,7 +174,7 @@ public final class CommunityBoard {
       return t.claimGeneration > 0 ? t.claimGeneration : 1L;
     }
     boolean clearedByEvidence = verified || !cleanRef.isBlank();
-    if (t.pendingVerification && !clearedByEvidence && !Objects.equals(t.claimOwner, cleanOwner)) {
+    if (t.pendingVerification && !clearedByEvidence) {
       throw new IllegalArgumentException(
           "[WORK_PENDING_VERIFICATION] 任务存在待核实前序在途动作，请先 observe/logistics_status 核实后带 verified=true 或 evidence_ref 接管");
     }
@@ -199,6 +199,12 @@ public final class CommunityBoard {
     if (taskId == null || taskId.isBlank()) return;
     Task t = byId(taskId);
     if (t == null) throw new IllegalArgumentException("[TASK_NOT_FOUND] 未找到任务 work_id=" + taskId);
+    if (t.pendingVerification) {
+      throw new IllegalArgumentException(
+          "[WORK_PENDING_VERIFICATION] work_id="
+              + t.id
+              + " 存在待核实前序在途动作，请先核实后带 verified=true 或 evidence_ref 认领");
+    }
     if (t.claimOwner == null || t.claimOwner.isBlank()) {
       throw new IllegalArgumentException("[WORK_NOT_CLAIMED] work_id=" + t.id + " 尚未被认领持有");
     }
@@ -231,14 +237,24 @@ public final class CommunityBoard {
           Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS", "SUSPENDED", "PAUSED", "HANDOFF")
               .contains(t.state);
       if (!activeWork && t.claimOwner.isBlank()) continue;
+      boolean inFlight =
+          "ACTIVE".equals(t.state) || "PAUSED".equals(t.state) || "SUSPENDED".equals(t.state);
+      boolean ownedByFrom =
+          !t.claimOwner.isBlank()
+              && fromDriver != null
+              && !fromDriver.isBlank()
+              && (t.claimOwner.equalsIgnoreCase(fromDriver)
+                  || (t.lastDriver != null && t.lastDriver.equalsIgnoreCase(fromDriver)));
       if (!t.claimOwner.isBlank()) t.claimGeneration++;
       t.claimOwner = "";
       if (fromDriver != null && !fromDriver.isBlank()) t.lastDriver = fromDriver;
-      if ("ACTIVE".equals(t.state) || "PAUSED".equals(t.state) || "SUSPENDED".equals(t.state)) {
+      if (inFlight) {
         t.state = "HANDOFF";
         t.resume = true;
       }
-      if (pendingVerify) {
+      // Only genuinely in-flight / claimed work can carry an unverified previous action. Unrelated
+      // queued WAITING / WAITING_MATERIALS orders never started a write and must stay dispatchable.
+      if (pendingVerify && (inFlight || ownedByFrom)) {
         t.pendingVerification = true;
         if (pendingReqId != null && !pendingReqId.isBlank()) t.pendingRequestId = pendingReqId;
       }
@@ -303,6 +319,33 @@ public final class CommunityBoard {
         .orElse(null);
   }
 
+  /**
+   * Next resumable task the API tick may auto-dispatch. Tasks whose previous in-flight action is
+   * still unverified are skipped: they must be re-claimed with real observed evidence.
+   */
+  public Task nextAutoDispatchable(String dimension) {
+    return tasks.stream()
+        .filter(
+            t ->
+                ("WAITING".equals(t.state) || "HANDOFF".equals(t.state))
+                    && t.dimension.equals(dimension)
+                    && !t.pendingVerification)
+        .findFirst()
+        .orElse(null);
+  }
+
+  public Task firstPendingVerification(String worldScope) {
+    for (var t : tasks) {
+      if (t != null
+          && !isTerminal(t.state)
+          && t.pendingVerification
+          && CompanionJournal.scopesMatch(t.worldScope, worldScope)) {
+        return t;
+      }
+    }
+    return null;
+  }
+
   public boolean change(String id, String requester, boolean admin, String replacement) {
     var t =
         tasks.stream()
@@ -327,7 +370,8 @@ public final class CommunityBoard {
 
   public void stop() {
     for (var t : tasks)
-      if (Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS").contains(t.state)) {
+      if (Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS", "HANDOFF", "PAUSED", "SUSPENDED")
+          .contains(t.state)) {
         t.state = "STOPPED";
         t.note = "控制已停止，未自动恢复";
       }
@@ -335,7 +379,7 @@ public final class CommunityBoard {
 
   public void reconnect() {
     for (var t : tasks)
-      if (Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS").contains(t.state)) {
+      if (Set.of("ACTIVE", "WAITING", "WAITING_MATERIALS", "HANDOFF").contains(t.state)) {
         t.state = "SUSPENDED";
         t.note = "旧连接记录，仅作参考；重新观察后另下目标，不重放";
       }

@@ -350,6 +350,10 @@ public final class TerraformJob extends Actions.Job {
       pauseWithCode("WRONG_CONTEXT", "世界未就绪");
       return;
     }
+    if (LocalDialogue.editing || !Companion.inputFocusPermitted()) {
+      pauseWithCode("INPUT_BLOCKED", "Input not authorized");
+      return;
+    }
     if (!worldDimKey.equals(Store.worldDimKey())) {
       abortWithCode("WORLD_CHANGED", "世界/维度已变更");
       return;
@@ -394,6 +398,8 @@ public final class TerraformJob extends Actions.Job {
     }
   }
 
+  private final SneakHold landingSneak = new SneakHold();
+
   private void tickLand() {
     var mc = mc();
     var player = mc.player;
@@ -401,6 +407,7 @@ public final class TerraformJob extends Actions.Job {
 
     if (!player.getAbilities().flying && player.onGround() && Navigator.grounded()) {
       if (++groundedStableTicks >= 2) {
+        landingSneak.release();
         PlayerControls.release();
         flightClearedOnce = true;
         phase = EnginePhase.SAMPLE;
@@ -419,7 +426,10 @@ public final class TerraformJob extends Actions.Job {
       finishTerminal("blocked", "LANDING_REQUIRED", "降落超时（60tick内未能退出飞行触地），请人工落地后重试");
       return;
     }
-    PlayerControls.motionState(false, false, false, true);
+    PlayerControls.motionState(false, false, false, false);
+    if (!landingSneak.holdReady("TerraformJob") && landingSneak.failed()) {
+      pauseWithCode("SNEAK_UNAVAILABLE", "Sneak overlay not confirmed; land manually");
+    }
   }
 
   private boolean verifyLandingCorridorSafe() {
@@ -1286,6 +1296,7 @@ public final class TerraformJob extends Actions.Job {
 
   @Override
   void stop() {
+    landingSneak.release();
     cancelSubOps();
     super.stop();
   }

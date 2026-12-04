@@ -9,6 +9,7 @@ import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 
@@ -44,33 +45,53 @@ public final class CommandJob extends Actions.Job {
   private CommandJob(GameCommandPolicy.Plan plan, Consumer<String> done) {
     super(done);
     this.plan = plan;
-    give = GiveOutcome.parse(plan.command(), mc().player.getGameProfile().getName());
+    String playerName = mc().player.getGameProfile().getName();
+    GiveOutcome.Expected initialGive = GiveOutcome.parse(plan.command(), playerName);
     ItemStack parsedGive = ItemStack.EMPTY;
     int beforeExact = 0;
-    if (give != null && give.hasComponents()) {
-      try {
-        var registries = NeoItemCompat.liveRegistryAccess().orElse(NeoItemCompat.registryAccess());
-        var parsed = new ItemParser(registries).parse(new StringReader(give.itemId() + give.rawComponents()));
-        parsedGive = new ItemInput(parsed.item(), parsed.components()).createItemStack(1, false);
-        for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
-          ItemStack slotStack = mc().player.getInventory().getItem(i);
-          if (!slotStack.isEmpty() && ItemStack.isSameItemSameComponents(slotStack, parsedGive)) {
-            beforeExact += slotStack.getCount();
+    if (initialGive != null) {
+      int itemMaxStack = GiveOutcome.DEFAULT_MAX_STACK_SIZE;
+      if (initialGive.hasComponents()) {
+        try {
+          var registries = NeoItemCompat.liveRegistryAccess().orElse(NeoItemCompat.registryAccess());
+          var parsed =
+              new ItemParser(registries)
+                  .parse(new StringReader(initialGive.itemId() + initialGive.rawComponents()));
+          parsedGive = new ItemInput(parsed.item(), parsed.components()).createItemStack(1, false);
+          itemMaxStack = Math.max(1, parsedGive.getMaxStackSize());
+          for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
+            ItemStack slotStack = mc().player.getInventory().getItem(i);
+            if (!slotStack.isEmpty() && ItemStack.isSameItemSameComponents(slotStack, parsedGive)) {
+              beforeExact += slotStack.getCount();
+            }
           }
-        }
-        if (mc().level != null) {
-          for (ItemEntity e :
-              mc().level.getEntitiesOfClass(
-                  ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
-            existingDropIds.add(e.getId());
+          if (mc().level != null) {
+            for (ItemEntity e :
+                mc().level.getEntitiesOfClass(
+                    ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
+              if (!e.isRemoved()) {
+                existingDropIds.add(e.getId());
+              }
+            }
           }
+        } catch (Exception invalidComp) {
+          throw new IllegalArgumentException(
+              "[INVALID_GIVE_SYNTAX] 1.21.1 /give 组件语法无效或未注册："
+                  + Rules.clean(String.valueOf(invalidComp.getMessage()), 140));
         }
-      } catch (Exception invalidComp) {
-        throw new IllegalArgumentException(
-            "[INVALID_GIVE_SYNTAX] 1.21.1 /give 组件语法无效或未注册："
-                + Rules.clean(String.valueOf(invalidComp.getMessage()), 140));
+      } else {
+        ResourceLocation itemLoc = ResourceLocation.tryParse(initialGive.itemId());
+        if (itemLoc != null) {
+          itemMaxStack =
+              BuiltInRegistries.ITEM
+                  .getOptional(itemLoc)
+                  .map(it -> Math.max(1, new ItemStack(it).getMaxStackSize()))
+                  .orElse(GiveOutcome.DEFAULT_MAX_STACK_SIZE);
+        }
       }
+      initialGive = GiveOutcome.parse(plan.command(), playerName, itemMaxStack);
     }
+    this.give = initialGive;
     this.expectedGiveStack = parsedGive;
     this.exactGiveBefore = beforeExact;
     replacement = ItemReplaceCheck.parse(plan.command(), mc().player.getGameProfile().getName());
@@ -180,7 +201,7 @@ public final class CommandJob extends Actions.Job {
       return;
     }
     if (give != null && ticks >= 20) {
-      if (give.hasComponents() && !expectedGiveStack.isEmpty()) {
+      if (!give.outOfRange() && give.hasComponents() && !expectedGiveStack.isEmpty()) {
         int exactAfter = 0;
         for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
           ItemStack slotStack = mc().player.getInventory().getItem(i);
@@ -188,19 +209,22 @@ public final class CommandJob extends Actions.Job {
             exactAfter += slotStack.getCount();
           }
         }
+        long exactGain = Math.max(0L, (long) exactAfter - exactGiveBefore);
         long exactDropGain = 0;
-        if (mc().level != null) {
+        // Only inspect nearby drops if inventory gain has not already satisfied expected.count().
+        if (exactGain < give.count() && mc().level != null) {
           for (ItemEntity e :
               mc().level.getEntitiesOfClass(
                   ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
-            if (!existingDropIds.contains(e.getId())
+            if (!e.isRemoved()
+                && e.isAlive()
+                && !existingDropIds.contains(e.getId())
                 && !e.getItem().isEmpty()
                 && ItemStack.isSameItemSameComponents(e.getItem(), expectedGiveStack)) {
               exactDropGain += e.getItem().getCount();
             }
           }
         }
-        long exactGain = Math.max(0L, (long) exactAfter - exactGiveBefore);
         finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore, exactGain, exactDropGain, true));
       } else {
         finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore));

@@ -432,7 +432,14 @@ public final class Actions {
         && (parts.length == 1
             || (parts[1].startsWith("sha256:")
                 ? WorldSense.fingerprint(s).equals(filter)
-                : NeoItemCompat.hasTag(s) && NeoItemCompat.tagOf(s).toString().contains(parts[1])));
+                : tagContains(s, parts[1])));
+  }
+
+  /** Null-safe: a stack whose components cannot be encoded never matches a tag filter. */
+  static boolean tagContains(ItemStack s, String needle) {
+    if (needle == null || !NeoItemCompat.hasTag(s)) return false;
+    var tag = NeoItemCompat.tagOf(s);
+    return tag != null && tag.toString().contains(needle);
   }
 
   public static void move(BlockPos p, Consumer<String> done) {

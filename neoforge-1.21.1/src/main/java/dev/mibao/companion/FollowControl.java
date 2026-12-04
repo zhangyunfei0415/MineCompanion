@@ -21,9 +21,12 @@ public final class FollowControl {
   private record Portal(BlockPos cell, String kind, String dimension, int seenTick) {}
 
   private static FollowControl current;
+  private static final java.util.concurrent.atomic.AtomicLong SESSIONS =
+      new java.util.concurrent.atomic.AtomicLong();
   private static String last = "未跟随";
   private final Target target;
   private final UUID id = UUID.randomUUID();
+  private final long session = SESSIONS.incrementAndGet();
   private final long queuedSince = System.currentTimeMillis();
   private final String scope = Store.scope(), profile;
   private final boolean allowEnd;
@@ -42,7 +45,9 @@ public final class FollowControl {
       takeoffAttemptTicks,
       landingTicks;
   private long lastSeenAt;
-  private boolean chasing, explicitPortal, rejoining, flightActive;
+  private boolean chasing, explicitPortal, rejoining, flightActive, suspended;
+  private net.minecraft.client.player.LocalPlayer flightOwnerPlayer;
+  private net.minecraft.client.multiplayer.ClientLevel flightOwnerLevel;
   private String phase = "queued", detail = "等待控制空闲";
 
   private FollowControl(Target target, String profile, boolean allowEnd) {
@@ -210,6 +215,8 @@ public final class FollowControl {
 
   static JsonObject start(JsonObject args, boolean local) {
     var mc = mc();
+    if (!legacyFollowInputPermitted() || mc.screen != null)
+      throw new IllegalArgumentException("[INPUT_BLOCKED] 跟随需要可用的世界输入");
     if (mc.player == null || mc.level == null || mc.getConnection() == null)
       throw new IllegalArgumentException("[WORLD_REQUIRED] 请先进入游戏");
     String uuid = Agent.str(args, "target_uuid", ""), name = Agent.str(args, "player_name", "").strip();
@@ -226,7 +233,10 @@ public final class FollowControl {
         : local && Store.data.followEndPortal;
     NavigationEngine.cancelActive("follow takeover");
     if (current != null && current.target.id().equals(selected.id())
-        && current.profile.equals(profile) && current.allowEnd == end) return status();
+        && current.profile.equals(profile) && current.allowEnd == end) {
+      current.suspended = false;
+      return status();
+    }
     if (current != null) stop("切换跟随目标");
     if (local && !Agent.enabled) Agent.start();
     if (!uuid.isBlank() || !name.isBlank()) {
@@ -289,6 +299,17 @@ public final class FollowControl {
     return status();
   }
 
+  static long sessionId() {
+    return current == null ? 0L : current.session;
+  }
+
+  static boolean stopIfSession(long expectedSession, String reason) {
+    if (current == null) return false;
+    if (expectedSession != 0L && current.session != expectedSession) return false;
+    stop(reason);
+    return true;
+  }
+
   static void stop(String reason) {
     if (current == null) return;
     current.release();
@@ -299,6 +320,7 @@ public final class FollowControl {
 
   public static void suspend(String reason) {
     if (current == null) return;
+    current.suspended = true;
     current.release();
     current.crossing = current.observedPortal = null;
     current.explicitPortal = false;
@@ -319,18 +341,41 @@ public final class FollowControl {
     else beforeDimensionChange();
   }
 
+  private static boolean legacyFollowInputPermitted() {
+    return Navigator.motionAllowed() && !dev.mibao.companion.neo.input.InputControl.isArmed();
+  }
+
   static void tick() {
+    if (!active()) return;
+    if (!legacyFollowInputPermitted() || mc().screen != null) {
+      suspend("世界输入不可用，已暂停跟随");
+      return;
+    }
     if (!ready()) return;
     if (!Store.scope().equals(current.scope)) {
       stop("世界改变，跟随已结束");
       return;
     }
+    if (current.suspended) {
+      boolean externalBlocking =
+          NavigationEngine.anyExternalActive() && !current.nav.ownsActiveExternal();
+      boolean workBlocking =
+          Actions.job != null
+              || HarnessController.busy()
+              || !Agent.task.isBlank()
+              || mc().screen != null;
+      if (externalBlocking || workBlocking) {
+        return;
+      }
+      current.suspended = false;
+    }
     current.advance();
   }
 
   private void advance() {
-    if (NavigationEngine.anyExternalActive()) {
-      NavigationEngine.cancelActive("follow_active");
+    if (NavigationEngine.anyExternalActive() && !nav.ownsActiveExternal()) {
+      suspend("让位外部导航");
+      return;
     }
     var mc = mc();
     ticks++;
@@ -684,6 +729,7 @@ public final class FollowControl {
   }
 
   private void release() {
+    clearFlightOwnership();
     if (goal != null) nav.stop();
     goal = null;
     if (endEntry != null || flightActive) {
@@ -703,6 +749,9 @@ public final class FollowControl {
     if (player == null || level == null) return false;
     boolean selfCanFly = canSelfFly(player);
     boolean selfFlying = player.getAbilities().flying;
+    if (!selfFlying || flightOwnerPlayer != player || flightOwnerLevel != level) {
+      clearFlightOwnership();
+    }
     if (!selfCanFly) {
       if (flightActive) releaseFlight();
       return false;
@@ -728,7 +777,11 @@ public final class FollowControl {
             groundBlocked);
     if (!wantFlight) {
       if (flightActive) {
-        if (selfFlying && hasSafeLandingBelow()) {
+        if (finishOwnedLanding()) {
+          releaseFlight();
+          return false;
+        }
+        if (flightOwnerPlayer == player && selfFlying && hasSafeLandingBelow() && ++landingTicks <= 80) {
           PlayerControls.motionState(false, false, false, true);
           phase = "flying_landing";
           detail = "飞行安全降落中";
@@ -746,7 +799,7 @@ public final class FollowControl {
     failures = 0;
     flightActive = true;
 
-    if (FollowPolicy.shouldLandFromFlight(
+    if (flightOwnerPlayer == player && FollowPolicy.shouldLandFromFlight(
         selfFlying,
         targetAirborne,
         targetOnGround,
@@ -754,6 +807,10 @@ public final class FollowControl {
         dyTarget,
         horizDist,
         hasSafeLandingBelow())) {
+      if (finishOwnedLanding()) {
+        releaseFlight();
+        return false;
+      }
       if (++landingTicks <= 80) {
         PlayerControls.motionState(false, false, false, true);
         phase = "flying_landing";
@@ -770,6 +827,8 @@ public final class FollowControl {
     if (!selfFlying) {
       if (takeoffAttemptTicks == 0 && canSelfFly(player)) {
         player.getAbilities().flying = true;
+        flightOwnerPlayer = player;
+        flightOwnerLevel = level;
         player.onUpdateAbilities();
         PlayerControls.motionState(false, true, false, false);
         takeoffTicks = Math.max(takeoffTicks, 5);
@@ -885,7 +944,32 @@ public final class FollowControl {
     return minClearance;
   }
 
+  private void clearFlightOwnership() {
+    flightOwnerPlayer = null;
+    flightOwnerLevel = null;
+  }
+
+  private boolean finishOwnedLanding() {
+    var player = mc().player;
+    if (!canFinishOwnedLanding(flightOwnerPlayer, player, flightOwnerLevel, mc().level,
+        player.getAbilities().flying, player.onGround(), player.getDeltaMovement().y)) {
+      return false;
+    }
+    player.getAbilities().flying = false;
+    clearFlightOwnership();
+    player.onUpdateAbilities();
+    return true;
+  }
+
+  public static boolean canFinishOwnedLanding(
+      Object ownerPlayer, Object player, Object ownerLevel, Object level,
+      boolean flying, boolean onGround, double velY) {
+    return ownerPlayer != null && ownerLevel != null && ownerPlayer == player && ownerLevel == level
+        && flying && onGround && Math.abs(velY) < 0.08;
+  }
+
   private void releaseFlight() {
+    clearFlightOwnership();
     flightActive = false;
     takeoffTicks = 0;
     takeoffAttemptTicks = 0;

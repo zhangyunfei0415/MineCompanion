@@ -12,7 +12,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Height slices and multi-floor overview built from the same evidence used by route planning. */
-final class ExplorationMapScreen extends Screen {
+final class ExplorationMapScreen extends Screen implements Panel.ManagedScreen {
   enum ViewMode {
     ALL_Y("全景"),
     BAND("±2层"),

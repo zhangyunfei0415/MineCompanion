@@ -4,6 +4,8 @@ import com.google.gson.*;
 import java.util.*;
 import net.minecraft.client.*;
 import net.minecraft.client.gui.screens.inventory.*;
+import net.minecraft.client.player.Input;
+import net.minecraft.client.player.LocalPlayer;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 
 public final class PlayerControls {
@@ -16,28 +18,165 @@ public final class PlayerControls {
     return Minecraft.getInstance();
   }
 
+  private static final String MOTION_SNEAK = "player-controls-motion";
+  private static long keyLease, sneakSequence, sneakToken, sneakSampleToken, sneakSampleTick, ticks;
+  private static String sneakOwner;
+  private static LocalPlayer movementPlayer;
+  private static Object movementLevel;
+  private static long movementEpoch;
+  private static boolean sprintRequested;
+
+  public static boolean isModifierKeyCode(int keyCode) {
+    return VirtualInput.modifierKey(keyCode);
+  }
+
+  static boolean ordinaryMapping(KeyMapping key) {
+    return key != null && !(key instanceof ToggleKeyMapping)
+        && !(key.getKey().getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM
+            && isModifierKeyCode(key.getKey().getValue()));
+  }
+
+  private static boolean authorized() {
+    var mc = mc();
+    return mc != null && mc.player != null && mc.level != null && mc.player.isAlive()
+        && Agent.enabled && !Agent.paused && mc.screen == null && !mc.isPaused()
+        && !LocalDialogue.editing && Companion.inputFocusPermitted()
+        && !NavigationEngine.anyExternalActive()
+        && !dev.mibao.companion.neo.input.InputControl.isArmed()
+        && !Cooperation.yielding();
+  }
+
+  private static boolean movementCurrent() {
+    var mc = mc();
+    return mc != null && movementPlayer == mc.player && movementLevel == mc.level
+        && movementEpoch == Agent.epoch;
+  }
+
+  private static void bindMovement() {
+    if (!movementCurrent()) release();
+    movementPlayer = mc().player;
+    movementLevel = mc().level;
+    movementEpoch = Agent.epoch;
+  }
+
+  public static long requestSneak(String owner) {
+    if (owner == null || owner.isBlank() || !authorized() || mc().player.isPassenger()) return 0L;
+    bindMovement();
+    if (sneakToken != 0) return owner.equals(sneakOwner) ? sneakToken : 0L;
+    sneakOwner = owner;
+    sneakToken = ++sneakSequence;
+    return sneakToken;
+  }
+
+  public static boolean sneakTickApplied(long token) {
+    return token != 0 && token == sneakToken && token == sneakSampleToken
+        && ticks > sneakSampleTick && movementCurrent() && authorized()
+        && !mc().player.isPassenger() && mc().player.isShiftKeyDown();
+  }
+
+  public static void releaseSneak(long token) {
+    if (token == 0 || token != sneakToken) return;
+    sneakToken = sneakSampleToken = 0;
+    sneakOwner = null;
+  }
+
+  static void completedVanillaTick() {
+    ticks++;
+  }
+
+  static boolean mergedSneak(boolean vanilla, boolean ai) {
+    return vanilla || ai;
+  }
+
+  public static void applyMovementOverlay(LocalPlayer player, Input input) {
+    var mc = mc();
+    if (mc == null || mc.player != player || mc.screen != null) return;
+    boolean external = NavigationEngine.anyExternalActive()
+        || dev.mibao.companion.neo.input.InputControl.isArmed();
+    if (LocalDialogue.editing || (WatchMode.active() && !external)) {
+      input.up = input.down = input.left = input.right = input.jumping = input.shiftKeyDown = false;
+      input.forwardImpulse = input.leftImpulse = 0;
+    }
+    if (!authorized() || !movementCurrent()) return;
+    var o = mc.options;
+    boolean directional = held.contains(o.keyUp) || held.contains(o.keyDown)
+        || held.contains(o.keyLeft) || held.contains(o.keyRight);
+    if (directional) {
+      input.up |= held.contains(o.keyUp);
+      input.down |= held.contains(o.keyDown);
+      input.left |= held.contains(o.keyLeft);
+      input.right |= held.contains(o.keyRight);
+      input.forwardImpulse = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+      input.leftImpulse = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    }
+    input.jumping |= held.contains(o.keyJump);
+    boolean aiSneak = sneakToken != 0 && !player.isPassenger();
+    input.shiftKeyDown = mergedSneak(input.shiftKeyDown, aiSneak);
+    if (aiSneak && sneakSampleToken != sneakToken) {
+      sneakSampleToken = sneakToken;
+      sneakSampleTick = ticks;
+    }
+    if (sprintRequested && input.forwardImpulse > 0 && !input.shiftKeyDown && !player.isPassenger()) {
+      if (!player.isSprinting()) player.setSprinting(true);
+    }
+  }
+
+  private static boolean moveKey(KeyMapping k) {
+    var o = mc().options;
+    return k == o.keyUp || k == o.keyDown || k == o.keyLeft || k == o.keyRight || k == o.keyJump;
+  }
+
   public static void hold(KeyMapping mapping) {
-    mapping.setDown(true);
-    held.add(mapping);
+    if (!authorized()) {
+      release();
+      return;
+    }
+    bindMovement();
+    var o = mc().options;
+    if (mapping == o.keyShift) {
+      requestSneak(MOTION_SNEAK);
+      return;
+    }
+    if (mapping == o.keySprint) {
+      sprintRequested = true;
+      return;
+    }
+    if (mapping == null || (!moveKey(mapping) && !ordinaryMapping(mapping))) return;
+    if (moveKey(mapping)) held.add(mapping);
+    else if (!mapping.isDown() && !WatchMode.forwardedPhysical(mapping)) {
+      mapping.setDown(true);
+      held.add(mapping);
+    }
+    updatePolling();
+  }
+
+  private static void updatePolling() {
     var codes = new HashSet<Integer>();
-    for (var k : held)
-      if (k.getKey().getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM)
-        codes.add(k.getKey().getValue());
-    VirtualInput.begin(codes);
+    for (var k : held) {
+      var key = k.getKey();
+      if (key.getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM
+          && key.getValue() >= 0 && !isModifierKeyCode(key.getValue())) codes.add(key.getValue());
+    }
+    if (codes.isEmpty()) {
+      VirtualInput.releaseOwner(keyLease);
+      keyLease = 0;
+    } else keyLease = VirtualInput.acquireOwnerLease("PlayerControls", codes);
   }
 
   public static void holdFood() {
-    eating = true;
+    if (!authorized()) return;
     hold(mc().options.keyUse);
+    eating = held.contains(mc().options.keyUse);
   }
 
   public static void isolatePhysical() {
-    KeyMapping.releaseAll();
-    reapply();
+    // Watch suppresses consumer input; it does not change physical key latches.
+    release();
   }
 
   public static void reapply() {
-    for (var k : held) k.setDown(true);
+    // Never re-press physical mappings across screen/focus transitions.
+    if (!authorized()) release();
   }
 
   public static void motionState(boolean forward, boolean jump) {
@@ -45,44 +184,41 @@ public final class PlayerControls {
   }
 
   public static void motionState(boolean forward, boolean jump, boolean sprint, boolean sneak) {
+    if (!authorized()) {
+      release();
+      return;
+    }
+    bindMovement();
     var o = mc().options;
-    for (var k : List.of(o.keyUp, o.keyJump, o.keySprint, o.keyShift)) {
-      boolean down =
-          (k == o.keyUp && forward)
-              || (k == o.keyJump && jump)
-              || (k == o.keySprint && sprint && forward)
-              || (k == o.keyShift && sneak);
-      k.setDown(down);
-      if (down) held.add(k);
-      else held.remove(k);
-    }
-    if (mc().player != null) {
-      mc().player.setSprinting(sprint && forward && !sneak);
-    }
-    var codes = new HashSet<Integer>();
-    for (var k : held)
-      if (k.getKey().getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM)
-        codes.add(k.getKey().getValue());
-    if (held.isEmpty() && clicked.isEmpty()) VirtualInput.clear();
-    else VirtualInput.begin(codes);
+    if (forward) held.add(o.keyUp); else held.remove(o.keyUp);
+    if (jump) held.add(o.keyJump); else held.remove(o.keyJump);
+    sprintRequested = sprint && forward;
+    if (sneak) requestSneak(MOTION_SNEAK);
+    else if (MOTION_SNEAK.equals(sneakOwner)) releaseSneak(sneakToken);
+    updatePolling();
   }
 
   public static void guard() {
-    if (held.isEmpty() && clicked.isEmpty()) return;
-    VirtualInput.beat();
-    if (!Agent.enabled
-        || Agent.paused
-        || mc().player == null
-        || mc().screen != null
-        || mc().isPaused()
-        || (eating && !mc().player.isUsingItem())) release();
+    if (!authorized() || !movementCurrent() || (eating && !mc().player.isUsingItem())) {
+      release();
+      return;
+    }
+    if (keyLease != 0 && !VirtualInput.beatOwner(keyLease)) release();
   }
 
   public static void release() {
-    if (held.isEmpty() && clicked.isEmpty() && !eating && !VirtualInput.owned()) return;
-    VirtualInput.clear();
-    held.release(key -> key.setDown(false));
-    for (var key : clicked) while (key.consumeClick()) {}
+    if (held.isEmpty() && clicked.isEmpty() && !eating && sneakToken == 0
+        && !sprintRequested && keyLease == 0) return;
+    VirtualInput.releaseOwner(keyLease);
+    keyLease = 0;
+    releaseSneak(sneakToken);
+    sprintRequested = false;
+    held.release(key -> {
+      if (mc() != null && !moveKey(key) && ordinaryMapping(key) && !WatchMode.forwardedPhysical(key)) {
+        key.setDown(false);
+      }
+    });
+    for (var key : clicked) if (!WatchMode.forwardedPhysical(key)) key.consumeClick();
     clicked.clear();
     eating = false;
     generation++;
@@ -144,12 +280,14 @@ public final class PlayerControls {
       if (other != key
           && !other.isUnbound()
           && other.getKey().equals(key.getKey())
+          && conflictsInContext(key.getKeyConflictContext(), other.getKeyConflictContext())
           && InputPolicy.conflict(other.getName(), modifiers, effectiveModifier(other)))
         return "KEY_CONFLICT:与 " + other.getName() + " 的完整组合冲突";
     return "";
   }
 
-  public static void pressMod(String name, String requested) {
+  public static boolean pressMod(String name, String requested) {
+    if (!authorized()) return false;
     var key = find(name);
     String mods = InputPolicy.modifiers(effectiveModifier(key) + "+" + requested);
     String why = blocked(key, mods);
@@ -157,11 +295,11 @@ public final class PlayerControls {
     if (!keyAccess(name, true).equals("allowed"))
       throw new IllegalArgumentException(
           "[PERMISSION_REQUIRED] 有限模式须允许通用输入并把该注册名加入白名单；FULL全部允许，ASK一次审批");
-    var codes = new HashSet<>(InputPolicy.codes(mods));
-    if (key.getKey().getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM)
-      codes.add(key.getKey().getValue());
-    hold(key);
-    VirtualInput.begin(codes);
+    if (!mods.isEmpty() || !ordinaryMapping(key)) {
+      throw new IllegalArgumentException("[UNSUPPORTED_INPUT] modifier polling and toggle bindings are not synthesized in the world");
+    }
+    bindMovement();
+    if (key.isDown() || WatchMode.forwardedPhysical(key)) return false;
     try {
       if (clicks == null) {
         clicks = KeyMapping.class.getDeclaredField("clickCount");
@@ -169,10 +307,37 @@ public final class PlayerControls {
       }
       clicks.setInt(key, clicks.getInt(key) + 1);
       clicked.add(key);
+      return true;
     } catch (ReflectiveOperationException ex) {
       release();
       throw new IllegalArgumentException("[KEY_CLICK_UNAVAILABLE] 无法安全投递独立按键，不广播到其他绑定");
     }
+  }
+
+  static boolean conflictsInContext(
+      net.neoforged.neoforge.client.settings.IKeyConflictContext selected,
+      net.neoforged.neoforge.client.settings.IKeyConflictContext other) {
+    return selected.conflicts(other) || other.conflicts(selected) || other.isActive();
+  }
+
+  static boolean holdMod(String name) {
+    if (!authorized()) return false;
+    var key = find(name);
+    String mods = effectiveModifier(key);
+    String reason = blocked(key, mods);
+    if (!reason.isBlank()) throw new IllegalArgumentException("[" + reason + "]");
+    if (!keyAccess(name, true).equals("allowed")) {
+      throw new IllegalArgumentException("[PERMISSION_REQUIRED] 模组按键需要通用输入与按键授权");
+    }
+    if (!mods.isEmpty() || !ordinaryMapping(key)
+        || key.getKey().getType() != com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM
+        || isModifierKeyCode(key.getKey().getValue()) || !VirtualInput.keyHookSeen) {
+      throw new IllegalArgumentException("[UNSUPPORTED_INPUT] 持续按住需要普通键盘绑定及轮询桥");
+    }
+    hold(key);
+    if (held.contains(key) && keyLease != 0) return true;
+    release();
+    return false;
   }
 
   public static JsonObject context() {

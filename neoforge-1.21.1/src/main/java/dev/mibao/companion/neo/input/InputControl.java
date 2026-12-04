@@ -1,5 +1,7 @@
 package dev.mibao.companion.neo.input;
 
+import dev.mibao.companion.LocalDialogue;
+import dev.mibao.companion.VirtualInput;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.Set;
@@ -75,8 +77,11 @@ public final class InputControl {
     /** Must be called by an already authorized action on the client thread. */
     public static boolean beginLease(long expectedEpoch, Collection<Integer> keys,
                                      long durationMillis, boolean backgroundFocus) {
-        if (!isArmed() || epoch != expectedEpoch
+        if (!isArmed() || epoch != expectedEpoch || LocalDialogue.editing
                 || durationMillis <= 0 || durationMillis > MAX_LEASE_MILLIS) return false;
+        if (keys != null && keys.stream().anyMatch(k -> k == null || k < 0 || VirtualInput.modifierKey(k))) {
+            return false;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc.isPaused() || isManagementScreen(mc.screen)) return false;
         boolean focused = focused(mc);
@@ -192,7 +197,7 @@ public final class InputControl {
     }
 
     private static boolean leaseActive(Minecraft mc) {
-        return lease != null && isArmed()
+        return lease != null && isArmed() && !LocalDialogue.editing
                 && System.nanoTime() - lease.expiresAt() < 0
                 && lease.window() == mc.getWindow().getWindow() && lease.screen() == mc.screen
                 && !mc.isPaused() && !isManagementScreen(mc.screen)
@@ -200,10 +205,10 @@ public final class InputControl {
     }
 
     public static int keyState(long window, int key) {
+        if (key < 0 || VirtualInput.modifierKey(key) || VirtualInput.passthrough(window)) return -1;
         Minecraft mc = Minecraft.getInstance();
         if (!leaseActive(mc) || window != lease.window()) return -1;
-        if (lease.keys().contains(key)) return 1;
-        return watching || textInput != null ? 0 : -1;
+        return lease.keys().contains(key) ? 1 : -1;
     }
 
     public static boolean backgroundFocus() {
@@ -213,24 +218,29 @@ public final class InputControl {
     public static boolean keyboard(long window, int key, int scan, int action) {
         if (owner == null) return false;
         Minecraft mc = Minecraft.getInstance();
-        if (window != mc.getWindow().getWindow()) return false;
-        if (stopKey != null && stopKey.matches(key, scan)) {
+        if (mc == null || mc.getWindow() == null || window != mc.getWindow().getWindow()) return false;
+        if (stopKey != null && stopKey.matches(key, scan)
+                && (mc.screen == null && !LocalDialogue.editing
+                    || (key >= GLFW.GLFW_KEY_F1 && key <= GLFW.GLFW_KEY_F25))) {
             if (action == GLFW.GLFW_PRESS) stop("physical emergency stop");
             return true;
         }
-        if (!leaseActive(mc)) return false;
+        if (mc.screen != null || LocalDialogue.editing || !leaseActive(mc)) return false;
         if (action == GLFW.GLFW_PRESS && key == GLFW.GLFW_KEY_ESCAPE) {
             boolean consume = watching || textInput != null;
             stop("physical Escape");
             return consume;
         }
         if (watching || textInput != null) return true;
-        if (action == GLFW.GLFW_PRESS) stop("physical keyboard input");
+        if (action == GLFW.GLFW_PRESS && key >= GLFW.GLFW_KEY_SPACE && !VirtualInput.modifierKey(key)) {
+            stop("physical keyboard input");
+        }
         return false;
     }
 
     public static boolean character(long window, int codePoint) {
         Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.screen != null || LocalDialogue.editing) return false;
         if (!leaseActive(mc) || window != lease.window()) return false;
         return textInput == null ? watching : textInput.test(codePoint);
     }
