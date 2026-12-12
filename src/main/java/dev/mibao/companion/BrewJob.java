@@ -3,6 +3,8 @@ package dev.mibao.companion;
 import com.google.gson.JsonObject;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.inventory.BrewingStandMenu;
@@ -29,7 +31,8 @@ final class BrewJob extends Actions.Job {
   private List<ItemStack> expected;
   private ItemStack expectedCursor;
   private boolean opening, prepared, fuelNeeded;
-  private int stage, wait, received, beforeOutput;
+  private int stage, wait, received;
+  private Map<String, Integer> beforeOutput = Map.of(), receivedVariants = Map.of();
 
   BrewJob(JsonObject args, Consumer<String> done) {
     super(done);
@@ -142,7 +145,11 @@ final class BrewJob extends Actions.Job {
         stage++;
       }
       case 4 -> {
-        received = Math.max(0, inventoryPotions(recipe.result()) - beforeOutput);
+        var gains = inventoryPotions(recipe.result());
+        gains.replaceAll((key, total) -> total - beforeOutput.getOrDefault(key, 0));
+        gains.values().removeIf(delta -> delta <= 0);
+        receivedVariants = gains;
+        received = gains.values().stream().mapToInt(Integer::intValue).sum();
         if (received != count || menu.slots.subList(0, count).stream().anyMatch(s -> s.hasItem())) {
           finishResult("NO_CAPACITY", "取出数量不齐，请核对酿造台与背包空间");
           return;
@@ -198,9 +205,13 @@ final class BrewJob extends Actions.Job {
     return -1;
   }
 
-  private int inventoryPotions(Potion result) {
-    return menu.slots.subList(5, menu.slots.size()).stream().map(s -> s.getItem())
-        .filter(s -> potion(s, result)).mapToInt(ItemStack::getCount).sum();
+  private Map<String, Integer> inventoryPotions(Potion result) {
+    Map<String, Integer> variants = new LinkedHashMap<>();
+    for (var slot : menu.slots.subList(5, menu.slots.size())) {
+      var stack = slot.getItem();
+      if (potion(stack, result)) variants.merge(WorldSense.fingerprint(stack), stack.getCount(), Integer::sum);
+    }
+    return variants;
   }
 
   private static boolean potion(ItemStack stack, Potion potion) {
@@ -227,9 +238,10 @@ final class BrewJob extends Actions.Job {
       out.addProperty("screen", screenNow == null ? "world" : screenNow.getClass().getName());
       out.addProperty("suggested_tool", "inspect_gui");
     }
-    if (received > 0)
-      out.addProperty("item_fingerprint", WorldSense.fingerprint(
-          PotionUtils.setPotion(new ItemStack(Items.POTION), recipe.result())));
+    if (receivedVariants.size() == 1)
+      out.addProperty("item_fingerprint", receivedVariants.keySet().iterator().next());
+    else if (!receivedVariants.isEmpty())
+      out.add("item_fingerprints", Store.GSON.toJsonTree(receivedVariants));
     finish(out.toString());
   }
 }

@@ -30,6 +30,10 @@ public final class Cooperation {
     Companion.notifyUser(cooperative ? "协同模式：人工输入优先，任务与Harness连接保留" : "AI接管模式");
   }
 
+  public static void clearHeldKeys() {
+    keys.clear();
+  }
+
   public static void reset() {
     keys.clear();
     until = 0;
@@ -45,8 +49,7 @@ public final class Cooperation {
     waiting = true;
     reason = why;
     PlayerControls.release();
-    for (var key : mc().options.keyMappings)
-      if (keys.contains(key.getKey().getValue())) key.setDown(true);
+    pruneStaleHeldKeys();
     if (Actions.job instanceof TerraformJob tf) tf.onHumanIntervention(why);
     if (transaction) {
       menuOwned = true;
@@ -56,10 +59,32 @@ public final class Cooperation {
   }
 
   public static void key(int code, int action) {
-    if (!active()) return;
-    if (action == GLFW.GLFW_RELEASE) keys.remove(code);
-    else keys.add(code);
-    human("人工键盘操作", false);
+    if (!active() || !physicalKeyCode(code) || VirtualInput.modifierKey(code)) return;
+    if (action == GLFW.GLFW_RELEASE) {
+      keys.remove(code);
+    } else if (action == GLFW.GLFW_PRESS) {
+      keys.add(code);
+      human("[PHYSICAL_KEY]", false);
+    }
+  }
+
+  static boolean physicalKeyCode(int code) {
+    return code >= GLFW.GLFW_KEY_SPACE && code <= GLFW.GLFW_KEY_LAST;
+  }
+
+  private static boolean modifierHeld(long window) {
+    if (!Companion.physicalWindowFocused()) return false;
+    for (int code = GLFW.GLFW_KEY_LEFT_SHIFT; code <= GLFW.GLFW_KEY_RIGHT_SUPER; code++) {
+      if (GLFW.glfwGetKey(window, code) == GLFW.GLFW_PRESS) return true;
+    }
+    return false;
+  }
+
+  private static void pruneStaleHeldKeys() {
+    var mc = mc();
+    if (mc == null || mc.getWindow() == null || keys.isEmpty()) return;
+    long window = mc.getWindow().getWindow();
+    keys.removeIf(code -> GLFW.glfwGetKey(window, code) != GLFW.GLFW_PRESS);
   }
 
   public static void poll() {
@@ -67,6 +92,7 @@ public final class Cooperation {
       haveMouse = false;
       return;
     }
+    pruneStaleHeldKeys();
     double[] a = {0}, b = {0};
     GLFW.glfwGetCursorPos(mc().getWindow().getWindow(), a, b);
     if (haveMouse
@@ -79,17 +105,16 @@ public final class Cooperation {
   }
 
   public static boolean yielding() {
+    pruneStaleHeldKeys();
     if (CooperativePolicy.yield(
         active(),
         waiting,
-        !keys.isEmpty(),
+        !keys.isEmpty() || (active() && mc().getWindow() != null && modifierHeld(mc().getWindow().getWindow())),
         menuOwned,
         mc().screen != null,
         Store.config.cooperativeResume.equals("MANUAL"),
         System.currentTimeMillis(),
         until)) {
-      for (var key : mc().options.keyMappings)
-        if (keys.contains(key.getKey().getValue())) key.setDown(true);
       return true;
     }
     if (active()) {

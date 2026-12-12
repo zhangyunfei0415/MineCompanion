@@ -328,6 +328,10 @@ final class FollowControl {
   }
 
   private void advance() {
+    if (!Navigator.motionAllowed() || BaritoneNavigation.externalActive()) {
+      suspend("等待导航输入控制权");
+      return;
+    }
     var mc = mc();
     ticks++;
     if (mc.player.isDeadOrDying() || mc.player.isPassenger() || mc.player.isFallFlying()) {
@@ -684,12 +688,7 @@ final class FollowControl {
     goal = null;
     if (endEntry != null || flightActive) {
       endEntry = null;
-      flightActive = false;
-      takeoffTicks = 0;
-      takeoffAttemptTicks = 0;
-      landingTicks = 0;
-      Navigator.release();
-      PlayerControls.release();
+      releaseFlight();
     }
   }
 
@@ -724,7 +723,12 @@ final class FollowControl {
             groundBlocked);
     if (!wantFlight) {
       if (flightActive) {
-        if (selfFlying && hasSafeLandingBelow()) {
+        if (selfFlying
+            && FollowPolicy.settledOnGround(player.onGround(), player.getDeltaMovement().y)) {
+          releaseFlight();
+          return false;
+        }
+        if (selfFlying && hasSafeLandingBelow() && ++landingTicks <= FollowPolicy.MAX_LANDING_TICKS) {
           PlayerControls.motionState(false, false, false, true);
           phase = "flying_landing";
           detail = "飞行安全降落中";
@@ -750,7 +754,12 @@ final class FollowControl {
         dyTarget,
         horizDist,
         hasSafeLandingBelow())) {
-      if (++landingTicks <= 80) {
+      if (selfFlying
+          && FollowPolicy.settledOnGround(player.onGround(), player.getDeltaMovement().y)) {
+        releaseFlight();
+        return false;
+      }
+      if (++landingTicks <= FollowPolicy.MAX_LANDING_TICKS) {
         PlayerControls.motionState(false, false, false, true);
         phase = "flying_landing";
         detail = "领队已落地，飞行安全降落中";
@@ -767,6 +776,8 @@ final class FollowControl {
       if (takeoffAttemptTicks == 0 && player.getAbilities().mayfly) {
         player.getAbilities().flying = true;
         player.onUpdateAbilities();
+        flightOwner = player;
+        flightWorld = level;
         PlayerControls.motionState(false, true, false, false);
         takeoffTicks = Math.max(takeoffTicks, 5);
         takeoffAttemptTicks = 1;
@@ -849,16 +860,7 @@ final class FollowControl {
 
   private static boolean canSelfFly(Player player) {
     if (player == null) return false;
-    if (player.getAbilities().mayfly || player.getAbilities().flying) return true;
-    for (var inst : player.getAttributes().getSyncableAttributes()) {
-      var key = net.minecraft.core.registries.BuiltInRegistries.ATTRIBUTE.getKey(inst.getAttribute());
-      if (key == null) continue;
-      String path = key.getPath().toLowerCase(Locale.ROOT);
-      if ((path.contains("creative_flight") || path.contains("allow_flight")) && inst.getValue() > 0.0) {
-        return true;
-      }
-    }
-    return false;
+    return player.getAbilities().mayfly;
   }
 
   private static double airClearanceBelow(net.minecraft.world.level.Level level, Player targetPlayer) {
@@ -891,7 +893,18 @@ final class FollowControl {
     return minClearance;
   }
 
+  private net.minecraft.client.player.LocalPlayer flightOwner;
+  private net.minecraft.client.multiplayer.ClientLevel flightWorld;
+
   private void releaseFlight() {
+    var player = mc().player;
+    if (flightOwner != null && flightOwner == player && flightWorld == mc().level
+        && player.onGround() && player.getAbilities().flying) {
+      player.getAbilities().flying = false;
+      player.onUpdateAbilities();
+    }
+    flightOwner = null;
+    flightWorld = null;
     flightActive = false;
     takeoffTicks = 0;
     takeoffAttemptTicks = 0;

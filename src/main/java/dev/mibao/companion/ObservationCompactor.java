@@ -196,10 +196,79 @@ public final class ObservationCompactor {
    * @return at most three legal next actions, most useful first
    */
   public static List<String> legalNextActions(Set<String> announced) {
+    return legalNextActions(announced, "", "");
+  }
+
+  /**
+   * Scene-aware variant: a screen being open, or the active tool profile, changes which action is
+   * actually useful next. Offering {@code run_order} while a machine GUI is open is noise the model
+   * has to filter out, and that filtering is exactly the tool-selection cost this hint exists to
+   * remove.
+   *
+   * @param announced tool names present in this turn's tool menu
+   * @param activeProfile the tool profile of this request, or ""
+   * @param activeMenuKind the open menu kind, or "" when no screen is open
+   * @return at most three legal next actions, most useful first
+   */
+  public static List<String> legalNextActions(
+      Set<String> announced, String activeProfile, String activeMenuKind) {
     if (announced == null || announced.isEmpty()) return List.of("observe_compact", "finish");
+    boolean screenOpen = activeMenuKind != null && !activeMenuKind.isBlank();
+    List<String> priority = new ArrayList<>();
+    if (screenOpen) {
+      priority.add("inspect_gui");
+      priority.add("gui_put_role");
+      priority.add("gui_take_role");
+      priority.add("stow_cursor");
+      priority.add("close_screen");
+    }
+    String profile = activeProfile == null ? "" : activeProfile.trim().toLowerCase(Locale.ROOT);
+    switch (profile) {
+      case "production" -> {
+        priority.add("lookup_recipes");
+        priority.add("craft_item");
+        priority.add("ae_craft_plan");
+      }
+      case "gathering" -> {
+        priority.add("plan_mining");
+        priority.add("mine_expedition");
+        priority.add("fish");
+      }
+      case "construction" -> {
+        priority.add("terraform_preview");
+        priority.add("blueprint_inspect");
+        priority.add("place_block");
+      }
+      case "farming" -> {
+        priority.add("farm_cycle");
+        priority.add("harvest_plants");
+      }
+      case "logistics" -> {
+        priority.add("run_order");
+        priority.add("fetch");
+        priority.add("deposit");
+      }
+      case "follow" -> {
+        priority.add("follow_status");
+        priority.add("follow_start");
+      }
+      case "combat" -> priority.add("hunt_mobs");
+      case "gui" -> {
+        priority.add("quest_book_state");
+        priority.add("inspect_tooltip");
+      }
+      default -> {
+      }
+    }
+    priority.add("run_order");
+    priority.add("fetch");
+    priority.add("deposit");
+    priority.add("observe_compact");
+    priority.add("finish");
     var out = new ArrayList<String>();
-    for (String act : new String[] {"observe_compact", "run_order", "fetch", "deposit", "finish"}) {
-      if (announced.contains(act)) out.add(act);
+    for (String act : priority) {
+      if (!announced.contains(act) || out.contains(act)) continue;
+      out.add(act);
       if (out.size() >= 3) break;
     }
     if (out.isEmpty()) out.add("observe_compact");

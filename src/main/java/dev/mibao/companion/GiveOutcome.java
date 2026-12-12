@@ -19,6 +19,24 @@ final class GiveOutcome {
   /** The item and count a verifiable self-targeted /give expects to add. */
   record Expected(String itemId, int count) {}
 
+  record ItemSpec(String argument, int count) {}
+
+  static ItemSpec selfItemSpec(String command, String playerName) {
+    if (command == null) return null;
+    var matcher = GIVE.matcher(command.strip().replaceFirst("^/", ""));
+    if (!matcher.matches() || !targetsSelf(matcher.group(1), playerName)) return null;
+    int count = 1;
+    if (matcher.group(4) != null) {
+      try {
+        count = Integer.parseInt(matcher.group(4));
+      } catch (NumberFormatException invalid) {
+        throw new IllegalArgumentException("[INVALID_GIVE_COUNT] 数量须为正整数", invalid);
+      }
+    }
+    if (count < 1) throw new IllegalArgumentException("[INVALID_GIVE_COUNT] 数量须为正整数");
+    return new ItemSpec(normalize(matcher.group(2)) + (matcher.group(3) == null ? "" : matcher.group(3)), count);
+  }
+
   /**
    * @return the expectation, or null when the command is not a self-targeted /give this client can
    *     check (other targets, malformed counts, entities, etc.).
@@ -50,6 +68,10 @@ final class GiveOutcome {
     if (expected == null) return "";
     long gained = inventoryGain(evidence, expected.itemId());
     long dropped = droppedCount(evidence, expected.itemId());
+    return receipt(expected, gained, dropped, freeSlotsBefore);
+  }
+
+  static String receipt(Expected expected, long gained, long dropped, int freeSlotsBefore) {
     if (gained >= expected.count())
       return "GIVE_OK(+"
           + gained

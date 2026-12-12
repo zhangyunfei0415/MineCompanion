@@ -15,7 +15,11 @@ public final class ModMenuReceipts {
         .getName()
         .equals("com.robertx22.mine_and_slash.capability.player.container.BackpackMenu"))
       return true;
-    for (Class<?> c = mc.player.containerMenu.getClass(); c != null; c = c.getSuperclass())
+    return sophisticatedMenu(mc.player.containerMenu);
+  }
+
+  private static boolean sophisticatedMenu(net.minecraft.world.inventory.AbstractContainerMenu menu) {
+    for (Class<?> c = menu.getClass(); c != null; c = c.getSuperclass())
       if (c.getName().equals("net.p3pp3rf1y.sophisticatedcore.common.gui.StorageContainerMenuBase"))
         return true;
     return false;
@@ -31,7 +35,7 @@ public final class ModMenuReceipts {
   public static void received(Object message) {
     try {
       var mc = Minecraft.getInstance();
-      if (mc.player == null) return;
+      if (!mc.isSameThread() || mc.player == null || mc.level == null || mc.getConnection() == null) return;
       String type = message.getClass().getName();
       if (type.startsWith("com.robertx22.mine_and_slash.vanilla_mc.packets.backpack.SetBackpack")) {
         int id = (Integer) field(message, "containerId"),
@@ -55,19 +59,24 @@ public final class ModMenuReceipts {
       }
       int id = (Integer) field(message, "windowId"), state = (Integer) field(message, "stateId");
       var menu = mc.player.containerMenu;
-      if (id != menu.containerId) return;
+      if (id != menu.containerId || menu.getStateId() != state || !sophisticatedMenu(menu)) return;
       if (type.equals("net.p3pp3rf1y.sophisticatedcore.network.SyncContainerStacksMessage")) {
         var values =
             ((List<ItemStack>) field(message, "itemStacks")).stream().map(ItemStack::copy).toList();
         var cursor = ((ItemStack) field(message, "carriedStack")).copy();
         if (values.size() < menu.slots.size() || values.size() > 1024) return;
         var visible = values.subList(0, menu.slots.size());
+        if (!ItemStack.matches(menu.getCarried(), cursor)) return;
+        for (int i = 0; i < visible.size(); i++)
+          if (!ItemStack.matches(menu.getSlot(i).getItem(), visible.get(i))) return;
         MenuContext.content(id, state, visible, cursor);
         PlayerEvidence.content(id, visible);
         PlayerEvidence.cursor(cursor);
       } else if (type.equals("net.p3pp3rf1y.sophisticatedcore.network.SyncSlotStackMessage")) {
         int slot = (Integer) field(message, "slotNumber");
         var stack = ((ItemStack) field(message, "stack")).copy();
+        if (slot < 0 || slot >= menu.slots.size()
+            || !ItemStack.matches(menu.getSlot(slot).getItem(), stack)) return;
         MenuContext.slot(id, state, slot, stack);
         PlayerEvidence.slot(id, slot, stack);
       }

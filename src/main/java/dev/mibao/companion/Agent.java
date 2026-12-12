@@ -84,7 +84,7 @@ public final class Agent {
   private static long nextRun, pickupAfter;
   private static int turns;
   private static Future<?> request;
-  private static boolean oldPause;
+  private static boolean oldPause, pauseOverrideApplied;
   private static String runningSkill = "", controlDimension = "";
   private static String activeCallId = "";
 
@@ -102,7 +102,34 @@ public final class Agent {
   }
 
   static void onModelProfileApplied() {
-    clearPrivateSessionState();
+    String why = "主模型配置已切换，旧请求与待执行批次已取消";
+    if (request != null) request.cancel(true);
+    request = null;
+    StreamProgress.cancel(why);
+    if (!task.isBlank() && enabled && "API".equalsIgnoreCase(Store.config.driver)) {
+      cooperativeIntervention();
+      paused = true;
+      PauseControl.source = PauseControl.Source.HUMAN;
+      state = why + "；核对现场后可继续";
+    }
+    epoch++;
+    dispatchPipeline.cancelAllPending();
+    dispatchPipeline.advanceEpoch(epoch);
+    calls.clear();
+    clearPendingApproval();
+    busy = false;
+    ToolMenu.clearTaskOverride(logicalSessionId);
+    stageTools.reset();
+    reasoningVault.clearSession(logicalSessionId);
+    history.clear();
+    if (!task.isBlank()) {
+      history.add(message("system", taskSystem()));
+      history.add(message("user", "继续目标：" + task + "。先核对原请求回执及现场，再继续差额。"));
+    }
+    lastObservedFingerprint = "";
+    stateRevision = 0L;
+    lastChangedEvidence = "";
+    taskInitialFacts = null;
   }
 
   private static void pauseForCapacityLimit(String errorCode, List<String> pendingRefs) {
@@ -147,8 +174,13 @@ public final class Agent {
       return;
     }
     if (!enabled) {
-      oldPause = mc().options.pauseOnLostFocus;
-      mc().options.pauseOnLostFocus = false;
+      if (Store.config != null && Store.config.backgroundInput && mc().options != null) {
+        oldPause = mc().options.pauseOnLostFocus;
+        mc().options.pauseOnLostFocus = false;
+        pauseOverrideApplied = true;
+      } else {
+        pauseOverrideApplied = false;
+      }
     }
     controlDimension = mc().level.dimension().location().toString();
     enabled = true;
@@ -210,6 +242,7 @@ public final class Agent {
   }
 
   public static void stop(String why) {
+    LocalDialogue.close(why, false);
     FollowControl.stop("跟随结束 · " + why);
     DutyScheduler.disarmForSafety("停止接管 · " + why);
     stopInternal(why, false);
@@ -236,6 +269,15 @@ public final class Agent {
     Actions.cancel();
     state = paused ? "任务已取消 · 保持暂停" : "任务已取消 · 等待新任务";
     Companion.notifyUser(why);
+  }
+
+  static void cancelForTextEntry(String why) {
+    queuedTasks.clear();
+    if (!enabled) return;
+    TaskGateway.interruptActive("interrupted_unknown_result", why);
+    CommunityTasks.superseded();
+    LogisticsRuntime.halt();
+    cancelSubmittedTask(why);
   }
 
   static void cancelForegroundJob(String why) {
@@ -291,22 +333,24 @@ public final class Agent {
   public static void harnessDisconnected(String why) {
     FollowControl.stop("控制连接结束，已停止跟随");
     boolean inFlight = HarnessController.foregroundBusy() || TaskGateway.hasActive();
-    stopInternal(why, enabled);
+    String pendingReqId = inFlight ? HarnessController.activeRequestId() : "";
+    stopInternal(why, enabled, false, true);
     CommunityTasks.handoffDriver(
-        "HARNESS", Store.config.driver, why, inFlight, "", System.currentTimeMillis());
+        "HARNESS", Store.config.driver, why, inFlight, pendingReqId, System.currentTimeMillis());
   }
 
   public static void switchDriver(String newDriver) {
     String targetDriver = "HARNESS".equals(newDriver) ? "HARNESS" : "API";
     String prevDriver = Store.config.driver == null ? "API" : Store.config.driver;
     boolean inFlight = HarnessController.foregroundBusy() || TaskGateway.hasActive();
-    stop("切换" + targetDriver + "规划入口");
+    String pendingReqId = inFlight ? HarnessController.activeRequestId() : "";
+    stopInternal("切换" + targetDriver + "规划入口", false, false, true);
     CommunityTasks.handoffDriver(
         prevDriver,
         targetDriver,
         "切换驱动：" + prevDriver + " -> " + targetDriver,
         inFlight,
-        "",
+        pendingReqId,
         System.currentTimeMillis());
     Store.config.driver = targetDriver;
     if ("HARNESS".equals(targetDriver)) {
@@ -319,46 +363,70 @@ public final class Agent {
   }
 
   private static void stopInternal(String why, boolean keepTakeover) {
-    stopInternal(why, keepTakeover, false);
+    stopInternal(why, keepTakeover, false, false);
   }
 
   private static void stopInternal(String why, boolean keepTakeover, boolean preserveHarness) {
-    DecisionService.invalidate();
-    TaskGateway.interruptActive("interrupted_unknown_result", why);
-    Cooperation.reset();
-    lastEpochReason = why;
-    if (enabled) CompanionIdentity.record("halt", why + "；未完成动作不自动恢复");
-    CommunityTasks.halt();
-    LogisticsRuntime.halt();
-    HealthRecovery.reset();
-    CombatEvidence.cancelDefense();
-    if (!keepTakeover) WatchMode.clear();
-    if (!preserveHarness) HarnessController.interrupted(why);
-    ActionTrace.interrupted(why);
-    StreamProgress.cancel(why);
-    epoch++;
-    cancelActiveJobs();
-    paused = keepTakeover && paused;
-    if (!paused) PauseControl.source = PauseControl.Source.NONE;
-    else if (!preserveHarness && PauseControl.source == PauseControl.Source.HARNESS)
-      PauseControl.source = PauseControl.Source.SYSTEM;
-    if (request != null) request.cancel(true);
-    request = null;
-    if (enabled && !keepTakeover) mc().options.pauseOnLostFocus = oldPause;
-    enabled = keepTakeover;
-    busy = false;
-    clearPendingApproval();
-    calls.clear();
-    skillSteps.clear();
-    queuedTasks.clear();
-    runningSkill = "";
-    task = "";
-    turns = 0;
-    clearPrivateSessionState();
-    Actions.cancel();
-    state = why;
-    Companion.notifyUser(why);
-    Store.save();
+    stopInternal(why, keepTakeover, preserveHarness, false);
+  }
+
+  private static void stopInternal(
+      String why, boolean keepTakeover, boolean preserveHarness, boolean handoffMode) {
+    try {
+      DecisionService.invalidate();
+      TaskGateway.interruptActive("interrupted_unknown_result", why);
+      Cooperation.reset();
+      lastEpochReason = why;
+      if (enabled) CompanionIdentity.record("halt", why + "；未完成动作不自动恢复");
+      if (!handoffMode) CommunityTasks.halt();
+      LogisticsRuntime.halt();
+      HealthRecovery.reset();
+      CombatEvidence.cancelDefense();
+      SoundReflex.reset();
+      BaritoneNavigation.cancelActive(why);
+      PlayerControls.release();
+      VirtualInput.clear();
+      AgentPointer.clear();
+      AgentPointer.endProbe();
+      LocalDialogue.close(why, false);
+      if (!keepTakeover) {
+        WatchMode.clear();
+        WatchMode.clearPhysicalLedger();
+        FollowControl.stop(why);
+      }
+      if (!preserveHarness) HarnessController.interrupted(why);
+      ActionTrace.interrupted(why);
+      StreamProgress.cancel(why);
+      epoch++;
+      cancelActiveJobs();
+      paused = keepTakeover && paused;
+      if (!paused) PauseControl.source = PauseControl.Source.NONE;
+      else if (!preserveHarness && PauseControl.source == PauseControl.Source.HARNESS)
+        PauseControl.source = PauseControl.Source.SYSTEM;
+      if (request != null) request.cancel(true);
+      request = null;
+      clearPendingApproval();
+      calls.clear();
+      skillSteps.clear();
+      queuedTasks.clear();
+      runningSkill = "";
+      task = "";
+      turns = 0;
+      clearPrivateSessionState();
+      Actions.cancel();
+      state = why;
+      Companion.notifyUser(why);
+      Store.save();
+    } finally {
+      if (!keepTakeover) {
+        if (pauseOverrideApplied && mc() != null && mc().options != null) {
+          mc().options.pauseOnLostFocus = oldPause;
+        }
+        pauseOverrideApplied = false;
+      }
+      enabled = keepTakeover;
+      busy = false;
+    }
   }
 
   private static void cancelActiveJobs() {
@@ -378,8 +446,9 @@ public final class Agent {
 
   public static void clearContinuationTasksForSafety() {
     cancelActiveJobs();
-    clearPendingApproval();
-    calls.clear();
+    skillSteps.clear();
+    runningSkill = "";
+    abandonPendingCalls("现场有危险，作业中断。先重新观察并核实原回执。");
   }
 
   static void cancelSingleCommunityTask(String why) {
@@ -462,9 +531,11 @@ public final class Agent {
       if (!m.has("tool_calls") || !m.get("tool_calls").isJsonArray()) return;
       Set<String> answered = new HashSet<>();
       int insert = i + 1;
+      // Only this assistant turn's contiguous tool group answers it; a later turn's receipts must
+      // never be counted as answers here, or the interrupted call is left unpaired.
       for (int j = i + 1; j < history.size(); j++) {
         JsonObject r = history.get(j);
-        if (!"tool".equals(str(r, "role", ""))) continue;
+        if (!"tool".equals(str(r, "role", ""))) break;
         answered.add(str(r, "tool_call_id", ""));
         if (insert == j) insert = j + 1;
       }
@@ -472,7 +543,10 @@ public final class Agent {
         if (!el.isJsonObject()) continue;
         String id = str(el.getAsJsonObject(), "id", "");
         if (id.isBlank() || keepActive && id.equals(activeCallId) || !answered.add(id)) continue;
-        JsonObject result = message("tool", "未执行：[INTERRUPTED] " + reason);
+        boolean dispatched = id.equals(activeCallId);
+        JsonObject result = message("tool", dispatched
+            ? ToolCallPairing.UNKNOWN_STATE + ToolCallPairing.REPAIR_REASON
+            : ToolCallPairing.NOT_EXECUTED + "[INTERRUPTED] " + reason);
         result.addProperty("tool_call_id", id);
         history.add(insert++, result);
       }
@@ -604,6 +678,7 @@ public final class Agent {
   }
 
   public static void tick() {
+    if (LocalDialogue.editing) return;
     if (!controlWorldValid()) return;
     if (!enabled || paused || mc().player == null || mc().player.isDeadOrDying()) return;
     if (HealthRecovery.restricted()) return;
@@ -757,6 +832,7 @@ public final class Agent {
   }
 
   private static void submitInternal(String text, boolean local, boolean allowLocalShortcuts) {
+    if (LocalDialogue.editing) return;
     var follow = local && allowLocalShortcuts ? ChatCommand.follow(text) : null;
     if (follow != null) {
       FollowControl.command(follow, "", Companion::notifyUser);
@@ -1383,7 +1459,18 @@ public final class Agent {
    *
    * @return the note appended to the latest observation message
    */
-  private static String runtimeNote(JsonArray availableTools) {
+  private static String runtimeNote(JsonArray availableTools, String activeProfile) {
+    return runtimeNote(availableTools, activeProfile, "");
+  }
+
+  /**
+   * @param availableTools this turn's announced tools
+   * @param activeProfile the resolved tool profile
+   * @param menuSwitchNotice a note the model must see because announced tools disappeared, or ""
+   * @return the per-request policy note appended to the latest scene
+   */
+  private static String runtimeNote(
+      JsonArray availableTools, String activeProfile, String menuSwitchNotice) {
     String base = RuntimeStrategy.instruction();
     var announced = new java.util.LinkedHashSet<String>();
     if (availableTools != null)
@@ -1393,7 +1480,11 @@ public final class Agent {
           if (!name.isBlank()) announced.add(name);
         }
     String hint = IntentRouter.hint(IntentRouter.route(task, announced));
-    return hint.isBlank() ? base : base + " " + hint;
+    StringBuilder sb = new StringBuilder(base);
+    if (menuSwitchNotice != null && !menuSwitchNotice.isBlank())
+      sb.append(' ').append(menuSwitchNotice);
+    if (!hint.isBlank()) sb.append(' ').append(hint);
+    return sb.toString();
   }
 
   private static JsonObject message(String role, String content) {
@@ -1448,25 +1539,27 @@ public final class Agent {
         };
     final Set<String> installedSnapshot = installedMods.get();
     final boolean compactMenu = Store.config.compactToolMenu;
+    final String activeMenuKind = MenuContext.kind();
     final int menuSwitchBefore = stageTools.switchCount();
     var availableTools =
-        profile.deepSeekChat()
-            ? stageTools.resolve(
-                logicalSessionId,
-                compactMenu,
-                task,
-                () -> installedSnapshot,
-                Agent::schemas,
-                true)
-            : (compactMenu
-                ? ToolMenu.select(schemas(), logicalSessionId, task, installedSnapshot, false)
-                : schemas());
-    // A profile switch mid-task invalidates any tool the model was told about last turn.
+        stageTools.resolve(
+            logicalSessionId,
+            compactMenu,
+            task,
+            activeMenuKind,
+            () -> installedSnapshot,
+            Agent::schemas,
+            profile.deepSeekChat());
+    // A destructive switch (explicit shrink or union overflow) removes tools the model was told
+    // about last turn and is injected into the runtime note; an append-only grow keeps every
+    // announced tool usable and stays silent.
     final String menuSwitchNote =
         stageTools.switchCount() != menuSwitchBefore ? stageTools.switchNote() : "";
+    final boolean destructiveSwitch =
+        stageTools.switchCount() != menuSwitchBefore && stageTools.lastSwitchDestructive();
     if (!menuSwitchNote.isBlank()) {
       Companion.log("[TOOL_MENU_SWITCH] " + menuSwitchNote);
-      TaskTimeline.add("note", menuSwitchNote, "工具菜单在本任务内切换，旧工具名可能已失效");
+      TaskTimeline.add("note", menuSwitchNote, "工具集在本任务内发生变化；以本轮 tools 列表为准");
     }
     final Set<String> announcedNames = new LinkedHashSet<>();
     for (JsonElement e : availableTools) {
@@ -1474,6 +1567,11 @@ public final class Agent {
       JsonObject fn = e.getAsJsonObject().getAsJsonObject("function");
       if (fn != null && fn.has("name")) announcedNames.add(str(fn, "name", ""));
     }
+    // The observation advances the state revision before the request is sent. A failed request
+    // consumed nothing, so the pre-send values are restored on the failure path below instead of
+    // making the retry believe the scene already changed.
+    final String fingerprintAtSend = lastObservedFingerprint;
+    final long revisionAtSend = stateRevision;
     JsonObject observation;
     if (profile.deepSeekChat() && Store.config.compactObservation) {
       JsonObject rawObs = AgentObservation.current();
@@ -1487,7 +1585,8 @@ public final class Agent {
               state,
               itemHints,
               lastChangedEvidence,
-              ObservationCompactor.legalNextActions(announcedNames),
+              ObservationCompactor.legalNextActions(
+                  announcedNames, stageTools.currentProfile(), activeMenuKind),
               lastObservedFingerprint,
               stateRevision);
       lastObservedFingerprint = compacted.domainFingerprint();
@@ -1514,83 +1613,77 @@ public final class Agent {
             ? ToolContractValidator.indexAnnouncedSchemas(availableTools)
             : Map.of();
 
-    final String requestSessionId;
-    final JsonObject wireBody;
-    final PlanningPolicy.ThinkingContract thinkingContract;
     final boolean streaming = Store.config.apiStreaming;
-    if (profile.deepSeekChat()) {
-      if (taskInitialFacts == null) taskInitialFacts = buildTaskInitialFacts(task);
-      JsonObject fixedSystem = StablePromptLayout.fixedSystemMessage(true);
-      JsonObject latestScene =
-          StablePromptLayout.latestSceneMessage(
-              observation, runtimeNote(availableTools), CommunityTasks.context());
-      String advisoryPlan = ProgressBoard.snapshot().toString();
-      ModelContext.PreparedWire prepared =
-          ModelContext.prepareFinalDeepSeekWire(
-              new ModelContext.StableRequest(
-                  fixedSystem,
-                  taskInitialFacts,
-                  history,
-                  latestScene,
-                  availableTools,
-                  maxOutTokens,
-                  softBudget,
-                  hardBudget,
-                  reasoningVault,
-                  profile,
-                  logicalSessionId,
-                  task,
-                  ToolResultLedger.shared(),
-                  observedScope,
-                  advisoryPlan),
-              model,
-              thinkingMode,
-              thinkingEffort,
-              planningEffort,
-              legacyNative,
-              streaming);
-      if (!prepared.ok()) {
-        if ("CONTEXT_OVER_BUDGET".equals(prepared.errorCode())) {
-          pauseForCapacityLimit(prepared.errorCode(), prepared.pendingReceiptRefs());
-          return;
-        }
-        throw new IllegalStateException(
-            "[" + prepared.errorCode() + "] 思考工具历史不完整，拒绝发送残缺历史");
+    if (taskInitialFacts == null) taskInitialFacts = buildTaskInitialFacts(task);
+    JsonObject fixedSystem = StablePromptLayout.fixedSystemMessage(true);
+    final String runtimePolicy =
+        runtimeNote(
+            availableTools,
+            stageTools.currentProfile(),
+            destructiveSwitch ? menuSwitchNote : "");
+    JsonObject latestScene =
+        StablePromptLayout.latestSceneMessage(
+            observation, runtimePolicy, CommunityTasks.context());
+    String advisoryPlan = ProgressBoard.snapshot().toString();
+    ModelContext.PreparedWire prepared =
+        ModelContext.prepareFinalWire(
+            new ModelContext.StableRequest(
+                fixedSystem,
+                taskInitialFacts,
+                history,
+                latestScene,
+                availableTools,
+                maxOutTokens,
+                softBudget,
+                hardBudget,
+                reasoningVault,
+                profile,
+                logicalSessionId,
+                task,
+                ToolResultLedger.shared(),
+                observedScope,
+                advisoryPlan),
+            model,
+            thinkingMode,
+            thinkingEffort,
+            planningEffort,
+            legacyNative,
+            streaming);
+    if (!prepared.ok()) {
+      lastObservedFingerprint = fingerprintAtSend;
+      stateRevision = revisionAtSend;
+      if ("CONTEXT_OVER_BUDGET".equals(prepared.errorCode())
+          || "REASONING_HISTORY_INCOMPLETE_UNCLOSED".equals(prepared.errorCode())
+          || "INVALID_TOOL_CALL_HISTORY".equals(prepared.errorCode())) {
+        pauseForCapacityLimit(prepared.errorCode(), prepared.pendingReceiptRefs());
+        return;
       }
-      if (prepared.rebuiltCheckpoint()) {
-        reasoningVault.clearSession(logicalSessionId);
-        logicalSessionId = prepared.sessionId();
-        if (prepared.updatedHistory() != null) {
-          history.clear();
-          history.addAll(prepared.updatedHistory());
-        }
-      }
-      requestSessionId = prepared.sessionId();
-      wireBody = prepared.wireBody();
-      thinkingContract = prepared.thinkingContract();
-    } else {
-      JsonArray messages = ModelContext.build(history, softBudget);
-      messages.add(observation);
-      messages.add(message("system", RuntimeStrategy.instruction() + CommunityTasks.context()));
-      JsonObject body = new JsonObject();
-      body.addProperty("model", Store.config.model);
-      body.add("messages", messages);
-      body.add("tools", availableTools);
-      body.addProperty("tool_choice", "auto");
-      body.addProperty("max_tokens", maxOutTokens);
-      body.addProperty("stream", false);
-      requestSessionId = logicalSessionId;
-      wireBody = ProviderWire.request(profile, body, reasoningVault, requestSessionId);
-      thinkingContract =
-          PlanningPolicy.applyThinking(
-              wireBody,
-              profile,
-              thinkingMode,
-              thinkingEffort,
-              planningEffort,
-              legacyNative,
-              false);
+      throw new IllegalStateException(
+          "[" + prepared.errorCode() + "] 思考工具历史不完整，拒绝发送残缺历史");
     }
+    if (prepared.rebuiltCheckpoint()) {
+      reasoningVault.clearSession(logicalSessionId);
+      stageTools.reset();
+      logicalSessionId = prepared.sessionId();
+    }
+    if (prepared.updatedHistory() != null) {
+      // Either the pairing was repaired or the checkpoint was rebuilt: adopt exactly the
+      // conversation that was just sent, so the next request reuses the same bytes.
+      history.clear();
+      history.addAll(prepared.updatedHistory());
+    }
+    final String requestSessionId = prepared.sessionId();
+    final JsonObject wireBody = prepared.wireBody();
+    final int boostedOutput = Math.min(12000, maxOutTokens * 2);
+    int retryTokens = 0;
+    if ("CHAT".equals(protocol) && boostedOutput > maxOutTokens) {
+      JsonObject boostedWire = wireBody.deepCopy();
+      boostedWire.addProperty("max_tokens", boostedOutput);
+      if (ModelContext.estimateFinalWire(boostedWire, boostedOutput).total() <= hardBudget)
+        retryTokens = boostedOutput;
+    }
+    final int outputRetryTokens = retryTokens;
+    final PlanningPolicy.ThinkingContract thinkingContract = prepared.thinkingContract();
 
     final boolean requestedNative =
         (legacyNative && PlanningPolicy.nativeSupportedProtocol(protocol))
@@ -1647,7 +1740,9 @@ public final class Agent {
                                         Store.data.outputTokens += attempt.usage().output();
                                       Store.saveSoon();
                                     }),
-                        strictFinish);
+                        strictFinish,
+                        ModelRequest.RequestBudget.defaults(),
+                        outputRetryTokens);
                 var r = exchange.response();
                 boolean imageAccepted = exchange.usedImage();
                 if (r.statusCode() != 200)
@@ -1674,7 +1769,10 @@ public final class Agent {
                             UsageStats.recordProtocolCompleted(
                                 Store.data.usageStats, protocol, model, uri.getHost());
                           }
-                          if (ticket != epoch) return;
+                          if (ticket != epoch || !requestSessionId.equals(logicalSessionId)
+                              || !observedScope.equals(Store.scope()) || mc().level == null
+                              || !observedDimension.equals(mc().level.dimension().location().toString())
+                              || !profile.bindingKey().equals(currentProviderBinding())) return;
                           if (visualResponse
                               && !interfaceKey.isBlank()
                               && mc().level != null
@@ -1707,7 +1805,12 @@ public final class Agent {
               } catch (Exception e) {
                 mc().execute(
                         () -> {
-                          if (ticket != epoch) return;
+                          if (ticket != epoch || !requestSessionId.equals(logicalSessionId)
+                              || !profile.bindingKey().equals(currentProviderBinding())) return;
+                          // The request failed, so it consumed no observation: restore the
+                          // pre-send revision or the retry would see a stale "unchanged" scene.
+                          lastObservedFingerprint = fingerprintAtSend;
+                          stateRevision = revisionAtSend;
                           StreamProgress.finish(streamRun, null, false);
                           busy = false;
                           Companion.notifyUser(
@@ -1721,6 +1824,11 @@ public final class Agent {
             });
   }
 
+  private static String currentProviderBinding() {
+    return ProviderCapabilities.resolve(Store.config.apiProtocol, Store.config.endpoint,
+        Store.config.model, Store.config.providerProfile).bindingKey();
+  }
+
   private static void acceptResponse(
       ProviderWire.ParsedTurn parsed,
       ProviderCapabilities.Profile profile,
@@ -1730,7 +1838,8 @@ public final class Agent {
       boolean streamed,
       Map<String, JsonObject> announcedSchemas,
       Set<String> installedMods) {
-    if (ticket != epoch) return;
+    if (ticket != epoch || !requestSessionId.equals(logicalSessionId)
+        || !profile.bindingKey().equals(currentProviderBinding())) return;
     try {
       busy = false;
       JsonObject msg = parsed.publicMessage().deepCopy();
@@ -1786,41 +1895,66 @@ public final class Agent {
         String gateRefusal = firstRefusedCall(arr);
         if (!gateRefusal.isBlank()) {
           Companion.log("[C2_BATCH_REFUSED] " + gateRefusal);
+          // C2 is all-or-nothing: no call of the batch runs. Every call still needs its own tool
+          // receipt, otherwise the provider sees a tool_call without a tool_call_id answer and
+          // rejects the next request with HTTP 400.
+          Map<String, String> receipts = new LinkedHashMap<>();
           for (JsonElement c : arr) {
+            if (c == null || !c.isJsonObject()) continue;
             JsonObject cObj = c.getAsJsonObject();
-            if (cObj.has("function") && cObj.get("function").isJsonObject()) {
-              JsonObject cFn = cObj.getAsJsonObject("function");
-              JsonObject args = new JsonObject();
-              if (cFn.has("arguments") && cFn.get("arguments").isJsonPrimitive()) {
-                try {
-                  args = JsonParser.parseString(cFn.get("arguments").getAsString()).getAsJsonObject();
-                } catch (RuntimeException ignored) {
-                  args = new JsonObject();
-                }
-              }
-              String refusal = checkCall(cFn, args);
-              if (!refusal.isBlank()) {
-                String callId = str(cObj, "id", "");
-                JsonObject rejected = new JsonObject();
-                rejected.addProperty("source", "pre_dispatch_gate");
-                rejected.addProperty("status", "rejected");
-                rejected.addProperty("message", refusal);
-                rejected.addProperty("replay_safe", false);
-                String historyContent =
-                    ToolResultSummary.formatToolResultForHistory(
-                        str(cFn, "name", ""),
-                        callId,
-                        rejected.toString(),
-                        ToolResultLedger.shared(),
-                        Store.scope(),
-                        logicalSessionId,
-                        profile.deepSeekChat());
-                JsonObject m = message("tool", historyContent);
-                m.addProperty("tool_call_id", callId);
-                history.add(m);
+            String callId = str(cObj, "id", "");
+            if (callId.isBlank()) continue;
+            JsonObject cFn =
+                cObj.has("function") && cObj.get("function").isJsonObject()
+                    ? cObj.getAsJsonObject("function")
+                    : null;
+            if (cFn == null) {
+              receipts.put(
+                  callId,
+                  ToolCallPairing.NOT_EXECUTED
+                      + "[BATCH_STOPPED] 同批调用形状无效，整批未执行");
+              continue;
+            }
+            String itemTool = str(cFn, "name", "");
+            JsonObject args = new JsonObject();
+            if (cFn.has("arguments") && cFn.get("arguments").isJsonPrimitive()) {
+              try {
+                args = JsonParser.parseString(cFn.get("arguments").getAsString()).getAsJsonObject();
+              } catch (RuntimeException ignored) {
+                args = new JsonObject();
               }
             }
+            String refusal = checkCall(cFn, args);
+            if (refusal.isBlank()) {
+              receipts.put(
+                  callId,
+                  ToolCallPairing.NOT_EXECUTED
+                      + "[BATCH_STOPPED] 同批另一条调用被前置门控拒绝（"
+                      + Rules.clean(gateRefusal, 160)
+                      + "），本条未执行、未消耗世界副作用；请先核对现状再重新计划");
+              continue;
+            }
+            JsonObject rejected = new JsonObject();
+            rejected.addProperty("source", "pre_dispatch_gate");
+            rejected.addProperty("status", "rejected");
+            rejected.addProperty("message", refusal);
+            rejected.addProperty("replay_safe", false);
+            receipts.put(
+                callId,
+                ToolResultSummary.formatToolResultForHistory(
+                    itemTool,
+                    callId,
+                    rejected.toString(),
+                    ToolResultLedger.shared(),
+                    Store.scope(),
+                    logicalSessionId,
+                    profile.deepSeekChat() || Store.config.compactObservation));
           }
+          ToolCallPairing.answerBatch(
+              arr,
+              receipts,
+              history,
+              ToolCallPairing.NOT_EXECUTED + "[BATCH_STOPPED] 整批因前置门控拒绝而未执行");
           Store.saveSoon();
           return;
         }
@@ -1956,26 +2090,32 @@ public final class Agent {
               } catch (Exception ignored) {
               }
             }
-            if (!dispatchPipeline.onSettled(
-                callId,
-                t,
-                name,
-                effectiveArgs,
-                currentDim,
-                lastObservedFingerprint,
-                result,
-                receiptRef,
-                probe -> resolveCanonicalContainerTarget(probe, currentDim))) {
-              return;
+            boolean settled =
+                dispatchPipeline.onSettled(
+                    callId,
+                    t,
+                    name,
+                    effectiveArgs,
+                    currentDim,
+                    lastObservedFingerprint,
+                    result,
+                    receiptRef,
+                    probe -> resolveCanonicalContainerTarget(probe, currentDim));
+            if (!settled) {
+              // The gate could not book this receipt (blank/duplicate call id, stale booking). That
+              // is a bookkeeping fact, never a reason to withhold the receipt: an unanswered
+              // tool_call_id breaks the next request with HTTP 400.
+              Companion.log("[SETTLE_UNBOOKED] " + name + " callId=" + callId + " 回执仍写回");
             }
-            if (CapabilityCatalog.mutates(name)) {
+            if (settled && CapabilityCatalog.mutates(name)) {
               lastChangedEvidence = name + ":" + Rules.clean(LogisticsRecord.displaySummary(result), 140);
             }
-            JsonObject m = message("tool", historyContent);
+            JsonObject m = message("tool", settled ? historyContent
+                : ToolCallPairing.UNKNOWN_STATE + "[SETTLE_UNBOOKED] 先核对原回执和现场。 " + historyContent);
             m.addProperty("tool_call_id", callId);
             history.add(m);
             Companion.log(name + "：" + Rules.clean(result, 600));
-            if (Rules.actionFailed(result)) {
+            if (!settled || Rules.actionFailed(result)) {
               // A partial or failed action stops the rest of the batch: the model decides what is
               // still true before anything else is dispatched.
               stopBatch(name);
@@ -2043,6 +2183,10 @@ public final class Agent {
   static void execute(
       String tool, JsonObject args, java.util.function.Consumer<String> callback, Runnable preflight) {
     final java.util.function.Consumer<String> done = ActionTrace.wrap(tool, args, callback);
+    if (LocalDialogue.editing && Rules.WRITE.contains(tool)) {
+      done.accept("[LOCAL_TEXT_ACTIVE] Refusing writes while the player is typing");
+      return;
+    }
     if (Rules.WRITE.contains(tool)) DecisionService.invalidate();
     JsonObject safeArgs = args == null ? new JsonObject() : args;
     PreDispatchGate.Verdict verdict = PreDispatchGate.check(tool, safeArgs, liveGateEnv());
@@ -2124,6 +2268,16 @@ public final class Agent {
             }
 
             @Override
+            public boolean inputFocusPermitted() {
+              return Companion.inputFocusPermitted();
+            }
+
+            @Override
+            public boolean respondingToThreat() {
+              return SoundReflex.deferringWrites();
+            }
+
+            @Override
             public boolean recovering() {
               return HealthRecovery.restricted();
             }
@@ -2166,6 +2320,10 @@ public final class Agent {
 
   private static void perform(
       String tool, JsonObject a, java.util.function.Consumer<String> done, Runnable preflight) {
+    if (LocalDialogue.editing && Rules.WRITE.contains(tool)) {
+      done.accept("[LOCAL_TEXT_ACTIVE] Refusing writes while the player is typing");
+      return;
+    }
     try {
       if (HealthRecovery.restricted() && !HealthRecovery.allowed(tool)) {
         done.accept("失败：[RECOVERY_REQUIRED] 生命恢复中，旧作业已停止；先观察、进食或等待恢复，不重复危险动作。");

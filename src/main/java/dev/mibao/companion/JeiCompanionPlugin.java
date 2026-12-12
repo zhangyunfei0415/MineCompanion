@@ -349,19 +349,23 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
         (mezz.jei.api.recipe.transfer.IRecipeTransferHandler) handler.get();
     var error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, false);
     if (error != null) {
-      o.addProperty("ready", false);
       o.addProperty("error_type", error.getType().name());
       var tips = new JsonArray();
       error.getTooltip().forEach(t -> tips.add(t.getString()));
       o.add("reasons", tips);
-      return o;
+      if (!error.getType().allowsTransfer) {
+        o.addProperty("ready", false);
+        return o;
+      }
     }
     o.addProperty("ready", true);
     if (execute) {
       o.addProperty("dispatched", true);
       try {
         error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, true);
-        if (error != null) o.addProperty("transfer_error", error.getType().name());
+        if (error != null)
+          o.addProperty(error.getType().allowsTransfer ? "transfer_notice" : "transfer_error",
+              error.getType().name());
       } catch (RuntimeException failure) {
         o.addProperty("status", "unverified");
         o.addProperty("dispatch_result_unknown", true);

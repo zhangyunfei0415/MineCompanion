@@ -1697,6 +1697,25 @@ final class WorkbenchSettingsViews {
               false,
               "hasSkyLight 门控",
               t.accentAlt());
+          ui.row(
+              "受击策略 · " + switch (String.valueOf(Store.config.damageResponse)) {
+                case "SHIELD" -> "转身举盾";
+                case "COUNTER" -> "反击";
+                case "REPORT" -> "停手并上报";
+                default -> "安全撤离";
+              },
+              () -> {
+                Store.config.damageResponse = switch (String.valueOf(Store.config.damageResponse)) {
+                  case "RETREAT" -> "SHIELD";
+                  case "SHIELD" -> "COUNTER";
+                  case "COUNTER" -> "REPORT";
+                  default -> "RETREAT";
+                };
+                Store.saveSettingsOnly();
+                ui.rebuild();
+              },
+              "调整 HUD 位置",
+              () -> Minecraft.getInstance().setScreen(new HudLayoutEditor(ui)));
 
           var env = EnvironmentWatch.observe();
           if (env.size() > 0) {
@@ -1883,9 +1902,7 @@ final class WorkbenchSettingsViews {
               () -> Minecraft.getInstance().setScreen(new HudLayoutEditor(ui)),
               "恢复默认侧栏布局",
               () -> {
-                Store.config.hudLeft = false;
-                Store.config.hudY = 42;
-                Store.config.hudWidth = 190;
+                HudPlacement.DEFAULT.save();
                 Store.config.hudOpacity = 85;
                 Store.saveSettingsOnly();
                 ui.setStatus("已恢复默认侧栏位置与宽度");

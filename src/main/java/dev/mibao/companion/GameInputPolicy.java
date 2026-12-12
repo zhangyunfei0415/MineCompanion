@@ -22,6 +22,11 @@ public final class GameInputPolicy {
     return value;
   }
 
+  static String worldKeyRefusal(int key, int mods, boolean toggleBound) {
+    if (toggleBound) return "UNSUPPORTED_MODIFIER_HOLD";
+    return mods != 0 || (key >= 340 && key <= 347) ? "UNSUPPORTED_MODIFIER_HOLD" : "";
+  }
+
   public static Set<Integer> keys(int key, int mods) {
     key(key);
     var out = modifierKeys(mods);

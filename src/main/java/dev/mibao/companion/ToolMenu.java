@@ -243,6 +243,13 @@ public final class ToolMenu {
                   "inventory_memory",
                   "inspect_client"));
   private static String override = "", overrideTask = "";
+  /**
+   * Monotonic counter of explicit {@link #use} requests (including {@code auto}). The stage snapshot
+   * reads it to tell "the model asked for a different profile" apart from "a menu opened and the
+   * router picked a profile", which is the only case allowed to shrink an over-budget tool union.
+   */
+  private static final java.util.concurrent.atomic.AtomicLong USE_SEQUENCE =
+      new java.util.concurrent.atomic.AtomicLong();
   private static final int MAX_INSTANCE_OVERRIDES = 64;
   /**
    * Access-ordered LRU of per-task-instance profile overrides. Ordering matters: the eviction victim
@@ -262,6 +269,10 @@ public final class ToolMenu {
   }
 
   public static String profile(String taskInstanceId, String task) {
+    return resolveProfile(taskInstanceId, task, "");
+  }
+
+  public static String resolveProfile(String taskInstanceId, String task, String activeMenuKind) {
     String text = (task == null ? "" : task).toLowerCase(Locale.ROOT);
     if (taskInstanceId != null && !taskInstanceId.isBlank()) {
       String inst = INSTANCE_OVERRIDES.get(taskInstanceId);
@@ -270,6 +281,36 @@ public final class ToolMenu {
     if (!override.isBlank() && overrideTask.equals(text)) {
       return override;
     }
+    String base = baseProfileForText(text);
+    if (activeMenuKind != null && !activeMenuKind.isBlank()) {
+      String low = activeMenuKind.toLowerCase(Locale.ROOT);
+      if (low.startsWith("ae2:")
+          || low.equals("patternencodingtermmenu")
+          || low.equals("craftamountmenu")
+          || low.equals("craftconfirmmenu")) {
+        return "production";
+      }
+      if (low.contains("quest") || low.contains("ftbquests")) {
+        return "gui";
+      }
+      if (low.startsWith("container:")) {
+        // Profiles that already carry open_container/fetch/deposit/manual-slot tools keep their
+        // menu: switching them to "gui" on every chest open/close rewrote the tool array (and the
+        // provider prefix cache behind it) several times per task. Only bases without container
+        // capability gain anything from the gui menu.
+        if ("production".equals(base)
+            || "logistics".equals(base)
+            || "farming".equals(base)
+            || "gui".equals(base)) {
+          return base;
+        }
+        return "gui";
+      }
+    }
+    return base;
+  }
+
+  private static String baseProfileForText(String text) {
     if (text.matches("(?s).*(跟随|陪伴|跟着|守护|值守|驻守|护卫|陪同|带我回|领路回|带路回|带玩家回|一起去下界|一起去末地).*")) return "follow";
     if (text.matches("(?s).*(探路|开图|漫游|回程|岔口|迷宫|后室|工作面|探索地图|记住.{0,8}入口|explor).*"))
       return "gathering";
@@ -297,6 +338,7 @@ public final class ToolMenu {
       throw new IllegalArgumentException(
           "[INVALID_ARGUMENT]"
               + " profile=auto/follow/logistics/farming/production/construction/gathering/combat/gui/commands/all");
+    USE_SEQUENCE.incrementAndGet();
     String previous = profile(taskInstanceId, task);
     if (taskInstanceId != null && !taskInstanceId.isBlank()) {
       if (requested.equals("auto")) {
@@ -326,6 +368,15 @@ public final class ToolMenu {
     }
   }
 
+  /**
+   * Number of explicit profile requests the process has seen, including {@code auto}.
+   *
+   * @return a monotonic counter that changes only when {@link #use} is called
+   */
+  public static long useSequence() {
+    return USE_SEQUENCE.get();
+  }
+
   public static JsonArray select(JsonArray all, String task, Set<String> installed) {
     return select(all, "", task, installed, false);
   }
@@ -336,7 +387,13 @@ public final class ToolMenu {
       String task,
       Set<String> installed,
       boolean deepSeekContractView) {
-    String profile = profile(taskInstanceId, task);
+    return select(all, taskInstanceId, task, "", installed, deepSeekContractView);
+  }
+
+  public static JsonArray select(
+      JsonArray all, String taskInstanceId, String task, String activeMenuKind,
+      Set<String> installed, boolean deepSeekContractView) {
+    String profile = resolveProfile(taskInstanceId, task, activeMenuKind);
     var allowed = PROFILES.getOrDefault(profile, Set.of());
     boolean columnCrops = profile.equals("farming") && task != null
         && task.matches("(?is).*(甘蔗|竹子|仙人掌|南瓜|西瓜|非耕地|sugar_cane|bamboo|cactus|pumpkin|melon).*");

@@ -51,11 +51,7 @@ class InputTransformerTest {
       return result;
     }
 
-    public static boolean focused() {
-      return active;
-    }
-
-    public static boolean key(long w, int k, int s, int a, int m) {
+    public static boolean physicalKey(long w, int k, int s, int a, int m) {
       return active;
     }
 
@@ -75,7 +71,7 @@ class InputTransformerTest {
   }
 
   @Test
-  void actualCoremodInjectsValidFallbackAndFocusBranches() throws Exception {
+  void actualCoremodInjectsKeyPollingWithoutOverridingWindowFocus() throws Exception {
     String script;
     try (var in = getClass().getResourceAsStream("/coremods/companion_input.js")) {
       assertNotNull(in);
@@ -90,27 +86,24 @@ class InputTransformerTest {
     engine.eval(script);
     engine.eval("var definitions=initializeCoreMod();");
     assertEquals("(JI)Z", engine.eval("definitions.companion_game_keys.target.methodDesc"));
-    assertEquals(
-        "m_91302_", engine.eval("definitions.companion_background_lease.target.methodName"));
-    for (String kind : new String[] {"keys", "focus"}) {
+    assertEquals(false, engine.eval("'companion_background_lease' in definitions"));
+    {
       var m =
           new MethodNode(
-              Opcodes.ACC_PUBLIC | (kind.equals("keys") ? Opcodes.ACC_STATIC : 0),
+              Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
               "test",
-              kind.equals("keys") ? "(JI)Z" : "()Z",
+              "(JI)Z",
               null,
               null);
       m.instructions.add(new InsnNode(Opcodes.ICONST_0));
       m.instructions.add(new InsnNode(Opcodes.IRETURN));
       m.maxStack = 1;
-      m.maxLocals = kind.equals("keys") ? 3 : 1;
-      ((Invocable) engine).invokeFunction("injectInput", m, kind);
+      m.maxLocals = 3;
+      ((Invocable) engine).invokeFunction("injectInput", m);
       new Analyzer<>(new BasicInterpreter()).analyze("test/Owner", m);
       assertTrue(m.instructions.size() > 6);
       assertEquals(Opcodes.ICONST_0, m.instructions.get(m.instructions.size() - 2).getOpcode());
       // JVM verification and execution of the actual injected branches, without loading Minecraft.
-      m.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
-      m.maxLocals = kind.equals("keys") ? 3 : 0;
       for (var insn : m.instructions)
         if (insn instanceof MethodInsnNode call
             && call.owner.equals("dev/mibao/companion/VirtualInput"))
@@ -118,13 +111,12 @@ class InputTransformerTest {
       var owner = new ClassNode();
       owner.version = Opcodes.V17;
       owner.access = Opcodes.ACC_PUBLIC;
-      owner.name = "test/Generated" + kind;
+      owner.name = "test/GeneratedKeyPolling";
       owner.superName = "java/lang/Object";
       owner.methods.add(m);
       var writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
       owner.accept(writer);
       Class<?> compiled = new Loader().define(writer.toByteArray());
-      if (kind.equals("keys")) {
         var method = compiled.getMethod("test", long.class, int.class);
         Stub.result = -1;
         assertEquals(false, method.invoke(null, 1L, 49));
@@ -132,13 +124,6 @@ class InputTransformerTest {
         assertEquals(true, method.invoke(null, 1L, 49));
         Stub.result = 0;
         assertEquals(false, method.invoke(null, 1L, 49));
-      } else {
-        var method = compiled.getMethod("test");
-        Stub.active = false;
-        assertEquals(false, method.invoke(null));
-        Stub.active = true;
-        assertEquals(true, method.invoke(null));
-      }
     }
   }
 

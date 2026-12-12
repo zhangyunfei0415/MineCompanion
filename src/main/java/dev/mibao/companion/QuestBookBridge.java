@@ -482,17 +482,11 @@ public final class QuestBookBridge {
     // rather than silently applying CTRL to a panel that does not read it.
     boolean ctrl = zoom && !chapters;
     boolean ignoredZoom = zoom && chapters;
-    boolean heldCtrl = false;
-    try {
+    try (var modifiers = ctrl
+        ? VirtualInput.modifierScope(screen, java.util.Set.of(341))
+        : VirtualInput.modifierScope(screen, java.util.Set.of())) {
       // FTB chooses the receiving panel from mouse-over flags, so aim the virtual pointer first.
       ScreenInput.position(plan.x, plan.y);
-      if (ctrl) {
-        // Arm the live() bypass before begin(): the first tick that injects CTRL must
-        // already see scrollInput, since this path is not a GameInputJob.
-        VirtualInput.scrollInput = true;
-        VirtualInput.begin(java.util.Set.of(341));
-        heldCtrl = true;
-      }
       boolean handled = screen.mouseScrolled(plan.x, plan.y, direction);
       view++;
       observedScreen = null;
@@ -508,9 +502,6 @@ public final class QuestBookBridge {
           + ", y="
           + plan.y
           + "）；可见内容请重新 quest_book_state 核对，不自动重放。";
-    } finally {
-      VirtualInput.scrollInput = false;
-      if (heldCtrl) VirtualInput.clear();
     }
   }
 

@@ -19,6 +19,7 @@ public final class ItemOnBlockOperation {
   private final boolean explicitSubHit;
   private final FaceHitMath.UV targetUv;
   private final SneakHold sneakHold = new SneakHold();
+  private boolean navigationStopped;
   private InteractionOutcome outcome;
   private final AimGate aim = new AimGate();
   private final Navigator nav = new Navigator();
@@ -26,7 +27,7 @@ public final class ItemOnBlockOperation {
   private final InventorySession initial = new InventorySession(false),
       verify = new InventorySession(false);
   private final int oldSlot;
-  private int phase, ticks, delay, beforeCount, sneakWarmup, velocitySettleTicks;
+  private int phase, ticks, delay, beforeCount, velocitySettleTicks;
   private boolean sent, effect, targetEffect, adjacentPlaced, menu;
   private ItemStack before;
   private BlockState blockBefore, aboveBefore, placedBefore;
@@ -117,6 +118,8 @@ public final class ItemOnBlockOperation {
   }
 
   public int tick() {
+    if (phase < 3 && (LocalDialogue.editing || !Companion.inputFocusPermitted()))
+      return fail("[INPUT_BLOCKED] Interaction input not authorized");
     if (++ticks > 1400)
       return fail(
           "[ITEM_ON_BLOCK_TIMEOUT] 已停止；" + (sent ? "动作已发出，先重新观察，不可盲目重放；" + context() : "尚未使用物品"));
@@ -164,17 +167,19 @@ public final class ItemOnBlockOperation {
       return 0;
     }
     if (phase == 2) {
-      int r = nav.tick();
+      int r = navigationStopped ? 1 : nav.tick();
       if (r < 0) return fail(navFailure());
       if (r == 0) return 0;
-      nav.stop();
+      if (!navigationStopped) {
+        nav.stop();
+        navigationStopped = true;
+      }
       if (mc().player.getDeltaMovement().horizontalDistanceSqr() > 0.0004
           && ++velocitySettleTicks < 6) {
         return 0;
       }
-      if (sneak) {
-        sneakHold.hold();
-        if (++sneakWarmup < 2) return 0;
+      if (sneak && !sneakHold.holdReady("ItemOnBlockOperation")) {
+        return sneakHold.failed() ? fail("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed; no interaction sent") : 0;
       }
       if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu)
         return fail("[MENU_CHANGED] 使用前菜单变化");
@@ -233,14 +238,13 @@ public final class ItemOnBlockOperation {
         mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
       else mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit);
       mc().player.swing(InteractionHand.MAIN_HAND);
+      sneakHold.release();
       phase = 3;
       return 0;
     }
     if (phase == 3) {
       delay++;
-      if (sneak) sneakHold.maintain();
       outcome.tick();
-      if (sneak && delay >= 8) sneakHold.release();
       boolean hitTargetNow =
           changed(target, blockBefore)
               || MachineObservation.changed(target, machineBefore, machineRevision);

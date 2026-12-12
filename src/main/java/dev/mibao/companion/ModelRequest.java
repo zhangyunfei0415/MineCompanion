@@ -154,6 +154,25 @@ public final class ModelRequest {
       boolean strictFinishReason,
       RequestBudget budget)
       throws Exception {
+    return exchange(client, uri, key, body, image, rejected, protocol, streaming, preview,
+        onAttempt, strictFinishReason, budget, 0);
+  }
+
+  public static Result exchange(
+      HttpClient client,
+      URI uri,
+      String key,
+      JsonObject body,
+      boolean image,
+      Runnable rejected,
+      String protocol,
+      boolean streaming,
+      Consumer<ProviderStream.Preview> preview,
+      Consumer<Attempt> onAttempt,
+      boolean strictFinishReason,
+      RequestBudget budget,
+      int outputRetryTokens)
+      throws Exception {
     ApiWire.validate(uri);
     RequestBudget b = budget == null ? RequestBudget.defaults() : budget;
     int maxAttempts = Math.max(1, b.maxAttempts());
@@ -179,8 +198,9 @@ public final class ModelRequest {
         }
         throw new java.net.http.HttpTimeoutException("模型请求总预算耗尽");
       }
-      HttpResponse<String> r =
-          send(
+      HttpResponse<String> r;
+      try {
+        r = send(
               client,
               uri,
               key,
@@ -193,6 +213,26 @@ public final class ModelRequest {
               strictFinishReason,
               deadlineNanos,
               b.nanoClock());
+        if (outputRetryTokens > 0 && r.statusCode() >= 200 && r.statusCode() < 300 && !streaming) {
+          try {
+            ApiWire.parseChat(com.google.gson.JsonParser.parseString(r.body()).getAsJsonObject(),
+                strictFinishReason);
+          } catch (ApiWire.OutputLimitException limit) {
+            throw limit;
+          } catch (RuntimeException invalidResponse) {
+            // The caller handles other protocol failures. They do not trigger a resend.
+          }
+        }
+      } catch (ApiWire.OutputLimitException limit) {
+        if (outputRetryTokens <= 0 || attempts.size() >= maxAttempts
+            || b.nanoClock().getAsLong() >= deadlineNanos || b.cancelled().getAsBoolean()) throw limit;
+        currentBody = currentBody.deepCopy();
+        currentBody.addProperty("max_tokens", outputRetryTokens);
+        outputRetryTokens = 0;
+        lastResponse = null;
+        previewSink.accept(new ProviderStream.Preview("", "输出截断，在本轮剩余请求预算内重试一次"));
+        continue;
+      }
       lastResponse = r;
       int code = r.statusCode();
       String rBody = r.body();

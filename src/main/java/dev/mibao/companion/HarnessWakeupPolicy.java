@@ -93,8 +93,42 @@ public final class HarnessWakeupPolicy {
       String botName,
       String driver,
       int mcpPort) {
+    return buildWakePayload(
+        scope,
+        epoch,
+        workId,
+        mentionId,
+        senderName,
+        role,
+        kind,
+        summaryExcerpt,
+        botName,
+        driver,
+        mcpPort,
+        "neoforge-1.21.1",
+        "");
+  }
+
+  public static JsonObject buildWakePayload(
+      String scope,
+      long epoch,
+      String workId,
+      String mentionId,
+      String senderName,
+      String role,
+      String kind,
+      String summaryExcerpt,
+      String botName,
+      String driver,
+      int mcpPort,
+      String platform,
+      String serverInstance) {
     var o = new JsonObject();
     o.addProperty("schema", 1);
+    o.addProperty("platform", platform == null || platform.isBlank() ? "neoforge-1.21.1" : platform);
+    if (serverInstance != null && !serverInstance.isBlank()) {
+      o.addProperty("server_instance", serverInstance);
+    }
     o.addProperty("event", "player_mention");
     o.addProperty("scope", scope == null ? "" : scope);
     o.addProperty("epoch", epoch);

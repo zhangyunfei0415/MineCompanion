@@ -29,6 +29,14 @@ public final class PreDispatchGate {
     /** Whether AI control is currently granted. */
     boolean enabled();
 
+    default boolean inputFocusPermitted() {
+      return true;
+    }
+
+    default boolean respondingToThreat() {
+      return false;
+    }
+
     /** Whether the health-recovery restriction is in force. */
     boolean recovering();
 
@@ -81,6 +89,12 @@ public final class PreDispatchGate {
       return refuse("失败：[RECOVERY_REQUIRED] 生命恢复中，请先观察、进食或等待恢复。");
     }
     if (!writeGated(tool, safeArgs)) return PASS;
+    if (!env.inputFocusPermitted()) {
+      return refuse("失败：[INPUT_FOCUS] 窗口失焦且后台操作未启用");
+    }
+    if (env.respondingToThreat()) {
+      return refuse("失败：[THREAT_ACTIVE] 正在本地避险，请查看 status 和原请求回执");
+    }
     if (cfg.fullGameControl || "FULL".equals(cfg.permission)) return PASS;
     if ("ASK".equals(cfg.permission) && env.askApproved()) return PASS;
 

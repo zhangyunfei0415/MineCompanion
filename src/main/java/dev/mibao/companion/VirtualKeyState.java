@@ -23,6 +23,12 @@ public final class VirtualKeyState {
     until = now + 500_000_000L;
   }
 
+  public boolean beatIfActive(long window, long epoch, long now) {
+    if (!active(window, epoch, now)) return false;
+    beat(now);
+    return true;
+  }
+
   public boolean active(long window, long epoch, long now) {
     return owned && this.window == window && this.epoch == epoch && now < until;
   }

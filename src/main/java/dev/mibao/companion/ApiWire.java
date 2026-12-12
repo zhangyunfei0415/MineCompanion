@@ -8,6 +8,11 @@ import java.util.*;
  * Normalizes the existing chat-completions protocol, without pretending other native APIs match it.
  */
 public final class ApiWire {
+  public static final class OutputLimitException extends IllegalArgumentException {
+    OutputLimitException(String message) {
+      super("[OUTPUT_LIMIT] " + message);
+    }
+  }
   public static URI endpoint(String address) {
     URI base;
     try {
@@ -61,10 +66,9 @@ public final class ApiWire {
     }
     if ("length".equals(reason)) {
       if (!hasTools && !hasContent && hasReasoning) {
-        throw new IllegalArgumentException(
-            "[OUTPUT_LIMIT] 模型输出预算在思考阶段耗尽(length)，未产生可用正文或工具，整批未执行");
+        throw new OutputLimitException("模型输出预算在思考阶段耗尽(length)，未产生可用正文或工具，整批未执行");
       }
-      throw new IllegalArgumentException("[OUTPUT_LIMIT] 模型输出达到上限(length)，整批未执行工具");
+      throw new OutputLimitException("模型输出达到上限(length)，整批未执行工具");
     }
     if ("content_filter".equals(reason)) {
       throw new IllegalArgumentException("[CONTENT_FILTER] 模型回复被内容过滤，整批未执行工具");
@@ -158,16 +162,31 @@ public final class ApiWire {
         throw new IllegalArgumentException("接口正文不是文本或文本块数组");
     }
     if (msg.has("tool_calls") && msg.get("tool_calls").isJsonNull()) msg.remove("tool_calls");
-    boolean tools = msg.has("tool_calls");
+    if (msg.has("tool_calls") && !msg.get("tool_calls").isJsonArray())
+      throw new IllegalArgumentException("单轮工具调用须为数组且不超过16项");
+    boolean hasContent =
+        msg.has("content")
+            && !msg.get("content").isJsonNull()
+            && !msg.get("content").getAsString().isBlank();
+    boolean hasToolArray =
+        msg.has("tool_calls")
+            && msg.get("tool_calls").isJsonArray()
+            && !msg.getAsJsonArray("tool_calls").isEmpty();
+    // finish_reason is validated BEFORE the tool arguments are parsed. A reply truncated by the
+    // output limit almost always cuts `arguments` mid-JSON; parsing first raised a generic
+    // "invalid JSON" error and hid the recoverable [OUTPUT_LIMIT] signal from the caller. Streaming
+    // (ProviderStream.finish) reaches this same check through the reconstructed envelope.
+    validateFinish(finishReason, hasToolArray, hasContent, reasoningPresent, strictFinishReason);
+    boolean tools = hasToolArray;
     var replayCalls = new ArrayList<ReasoningVault.ReplayCall>();
     if (tools) {
-      if (!msg.get("tool_calls").isJsonArray() || msg.getAsJsonArray("tool_calls").size() > 16)
+      if (msg.getAsJsonArray("tool_calls").size() > 16)
         throw new IllegalArgumentException("单轮工具调用须为数组且不超过16项");
       var ids = new HashSet<String>();
       for (var call : msg.getAsJsonArray("tool_calls")) {
         var c = call.getAsJsonObject();
-        String id = string(c, "id");
-        if (id.isBlank() || id.length() > 256 || !ids.add(id))
+        String id = ToolCallPairing.callId(c.get("id"));
+        if (id.isEmpty() || !ids.add(id))
           throw new IllegalArgumentException("工具调用id缺失或重复，整批未执行");
         if (!"function".equals(string(c, "type")))
           throw new IllegalArgumentException("只支持function工具调用");
@@ -195,13 +214,7 @@ public final class ApiWire {
         replayCalls.add(new ReasoningVault.ReplayCall(id, toolName, rawArgs, normalizedArgs));
         f.addProperty("arguments", normalizedArgs);
       }
-      tools = !msg.getAsJsonArray("tool_calls").isEmpty();
     }
-    boolean hasContent =
-        msg.has("content")
-            && !msg.get("content").isJsonNull()
-            && !msg.get("content").getAsString().isBlank();
-    validateFinish(finishReason, tools, hasContent, reasoningPresent, strictFinishReason);
     if (requireReasoningOnToolReply && tools && !reasoningPresent) {
       throw new IllegalArgumentException(
           "[MISSING_REASONING_CONTENT] 思考模式下返回工具调用但缺少reasoning_content，整批未执行工具");

@@ -101,10 +101,12 @@ public final class ReasoningVault {
     if (!hasTools || profile == null || !profile.replayReasoningInTools() || messages == null) {
       return new IntegrityReport(IntegrityStatus.OK, "", List.of());
     }
+    List<JsonObject> history = new ArrayList<>(messages.size());
+    for (var value : messages) history.add(value.isJsonObject() ? value.getAsJsonObject() : null);
     boolean missingClosed = false;
-    for (int i = 0; i < messages.size(); i++) {
-      if (!messages.get(i).isJsonObject()) continue;
-      JsonObject m = messages.get(i).getAsJsonObject();
+    for (int i = 0; i < history.size(); i++) {
+      JsonObject m = history.get(i);
+      if (m == null) continue;
       if (!"assistant".equals(str(m, "role"))) continue;
 
       String turnRef = str(m, TURN_REF_KEY);
@@ -113,7 +115,7 @@ public final class ReasoningVault {
           entry != null && (!entry.reasoningRequired() || entry.payload().reasoningPresent());
       if (validEntry) continue;
 
-      List<String> unresolved = unresolvedToolIds(messages, i);
+      List<String> unresolved = unresolvedToolIds(history, i);
       if (!unresolved.isEmpty()) {
         return new IntegrityReport(
             IntegrityStatus.UNCLOSED_MISSING_REPLAY,
@@ -166,8 +168,8 @@ public final class ReasoningVault {
     return msg;
   }
 
-  private static List<String> unresolvedToolIds(JsonArray messages, int assistantIdx) {
-    JsonObject assistant = messages.get(assistantIdx).getAsJsonObject();
+  private static List<String> unresolvedToolIds(List<JsonObject> messages, int assistantIdx) {
+    JsonObject assistant = messages.get(assistantIdx);
     if (!assistant.has("tool_calls") || !assistant.get("tool_calls").isJsonArray()) return List.of();
     Set<String> expected = new LinkedHashSet<>();
     for (var el : assistant.getAsJsonArray("tool_calls")) {
@@ -177,15 +179,12 @@ public final class ReasoningVault {
     }
     if (expected.isEmpty()) return List.of();
     Set<String> answered = new HashSet<>();
-    for (int j = assistantIdx + 1; j < messages.size(); j++) {
-      if (!messages.get(j).isJsonObject()) continue;
-      JsonObject next = messages.get(j).getAsJsonObject();
-      String role = str(next, "role");
-      if ("tool".equals(role)) {
-        String id = str(next, "tool_call_id");
-        if (!id.isBlank()) answered.add(id);
-      } else if ("assistant".equals(role)) {
-        break;
+    int end = ToolCallPairing.groupEnd(messages, assistantIdx);
+    for (int j = assistantIdx + 1; j < end; j++) {
+      JsonObject next = messages.get(j);
+      String id = ToolCallPairing.callId(next.get("tool_call_id"));
+      if (!id.isEmpty() && !str(next, "content").startsWith(ToolCallPairing.UNKNOWN_STATE)) {
+        answered.add(id);
       }
     }
     List<String> missing = new ArrayList<>();
