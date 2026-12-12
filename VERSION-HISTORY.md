@@ -1,14 +1,76 @@
 # MineCompanion 版本与贡献记录
 
-## 0.9.2 · Forge 与 NeoForge
-
-Forge 1.20.1 与 NeoForge 1.21.1 同步 DeepSeek 协议、模型切换、批次回执和交付对账修复。DeepSeek 完成初版优化，GPT‑6.3 Astra 主审并设计发布介绍，Codex 完成修复与回移。详见 [0.9.2 发布说明](docs/releases/RELEASE-0.9.2.md)。
-
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
+
+## 0.9.2 · 2026-12-12
+
+- 发布页与标签：[v0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2)（`prerelease: true`，仍保留 [`v0.9.0`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) 为 `Latest` 正式版）；对应标签 `v0.9.2`（`main`）与 `v0.9.2-neoforge`（`neoforge-1.21.1`）。
+- 构建产物（Forge 1.20.1 + NeoForge 1.21.1 双平台三构建）：
+  - **Forge 1.20.1 · Java 17 · Baritone**（`forge-1.20.1-0.9.2-01`）：`logistics-companion-0.9.2.jar`（`17,297,811` 字节，SHA-256 `106A1A35E781CBCA599F0489D1ED83A734E8EE5A6753C96DEA50D0421B6AA414`）；源码包 `logistics-companion-0.9.2-sources.jar`（`15,069,261` 字节，SHA-256 `59535F0EA6E4641CFDCBAF645829F8FFD3D225D3EBD3579DEEACC3F486EC8B60`）。
+  - **NeoForge 1.21.1 · Java 21 · Baritone 1.11.3**（`neoforge-1.21.1-0.9.2-baritone-01`）：`logistics-companion-neoforge-1.21.1-baritone-0.9.2.jar`（`18,530,660` 字节，SHA-256 `A0E9C1C203B3E7A325370A84064E6A72A5FE314FAA6E7EF188568399C6216146`）；源码包 `logistics-companion-neoforge-1.21.1-baritone-0.9.2-sources.jar`（`11,706,881` 字节，SHA-256 `1D9564025ED9A36FA20836D9B473ED429F51F5AA6E6B75D7E610EACD23BD5961`）。
+  - **NeoForge 1.21.1 · Java 21 · NeoNavigator 净室自研**（`neoforge-1.21.1-0.9.2-neonav-01`）：`logistics-companion-neoforge-1.21.1-neonav-0.9.2.jar`（`13,754,743` 字节，SHA-256 `A0544D3DB1DE13D359515EA366F92000EB5D1C93961EA05D363D0CFD24760F3B`）；源码包 `logistics-companion-neoforge-1.21.1-neonav-0.9.2-sources.jar`（`11,706,881` 字节，SHA-256 `5EDCF89FB9C05CF2C145BC3F377FF40B8D7EE3FD3FF51DA6C0AA921B1C9111D4`）。
+- 自动化验证：
+  - Forge 1.20.1 JUnit 5：`186` 套件 / `1,018` 项通过；Python 唤醒回归 `5/5` 通过。
+  - NeoForge 1.21.1（Baritone 与 NeoNavigator 各自）：`:test` `30` 套件 / `201` 项通过，`:sharedCoreTest` `146` 套件 / `778` 项通过；NeoForge Harness Python `7/7` 通过（`0` 失败、`0` 错误、`0` 跳过）。
+- 贡献记录：
+  - **项目维护者**：主导 `0.9.1 → 0.9.2` 路线决策、ATM10 / 空岛整合包实玩反馈与发布把关。
+  - **Claude Opus**：参与 `0.9.2` 架构演进方向与声明式 Adapter 规范设计。
+  - **GPT-6.2 Astra**：完成 `0.9.2rc1` 两轮膨胀与减负审计，以及 `0.9.2-deepseek` 三路子评审。
+  - **Gemini（Neon / Hydrogen）**：实施 `0.9.1rc1`–`rc3`、`0.9.2rc1` 全模型减负与 `0.9.2rc2` 虚空钓鱼竿适配（Hydrogen 提出适配方案），联合 GPT-6.2 Astra 完成 `0.9.2-deepseek` 源码双审并补齐版本更新档案。
+  - **DeepSeek（`deepseek-v4.1-flash`）**：完成 `0.9.2-deepseek` 六大主线自我全量优化、5 套 NeoForge 专项回归测试及双审 7 项复审修复。
+  - **GPT-6.3 Astra**：对 `0.9.2-deepseek` 执行独立深度架构与发布审阅（检出 1 个 P0 与 7 个 P1 缺陷），并主导新版公开 README 结构改写。
+  - **Codex**：完成 `0.9.1rc2`/`rc3` 审阅加固、`0.9.0-forge-backport` 回移、以及 `0.9.2` 全部 P0/P1 修复、Forge 1.20.1 同步回移、三构建验证与 GitHub 发布集成。
+- 核心改动（整合 `0.9.2rc1`、`0.9.2rc2`、`0.9.2-deepseek` 与 GPT-6.3 Astra 终审 Codex 双平台加固）：
+  1. **工具轮配对边界与思考校验一致性（`ReasoningVault` / `ToolCallPairing` / `ModelContext`）**：统一 `ReasoningVault`、`ToolCallPairing` 与 `ModelContext` 的连续工具组边界（防止夹杂 `user`/`system` 消息时误闭合缺回放历史）；严格校验损坏/重复/非字符串历史 ID 并按原声明顺序补齐 `UNKNOWN_STATE` 回执；校验原始声明和回放完整性先于修补与裁剪。
+  2. **跨会话响应隔离、受袭保真与结算止损（`Agent` / `Store` / `ProviderWire` / `ToolDispatchPipeline`）**：主模型切档时关闭旧请求、核对逻辑会话与提供商绑定并绑定原生重放字段，防止旧响应跨档位入队；受袭中断（`SoundReflex` / `Agent`）区分未派发、已派发与已核实动作，保留已发出动作状态不被覆写为“未执行”；`onSettled=false` 时保留回执并阻断同批剩余写入；部分交付仅认可同世界、同任务、同目标最近一笔可信回执并按真实余量续写。
+  3. **会话冻结菜单、统一预算与压缩保真（`ModelContext.StageToolSnapshot` / `ModelRequest` / `ToolResultSummary`）**：换会话或契约变化时重新冻结菜单，契约内兼顾单调并集（上限 36K）与 `explicit_shrink` 显式收缩；输出截断恢复与 429、可重试 5xx 及去图回退共享 3 次逻辑请求预算；`ToolResultSummary.compact` 按转义后实际序列化长度控预算并优先完整保留 `receipt_ref` 与核心投影。
+  4. **集成前置 0.9.2 阶段与 Forge 1.20.1 双平台同步**：完整纳入 `0.9.2rc1` 全模型减负、`0.9.2rc2` 虚空钓鱼竿兼容与 `0.9.2-deepseek` 全量专项优化，同步回移至 Forge 1.20.1 并补充双平台 `Release092RegressionTest` 与 Forge `WholeBatchGateTest`。详见 [0.9.2 发布说明](docs/releases/RELEASE-0.9.2.md)。
+
+## 0.9.2-deepseek · 2026-12-11
+
+- 构建标识：`atm10-0.9.2-deepseek-baritone-01`（`logistics-companion-neoforge-1.21.1-baritone-0.9.2-deepseek.jar`，尺寸 `18,526,420` 字节，SHA-256 `3935C136F94E943BF3CA2DEF203DAF73D2A039B55F0EA2C71253899384794C12`）。
+- 测试与校验：NeoForge `:test` `29` 套件 / `195` 项通过（含 5 套 / 45 项 DeepSeek 专项回归：`DeepSeekProtocolTest`、`DeepSeekCacheTest`、`DeepSeekPerceptionTest`、`DeepSeekPolicyTest`、`DeepSeekMetricsTest`），`:sharedCoreTest` `778/778` 通过（0 失败 / 0 错误 / 0 跳过）。
+- 贡献与核心改动（DeepSeek 自主优化 + Gemini & GPT-6.2 Astra 双审 7 项复审修复）：
+  1. **协议与截断修复**：修复 `Agent` `[C2_BATCH_REFUSED]` 批拒漏回兄弟 `tool_call_id` 导致 HTTP 400 断链与 `onSettled=false` 丢回执；新增 `ToolCallPairing` 线前修复网（缺失回执标 `UNKNOWN_STATE`、`ReasoningVault.verifyHistory` 先于 `repair`）；`ApiWire` / `ProviderStream` 在参数解析前优先归类 `finish_reason=length` 半截 JSON 为 `[OUTPUT_LIMIT]`，并在有效上限可增大时重试一次。
+  2. **KV-Cache 与工具面契约**：`ModelContext.StageToolSnapshot` 改为单调并集防容器/AE 切换击穿前缀缓存（上限 36K + `explicit_shrink` 显式收缩 + 破坏性切换通知）；`ToolSchemas.deepSeekContractView` 对齐 `query_world`/`use_hand`/`fish` 真实参数空间；`ProviderCapabilities` 恢复官方 `deepseek-flash` 视觉支持；`IntentRouter` 解除“采矿委托”抢词并新增 `fish`/`blueprint`/`ae_craft`/`quest`。
+  3. **压缩投影与诚实性**：`ToolResultSummary.structuredDetail` 过滤 `minecraft:air` 空槽并保留机台功能槽、JEI 配方 `token`、蓝图缺料 `materials`、世界对象 `objects` 与 `loaded_now=false` 告警；`LoopGuard` 修正未变化观察文案。
+
+## 0.9.2rc2 · 2026-12-08
+
+- 构建标识：`atm10-0.9.2rc2-baritone-01`（`logistics-companion-neoforge-1.21.1-baritone-0.9.2rc2.jar`，尺寸 `18,509,073` 字节，SHA-256 `D8BE8101995F6A49E9AC6DB09D9CC55AF9918FD2D0CBE384C5D68872A3F6F3B7`）。
+- 测试与校验：NeoForge `:test` `24` 套件 / `150` 项通过，`:sharedCoreTest` `778/778` 通过，`test-harness-neoforge.py` `7/7` 通过。
+- 核心改动（Hydrogen 提出方案，Gemini Neon 实施）：新增 `VoidFishingCompat`，放宽 `fish` 与 `use_hand` 对虚空钓鱼竿（`ftbskies2aerocompanion:void_fishing_rod` 及各高阶变体）的判定限制，允许无水面向虚空边缘抛竿并放行不立即扣耐久/数量的抛竿动作，打通空岛整合包自动钓鱼、满包停手与存箱流程。
+
+## 0.9.2rc1 · 2026-12-08
+
+- 构建标识：`atm10-0.9.2rc1-baritone-01`（`logistics-companion-neoforge-1.21.1-baritone-0.9.2rc1.jar`，尺寸 `18,500,966` 字节，SHA-256 `C5D2AEA9F608906C39062C51F90DD2D4D3332C41A68E9B6374DFC4C0EDD05DBE`）。
+- 核心改动（GPT-6.2 Astra 两轮减负审计 + Gemini Neon 实施）：
+  1. **全模型减负与规则瘦身**：`StablePromptLayout` 核心系统规则由约 11.8KB 精简至 `<3.5KB`，各工具组注意项按 `profileNotes` 动态挂载并缓存 `ModList`；向全模型开放 `stageTools`、`ObservationCompactor`、`ToolResultSummary` 与 `ModelContext.prepareFinalWire` 预算控制。
+  2. **防降能路由、旁路修复与 IME 自愈**：`ToolMenu.resolveProfile` 按当前界面（AE2/FTB 任务书/容器）自动切组；`CapabilityCatalog` 支持中英文别名与 `mod_id` 检索；`GuiProfileActions` `TriggerControlJob` 修复旁路进度跳动触发假成功；`AeWorkflowBridge` / `AeWorkflowJob` 下单计划本地等 `calculating == false` 后返回紧凑 `plan_summary`；`WatchMode.reconcilePhysicalKeys()` 连续 2 tick 物理未按下自动释放中文 IME 粘滞按键。
+
+## 0.9.0-forge-backport · 2026-12-04
+
+- 构建标识：`forge-backport-0.9.0-20261204-01`（`logistics-companion-0.9.0-forge-backport-20261204-01.jar`，尺寸 `17,275,471` 字节，SHA-256 `14D8D7C9F2D49054502B58061CA57E53372D16F27A51483BCCA96740451A9CC9`；源码包 `logistics-companion-0.9.0-forge-backport-20261204-01-sources.jar`，尺寸 `15,054,027` 字节，SHA-256 `8D8DBCBCAA8E0AAF4417E4C3FDC67955E7FC03A2DBC463DD00D6FB934202160B`）。
+- 测试与校验：Forge 1.20.1 JUnit 5 `185` 套件 / `1,010` 项通过，NeoForge `:sharedCoreTest` `778/778` 通过，Python `28/28` 与 `5/5` 通过。
+- 核心改动（Codex 回移整理）：将 NeoForge 1.21.1 至 `0.9.1rc3` 的 API/Harness 工单交接、失焦/退服与 Shift/IME 输入所有权清理、受击自保协同中断、容器与精妙容器双侧同步回执、`FollowControl` 飞行跟随及 F8 HUD 自由布局等核心修复完整回移至 Forge 1.20.1。
 
 ## 0.9.1rc3 · 2026-12-04
 
-- 面向 NeoForge 1.21.1 和 ATM10 8.6。Neon 团队实施 RC3 基础修复，Codex 审阅并补齐受击自保、Ultimine 键位与 HUD 自由布局。两版均通过 139 项平台测试、778 项共享测试和 7 项 Python Harness 测试。详见 [0.9.1rc3 发布说明](docs/releases/RELEASE-0.9.1rc3-20261204.md)。
+- 发布页与标识：GitHub Pre-release [`v0.9.1rc3`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc3)（面向 NeoForge 1.21.1 · ATM10 8.6）；构建标识 `atm10-0.9.1rc3-baritone-02`（`logistics-companion-neoforge-1.21.1-baritone-0.9.1rc3.jar`，`18,497,654` 字节，SHA-256 `D96796C6476827A02F7AAA3F55A0D3FCF0AFA469CA300E163236B6725E04596B`）与 `atm10-0.9.1rc3-neonav-02`（`logistics-companion-neoforge-1.21.1-neonav-0.9.1rc3.jar`，`13,721,737` 字节，SHA-256 `45204EA683D444448E14E1D83564989E9D4DB0263C2662B668ACF9D3665BFA1F`）。
+- 测试与校验：双变体各自 `:test` `139` 项通过、`:sharedCoreTest` `778` 项通过，Python Harness `7/7` 通过。
+- 核心改动（Gemini Neon 基础修复 + Codex 审阅并补齐自保、Ultimine 键位与 HUD）：打通 F8 工作台 API 驱动直连与跨驱动 `HANDOFF` 进度核对；受袭时先停手护住已确认进度再撤离/举盾/反击；修复 Shift 粘滞、IME 干扰及 ATM10 FTB Ultimine 与整理快捷键冲突上下文；新增 F8 HUD 位置/缩放自由拖拽编辑。详见 [0.9.1rc3 发布说明](docs/releases/RELEASE-0.9.1rc3-20261204.md)。
+
+## 0.9.1rc2 · 2026-12-03
+
+- 发布页与标识：GitHub Pre-release [`v0.9.1rc2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc2)；`neonav` 运行包 `13,658,488` 字节（SHA-256 `A9763677478EA425ACA19D3582FF643620618781A318D3EFD315373F3BA2639C`），`baritone` 运行包 `18,434,404` 字节（SHA-256 `FD2606FF4165E7046835CB865EE8B23C3E773C5EC383E7108EC38E388730E41A`）。
+- 测试与实机：双变体各自 `:test` `21` 套件 / `103` 项通过、`:sharedCoreTest` `146` 套件 / `778` 项通过、`test-harness-neoforge.py` `6/6` 通过，并在 ATM10 8.6 与 `1.21.11` 完成 3D 飞行闭环及容器回执实机验证。
+- 核心改动（Codex 17 项审阅修复与 3D 飞行升级）：统一 Harness `contract_version=2` 契约与 `HANDOFF` 续接；失焦与退服全释放；`DataComponents` 严格组件指纹与容器包后核验；`NeoNavigator` 生命周期锁定与创造/模组 3D 飞行起降；1.21.1 `/give [...]` 解析与 JEI `ITooltipBuilder` 缺料提取。详见 [0.9.1rc2 发布说明](docs/releases/RELEASE-0.9.1rc2-20261203.md)。
+
+## 0.9.1rc1 · 2026-12-03
+
+- 发布页与标识：GitHub Pre-release [`v0.9.1rc1`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.1rc1)（NeoForge 1.21.1 双引擎预览版）；`neonav` 运行包 `13,633,792` 字节（SHA-256 `B1798B11DD6F49A3FB848ECAEF01E2716BB8425A5CFADF4E6790C7A790380E72`），`baritone` 运行包 `18,409,708` 字节（SHA-256 `E78E5CEA039B39635E73CD24DE97760D30F4230CCEDD6E8732E96D9129C438F4`）。
+- 测试与校验：双变体各自 `:test` `18` 套件 / `88` 项通过、`:sharedCoreTest` `146` 套件 / `778` 项通过、`test-harness-neoforge.py` `4/4` 通过。
+- 核心改动（Gemini Neon 与多智能体协同迁移，Codex 独立复现）：将 `0.9.0` 全部主线能力迁移至 Minecraft `1.21.1` / NeoForge `21.1.266` / Java 21 / `DataComponents`；提供净室自研 `NeoNavigator` 与内嵌 Baritone 1.11.3 双后端可选；完成 JEI `19.70.0.469`、SophisticatedCore、AE2、FTB Quests 与 Refined Storage 首批客户端适配。详见 [0.9.1rc1 发布说明](docs/releases/RELEASE-0.9.1rc1-20261203.md)。
 
 ## 0.9.0 · 2026-12-01
 
