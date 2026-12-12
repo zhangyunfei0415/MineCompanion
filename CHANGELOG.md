@@ -1,8 +1,23 @@
+# 0.9.2 · 2026-12-12
+
+- 双平台预发布版（Forge 1.20.1 `baritone` + NeoForge 1.21.1 `baritone` / `neonav` 三构建，仍保留 `v0.9.0` 为 `Latest` 正式版），收口整合 `0.9.2rc1`、`0.9.2rc2`、`0.9.2-deepseek` 与 GPT-6.3 Astra 终审 Codex 加固及 Forge 回移：
+  - **协议边界、批次回执与恢复安全**：统一 `ReasoningVault` / `ToolCallPairing` / `ModelContext` 连续工具组边界并在修补前核验回放完整性，线前修复对缺失证据标 `UNKNOWN_STATE` 不再谎称未执行；修复 `[C2_BATCH_REFUSED]` 漏回兄弟 `tool_call_id` 与 `onSettled=false` 丢回执并阻断同批续写；主模型切档关闭旧请求并核对逻辑会话与提供商绑定；受袭中断保留已发出动作状态；部分交付只认可最近可信结算并按差额续接。
+  - **全模型减负、DeepSeek 专项优化与虚空钓鱼竿**：纳入 `0.9.2rc1`（`StablePromptLayout` 规则瘦身 `<3.5KB`、`ToolMenu` 界面路由、AE2 计算等待与摘要、`GuiProfileActions` 旁路假成功修复、IME 按键粘滞自愈）与 `0.9.2rc2`（`VoidFishingCompat` 虚空钓鱼竿无水抛竿兼容）；落地 `StageToolSnapshot` 会话冻结与并集保前缀 / `explicit_shrink`、`ApiWire` / `ProviderStream` `length` 截断优先归类并与 429/5xx/去图共享 3 次请求预算、`ProviderCapabilities` 恢复 `deepseek-flash` 视觉、`ToolResultSummary` 过滤空槽并保留 JEI/蓝图/世界对象关键投影与 `receipt_ref`、`ToolSchemas.deepSeekContractView` 对齐真实执行器参数、`IntentRouter` 解除“采矿委托”抢词。
+  - **验证基线**：Forge 1.20.1 JUnit `186` 套件 / `1,018` 项通过（Python `5/5`）；NeoForge 双变体各自 `:test` `30` 套件 / `201` 项 + `:sharedCoreTest` `778/778` + Python `7/7` 通过。详见 [0.9.2 发布说明](docs/releases/RELEASE-0.9.2.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
+
+# 0.9.1rc3 · 2026-12-04
+
+- NeoForge 1.21.1 预览版（`baritone` / `neonav` 双变体）：打通 F8 API 驱动直连与跨驱动 `HANDOFF` 续接、受袭先停手护进度再自保、Shift/IME 与 ATM10 FTB Ultimine 键位冲突修复，以及 F8 HUD 位置与缩放自由拖拽布局；两版均通过 139 项平台测试、778 项共享测试与 Python `7/7`。详见 [0.9.1rc3 发布说明](docs/releases/RELEASE-0.9.1rc3-20261204.md)。
+
+# 0.9.1rc2 · 2026-12-03
+
+- NeoForge 1.21.1 预览版：完成 Codex 17 项审阅修复（Harness `contract_version=2` 与 `HANDOFF`、失焦/退服全释放、`DataComponents` 组件指纹与容器双侧回执、`NeoNavigator` 生命周期锁、1.21.1 `/give [...]` 与 JEI 缺料提取）并升级 3D 创造/模组飞行起降与悬停；双变体各自 `:test` `103` 项 + `:sharedCoreTest` `778` 项 + Python `6/6` 通过。详见 [0.9.1rc2 发布说明](docs/releases/RELEASE-0.9.1rc2-20261203.md)。
+
+# 0.9.1rc1 · 2026-12-03
+
+- NeoForge 1.21.1 预览版：将 `0.9.0` 核心能力全量迁移至 MC `1.21.1` / NeoForge `21.1.266` / Java 21 / `DataComponents`，新增净室自研 `NeoNavigator` 与内嵌 Baritone 1.11.3 双后端可选，并完成 JEI、SophisticatedCore、AE2、FTB Quests、Refined Storage 首批客户端适配；双变体各自 `:test` `88` 项 + `:sharedCoreTest` `778` 项 + Python `4/4` 通过。详见 [0.9.1rc1 发布说明](docs/releases/RELEASE-0.9.1rc1-20261203.md)。
+
 # 0.9.0 · release-0.9.0-20261201-01 · 2026-12-01
-
-## 0.9.2
-
-Forge 1.20.1 与 NeoForge 1.21.1 同步 DeepSeek 协议、模型切换、批次回执和交付对账修复。DeepSeek 完成初版优化，GPT‑6.3 Astra 主审并设计发布介绍，Codex 完成修复与回移。详见 [0.9.2 发布说明](docs/releases/RELEASE-0.9.2.md)。
 
 - 正式发布版：在 `0.8.9` 基础上完成多配置档管理（`ModelProfileStore` 主模型/判断层切换与 origin 隔离凭据）、跨驱动持久工作账本与真实交付结案（`CompanionJournal` / `CommunityTasks` / MCP `work_journal` & `claim_work`）、主模型优先 7 意图 `@` 语义裁决与 90s–1h 可配免 `@` 续话（`MentionTriageService` / `MentionDialogueTracker`）、本机 `127.0.0.1` 回环主动唤醒合并（`HarnessWakeupService` / `harness-wake-bridge.py`）、创造/生存 `/fly`/模组飞行 3D 跟随（`FollowPolicy` / `FollowControl`）、统一「角色与人设」工坊（4 套模板、`DeskMultiLineBox` 多行编辑、共享 `@` 别名与 `SESSION_DRAFTS` 白名单暂存），以及账本第 7 栏 `记忆与对话`（`WorkbenchMemoryView` + `ConversationBook.readTolerant` 凭据脱敏查看）。
 - 见 [0.9.0 正式版发布说明](docs/releases/RELEASE-0.9.0-20261201.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。

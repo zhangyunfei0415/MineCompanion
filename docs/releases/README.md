@@ -1,11 +1,10 @@
 # 发布说明归档
 
-- [0.9.2 · Forge / NeoForge](RELEASE-0.9.2.md)
-
 安装包见 [GitHub Releases](https://github.com/zhangyunfei0415/MineCompanion/releases)。各版本的改动和分工见 [版本与贡献记录](../../VERSION-HISTORY.md)。
 
 | 版本 | 说明 |
 | --- | --- |
+| **0.9.2** | [Forge 1.20.1 / NeoForge 1.21.1 双平台三构建（全模型减负、虚空钓鱼、DeepSeek 专项优化与 6.3 Astra 终审加固，Pre-release）](RELEASE-0.9.2.md) |
 | **0.9.1rc3** | [NeoForge 1.21.1 · API 模式、输入与自保](RELEASE-0.9.1rc3-20261204.md) |
 | **0.9.1rc2** | [NeoForge 1.21.1 · ATM10 8.6 审阅修补与 3D 飞行升级（Pre-release）](RELEASE-0.9.1rc2-20261203.md) |
 | **0.9.1rc1** | [NeoForge 1.21.1 · ATM10 8.6 双引擎预览版说明（Pre-release）](RELEASE-0.9.1rc1-20261203.md) |
