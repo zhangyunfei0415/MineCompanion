@@ -777,7 +777,10 @@ public final class MiningJob extends Actions.Job {
     Actions.look(hit.getLocation());
     if (!issued && !aim.ready(hit.getLocation())) return;
     if (!modifier.isBlank() && modifierGeneration != PlayerControls.generation) {
-      PlayerControls.pressMod(modifier, "");
+      if (!PlayerControls.holdMod(modifier)) {
+        result("连锁按键无法取得当前世界的独占按住状态");
+        return;
+      }
       modifierGeneration = PlayerControls.generation;
       modifierTicks = 0;
       return;

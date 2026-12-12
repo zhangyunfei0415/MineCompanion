@@ -1,63 +1,61 @@
 package dev.mibao.companion;
 
+import java.util.function.LongConsumer;
+import java.util.function.LongPredicate;
+import java.util.function.LongSupplier;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 
-/** Shared shift hold/release so an interrupted interaction job never leaves sneak pressed. */
+/** A bounded wait for vanilla to sample an owned sneak overlay before dispatching an interaction. */
 final class SneakHold {
-  private boolean held;
+  private static final int WARMUP_TICKS = 8;
+  private final LongConsumer release;
+  private long token;
+  private int waited;
+  private boolean failed;
 
-  private static Minecraft mc() {
-    return Minecraft.getInstance();
+  SneakHold() {
+    this(PlayerControls::releaseSneak);
   }
 
-  void hold() {
-    var mc = mc();
-    if (mc.player == null) return;
-    if (!held) {
-      held = true;
-      PlayerControls.hold(mc.options.keyShift);
-      if (mc.player.input != null) mc.player.input.shiftKeyDown = true;
-      mc.player.setShiftKeyDown(true);
-      if (mc.getConnection() != null) {
-        mc.getConnection()
-            .send(
-                new ServerboundPlayerCommandPacket(
-                    mc.player, ServerboundPlayerCommandPacket.Action.PRESS_SHIFT_KEY));
-      }
-    } else {
-      maintain();
+  SneakHold(LongConsumer release) {
+    this.release = release;
+  }
+
+  boolean holdReady(String owner) {
+    var mc = Minecraft.getInstance();
+    var player = mc.player;
+    boolean permitted = Agent.enabled && !Agent.paused && !LocalDialogue.editing
+        && Companion.inputFocusPermitted() && mc.screen == null && player != null
+        && player.isAlive() && !player.isPassenger() && mc.level != null
+        && mc.level.hasChunkAt(player.blockPosition()) && mc.getConnection() != null
+        && player.containerMenu == player.inventoryMenu;
+    return holdReady(permitted, () -> PlayerControls.requestSneak(owner), PlayerControls::sneakTickApplied);
+  }
+
+  boolean holdReady(boolean permitted, LongSupplier acquire, LongPredicate applied) {
+    if (failed) return false;
+    if (!permitted || (token == 0 && (token = acquire.getAsLong()) == 0)) return deny();
+    if (applied.test(token)) {
+      waited = 0;
+      return true;
     }
+    return ++waited < WARMUP_TICKS ? false : deny();
   }
 
-  /** Re-asserts sneak input each tick so LocalPlayer.aiStep does not clear shiftKeyDown before useItemOn. */
-  void maintain() {
-    if (!held) return;
-    var mc = mc();
-    if (mc.player == null) return;
-    mc.options.keyShift.setDown(true);
-    if (mc.player.input != null) mc.player.input.shiftKeyDown = true;
-    mc.player.setShiftKeyDown(true);
+  private boolean deny() {
+    release();
+    failed = true;
+    return false;
+  }
+
+  boolean failed() {
+    return failed;
   }
 
   void release() {
-    if (!held) return;
-    held = false;
-    var mc = mc();
-    mc.options.keyShift.setDown(false);
-    PlayerControls.release();
-    if (mc.player == null) return;
-    if (mc.player.input != null) mc.player.input.shiftKeyDown = false;
-    mc.player.setShiftKeyDown(false);
-    if (mc.getConnection() != null) {
-      mc.getConnection()
-          .send(
-              new ServerboundPlayerCommandPacket(
-                  mc.player, ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
-    }
-  }
-
-  boolean held() {
-    return held;
+    if (token != 0) release.accept(token);
+    token = 0;
+    waited = 0;
+    failed = false;
   }
 }

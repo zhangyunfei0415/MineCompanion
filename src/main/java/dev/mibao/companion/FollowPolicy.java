@@ -5,6 +5,11 @@ final class FollowPolicy {
   static final int PORTAL_RANGE = 40;
   static final int PORTAL_FRESH_TICKS = 120;
   static final int PORTAL_WALK_TICKS = 600;
+  static final int MAX_LANDING_TICKS = 80;
+
+  static boolean settledOnGround(boolean onGround, double velY) {
+    return onGround && Math.abs(velY) < 0.08;
+  }
 
   record FlightInput(
       boolean active,

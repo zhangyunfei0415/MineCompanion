@@ -33,6 +33,27 @@ public final class ProviderCapabilities {
           "DEEPSEEK_LEGACY_CHAT",
           "DEEPSEEK_LEGACY_REASONER");
 
+  /**
+   * Official DeepSeek models that accept image input.
+   *
+   * <p>The current official model table lists {@code deepseek-flash} as the multimodal model and
+   * {@code deepseek-v4-pro} as text only (see {@code docs/ASTRA-OPT-DEEPSEEK.md:48,110}); the old
+   * {@code deepseek-chat}/{@code deepseek-reasoner} aliases are text only as well. Anything else on
+   * the official host is treated as text only, because attaching a screenshot to a text-only model
+   * is rejected with HTTP 400 and burns the whole turn. Third-party gateways stay
+   * {@code UNKNOWN} — their routing is not ours to infer.
+   */
+  private static final java.util.Set<String> VISION_CAPABLE_OFFICIAL =
+      java.util.Set.of(
+          "deepseek-flash", "deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp",
+          "deepseek-vl2", "deepseek-vl2-small", "deepseek-vl2-tiny");
+
+  private static boolean officialVisionModel(String model) {
+    String name = model == null ? "" : model.trim().toLowerCase(java.util.Locale.ROOT);
+    if (name.isBlank()) return false;
+    return VISION_CAPABLE_OFFICIAL.contains(name);
+  }
+
   public record Profile(
       Kind kind,
       String protocol,
@@ -58,9 +79,7 @@ public final class ProviderCapabilities {
 
     public VisionSupport visionSupport() {
       if (kind == Kind.DEEPSEEK_OFFICIAL) {
-        if ("deepseek-flash".equalsIgnoreCase(model)) return VisionSupport.SUPPORTED;
-        if ("deepseek-v4-pro".equalsIgnoreCase(model)) return VisionSupport.TEXT_ONLY;
-        return VisionSupport.UNKNOWN;
+        return officialVisionModel(model) ? VisionSupport.SUPPORTED : VisionSupport.TEXT_ONLY;
       }
       if (kind == Kind.DEEPSEEK_LEGACY_CHAT || kind == Kind.DEEPSEEK_LEGACY_REASONER) {
         return VisionSupport.TEXT_ONLY;

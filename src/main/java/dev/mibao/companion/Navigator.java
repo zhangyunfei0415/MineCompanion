@@ -9,6 +9,12 @@ import net.minecraft.world.phys.*;
 
 /** Surface-aware client walking, bounded search and stable arrival. Never modifies terrain. */
 public final class Navigator {
+  static boolean motionAllowed() {
+    var client = mc();
+    return client != null && client.player != null && client.level != null
+        && client.player.isAlive() && !client.player.isPassenger() && !client.isPaused()
+        && !LocalDialogue.editing && !Agent.paused && Companion.inputFocusPermitted();
+  }
   private List<BlockPos> path = List.of();
   private byte[] pathActions = new byte[0];
   private int index, stuck, ticks, replans, settling;

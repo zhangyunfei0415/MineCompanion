@@ -108,9 +108,27 @@ final class AeWorkflowJob extends Actions.Job {
     ticks++;
     if (mc.player.containerMenu != menu) {
       if (operation.equals("plan")
-          && AeWorkflowBridge.kind(mc.player.containerMenu).equals("CraftConfirmMenu"))
-        finish(receipt("verified", "已打开合成计算/确认页；尚未提交订单", AeWorkflowBridge.current()).toString());
-      else
+          && AeWorkflowBridge.kind(mc.player.containerMenu).equals("CraftConfirmMenu")) {
+        var snap = AeWorkflowBridge.current();
+        boolean calculating = snap.has("calculating") && snap.get("calculating").getAsBoolean();
+        if (calculating && ticks < 200) return;
+        var observedConfirm = AeWorkflowBridge.observe();
+        if (!calculating) {
+          finish(
+              receipt(
+                      "verified",
+                      "已打开合成确认页并完成计算，已附带最新 ae_view；核对 plan_summary 后可直接调用 ae_craft_confirm 提交（尚未提交订单）",
+                      observedConfirm)
+                  .toString());
+        } else {
+          finish(
+              receipt(
+                      "unverified",
+                      "已打开合成确认页但服务器仍在计算，暂未就绪；请稍后重新 ae_workflow_state",
+                      observedConfirm)
+                  .toString());
+        }
+      } else
         finish(
             receipt(
                     "unverified",
@@ -196,9 +214,21 @@ final class AeWorkflowJob extends Actions.Job {
     out.addProperty("status", state);
     out.addProperty("business_success", state.equals("verified"));
     out.addProperty("sent_once", sent);
+    if (after != null && after.has("ae_view")) out.add("ae_view", after.get("ae_view").deepCopy());
+    if (after != null && after.has("plan_summary"))
+      out.add("plan_summary", after.get("plan_summary").deepCopy());
     out.addProperty("detail", detail);
     out.addProperty("production_complete", false);
-    if (after != null) out.add("after", after);
+    if (after != null) {
+      var trimmed = after.deepCopy();
+      if (trimmed.has("plan")
+          && trimmed.get("plan").isJsonArray()
+          && trimmed.getAsJsonArray("plan").size() > 8) {
+        trimmed.addProperty("plan_entries_omitted", trimmed.getAsJsonArray("plan").size());
+        trimmed.remove("plan");
+      }
+      out.add("after", trimmed);
+    }
     return out;
   }
 

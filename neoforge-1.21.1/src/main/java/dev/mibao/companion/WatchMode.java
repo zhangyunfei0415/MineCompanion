@@ -2,8 +2,11 @@ package dev.mibao.companion;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.mibao.companion.neo.input.InputControl;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
@@ -16,17 +19,30 @@ public final class WatchMode {
   private record PressKey(long window, int key, int scan) {}
   record PressOrigin(boolean forwarded, Object screen) {}
 
+  record ReleasedPress(long window, int key, int scan, PressOrigin origin) {}
+
   static final class PressLedger {
     private final Map<PressKey, PressOrigin> presses = new HashMap<>();
+    private final Map<PressKey, Integer> missingTicks = new HashMap<>();
 
     void record(long window, int key, int scan, boolean forwarded, Object screen) {
-      presses.put(new PressKey(window, key, scan), new PressOrigin(forwarded, screen));
+      var pk = new PressKey(window, key, scan);
+      presses.put(pk, new PressOrigin(forwarded, screen));
+      missingTicks.remove(pk);
     }
 
     PressOrigin query(long window, int key, int scan, boolean release) {
       var identity = new PressKey(window, key, scan);
-      PressOrigin exact = release ? presses.remove(identity) : presses.get(identity);
-      if (exact != null) return exact;
+      if (release) {
+        PressOrigin exact = presses.remove(identity);
+        if (exact != null) {
+          missingTicks.remove(identity);
+          return exact;
+        }
+      } else {
+        PressOrigin exact = presses.get(identity);
+        if (exact != null) return exact;
+      }
       PressKey fallback = null;
       for (var candidate : presses.keySet()) {
         if (candidate.window() != window) continue;
@@ -40,7 +56,47 @@ public final class WatchMode {
         }
       }
       if (fallback == null) return null;
-      return release ? presses.remove(fallback) : presses.get(fallback);
+      if (release) {
+        missingTicks.remove(fallback);
+        return presses.remove(fallback);
+      }
+      return presses.get(fallback);
+    }
+
+    void clear() {
+      presses.clear();
+      missingTicks.clear();
+    }
+
+    List<ReleasedPress> reconcile(
+        BiPredicate<Long, Integer> isPhysicallyDown, int thresholdTicks) {
+      List<ReleasedPress> released = new ArrayList<>();
+      if (presses.isEmpty() || isPhysicallyDown == null) return released;
+      int limit = Math.max(1, thresholdTicks);
+      for (var it = presses.entrySet().iterator(); it.hasNext(); ) {
+        var entry = it.next();
+        PressKey pk = entry.getKey();
+        if (pk.key() == GLFW.GLFW_KEY_UNKNOWN) continue;
+        boolean down;
+        try {
+          down = isPhysicallyDown.test(pk.window(), pk.key());
+        } catch (RuntimeException e) {
+          continue;
+        }
+        if (down) {
+          missingTicks.remove(pk);
+          continue;
+        }
+        int misses = missingTicks.getOrDefault(pk, 0) + 1;
+        if (misses >= limit) {
+          it.remove();
+          missingTicks.remove(pk);
+          released.add(new ReleasedPress(pk.window(), pk.key(), pk.scan(), entry.getValue()));
+        } else {
+          missingTicks.put(pk, misses);
+        }
+      }
+      return released;
     }
   }
 
@@ -98,10 +154,25 @@ public final class WatchMode {
         }
       });
     }
-    KEYS.presses.clear();
-    MOUSE.presses.clear();
+    KEYS.clear();
+    MOUSE.clear();
     screenReleaseAllowed = false;
     Cooperation.clearHeldKeys();
+  }
+
+  public static void reconcilePhysicalKeys() {
+    if (KEYS.presses.isEmpty()) return;
+    var mc = Minecraft.getInstance();
+    if (mc == null || mc.getWindow() == null) return;
+    long win = mc.getWindow().getWindow();
+    List<ReleasedPress> released =
+        KEYS.reconcile((w, key) -> w == win && InputConstants.isKeyDown(w, key), 2);
+    for (var rel : released) {
+      if (rel.origin().forwarded() && rel.origin().screen() == null) {
+        Cooperation.key(rel.key(), GLFW.GLFW_RELEASE);
+        releaseMapping(mc, InputConstants.getKey(rel.key(), rel.scan()));
+      }
+    }
   }
 
   private static boolean clientWindow(Minecraft mc, long window) {

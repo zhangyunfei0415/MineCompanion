@@ -37,6 +37,8 @@ public final class PlayerMentionInbox {
     public State state;
     public String taskId = "";
     public String intentKind = "";
+    public MentionPolicy.IdentityTrust trust = MentionPolicy.IdentityTrust.SESSION_PLAYER_CHAT;
+    public boolean signatureVerified;
     public boolean ackSent;
     public int guestReplyCount;
     public String resolution = "";
@@ -95,6 +97,8 @@ public final class PlayerMentionInbox {
       for (String c : MentionPolicy.capabilities(role)) caps.add(c);
       o.add("capabilities", caps);
       o.addProperty("state", state.name());
+      o.addProperty("trust", trust.name());
+      o.addProperty("signature_verified", signatureVerified);
       if (intentKind != null && !intentKind.isBlank()) o.addProperty("intent_kind", intentKind);
       if (!taskId.isBlank()) o.addProperty("task_id", taskId);
       if (!resolution.isBlank()) o.addProperty("resolution", resolution);

@@ -22,6 +22,10 @@ public final class EntitySpawnEvidence {
         entity instanceof net.minecraft.world.entity.projectile.Projectile projectile
             ? projectile.getOwner()
             : null;
+    int ownerId = owner == null ? -1 : owner.getId();
+    if (ownerId < 0 && p.getType() == EntityType.FISHING_BOBBER && p.getData() > 0) {
+      ownerId = p.getData();
+    }
     if (spawns.size() >= 256) spawns.remove(spawns.keySet().iterator().next());
     spawns.put(
         p.getUUID(),
@@ -29,7 +33,7 @@ public final class EntitySpawnEvidence {
             p.getType(),
             new Vec3(p.getX(), p.getY(), p.getZ()),
             System.nanoTime(),
-            owner == null ? -1 : owner.getId()));
+            ownerId));
   }
 
   public static boolean ownedProjectile(Set<EntityType<?>> types, int ownerId, long started) {

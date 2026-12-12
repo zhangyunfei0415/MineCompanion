@@ -393,14 +393,15 @@ public final class HarnessController {
     o.addProperty(
         "sophisticated_mixin_applied",
         dev.mibao.companion.neo.receiptmixins.CompatMixinPlugin.sophisticatedApplied());
-    o.add("death_recovery", DeathRecovery.observe());
+    var deathRecovery = DeathRecovery.observe();
+    o.add("death_recovery", deathRecovery);
     var threat = SoundReflex.observe();
     o.add("threat", threat);
     o.add("alert_state", threat.get("alert_state"));
     o.add("combat_state", threat.get("combat_state"));
     o.add("recent_sounds", SoundSense.recentJson());
-    o.addProperty("death_phase", DeathRecovery.observe().get("phase").getAsString());
-    o.addProperty("respawn_policy", DeathRecovery.observe().get("respawn_policy").getAsString());
+    o.addProperty("death_phase", deathRecovery.get("phase").getAsString());
+    o.addProperty("respawn_policy", deathRecovery.get("respawn_policy").getAsString());
     o.addProperty("enabled", Agent.enabled);
     o.addProperty("epoch_reason", Agent.lastEpochReason);
     o.add("cooperation", Cooperation.view());

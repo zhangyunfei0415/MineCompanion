@@ -623,7 +623,7 @@ public final class ToolSchemas {
     schema(
         out,
         "use_hand",
-        "真实使用当前或指定主/副手物品；mode=tap/hold，ticks1..200，hand=main/off。一次激活，有界维持后释放；消耗可验收，技能效果需另观察。key.use不通过白名单工具",
+        "真实使用当前或指定主/副手物品；mode=tap/hold，ticks1..200，hand=main/off。一次激活，有界维持后释放；支持原版及虚空鱼竿无消耗抛竿/收线回执核验。key.use不通过白名单工具",
         "item:s,hand:s,mode:s,ticks:i");
     var placement =
         schema(
@@ -744,7 +744,7 @@ public final class ToolSchemas {
     schema(
         out,
         "fish",
-        "本地钓鱼，自动准备/替换随身鱼竿、寻找附近8格内水面与安全岸边并瞄准；auto_prepare=false保留手动站位朝向。count为钓获次数，seconds为预算，main/off可选。delivery指定本世界箱，满包/完成时按权限交付本批核实钓获；收线、拾取回执和精确库存共同核验",
+        "本地钓鱼，自动准备随身/不毁/虚空鱼竿，寻找附近8格水面或安全虚空边缘并瞄准；auto_prepare=false保留手动站位朝向。count为钓获次数，seconds为预算，main/off可选。delivery指定本世界箱，满包/完成时停手或按权限交付；支持拾取与直入背包回执核验",
         "count:i,seconds:i,hand:s,auto_prepare:b,delivery:s");
     schema(
         out,
@@ -1187,6 +1187,76 @@ public final class ToolSchemas {
         propIntRange(props, "min_count", 1, 2304, "期待取出的最少数量（>=1）");
         propIntRange(props, "slot_index", 0, 256, "指定角色内多槽时的偏移（>=0）");
       }
+      case "use_hand" -> {
+        params.addProperty("additionalProperties", false);
+        propEnum(
+            props,
+            "mode",
+            java.util.List.of("tap", "hold"),
+            "使用方式：hold=按住 ticks 后释放（默认），tap=单击一次");
+        propEnum(
+            props,
+            "hand",
+            java.util.List.of("main", "off"),
+            "使用手：main=主手(默认)，off=副手");
+        propIntRange(props, "ticks", 1, 200, "hold 模式按住时长（1..200 游戏刻，默认 40）");
+        propStringDesc(
+            props,
+            "item",
+            "目标物品注册ID或 *(默认 *=使用当前手持)；手上不符时会自动从背包/快捷栏调换到目标手再使用");
+      }
+      case "fish" -> {
+        params.addProperty("additionalProperties", false);
+        propIntRange(props, "count", 1, 64, "本段最多钓获次数（1..64，默认 3）");
+        propIntRange(props, "seconds", 10, 3600, "本段时间预算秒（10..3600，默认 180）");
+        propEnum(
+            props,
+            "hand",
+            java.util.List.of("main", "off"),
+            "优先使用的手：main=主手(默认)，off=副手");
+        propDesc(
+            props,
+            "auto_prepare",
+            "true(默认)=自动准备随身/不毁/虚空鱼竿并找水面或安全虚空边缘；false=保留当前站位朝向，只抛竿收线");
+        propStringDesc(props, "delivery", "可选：本世界已记录的交付箱地点名；满包或完成时按权限交付");
+      }
+      case "query_world" -> {
+        params.addProperty("additionalProperties", false);
+        propEnum(
+            props,
+            "category",
+            java.util.List.of(
+                "",
+                "all",
+                "storage",
+                "wood",
+                "ore",
+                "crop",
+                "soil",
+                "resource",
+                "crafting",
+                "furnace",
+                "entrance",
+                "hazard",
+                "block_entity"),
+            "对象类别过滤：留空或 all=全部；soil=耕地/土壤，resource=资源点");
+        propIntRange(props, "radius", 0, 4096, "水平搜索半径（0=不限半径，仅查已记忆对象；最大 4096）");
+        propIntRange(props, "offset", 0, 2048, "分页偏移（0..2048，默认 0）");
+        propIntRange(props, "limit", 1, 256, "返回条数（1..256，默认 16）");
+      }
+      case "inspect_block" -> {
+        params.addProperty("additionalProperties", false);
+        propStringDesc(props, "object", "query_world/scan_world 返回的对象ID，与 place 或 x+y+z 三选一");
+        propStringDesc(props, "place", "已记住地点名，与 object 或坐标三选一");
+        propIntRange(
+            props, "settleTicks", 0, 20, "写入后等待服务器方块同步的刻数（0..20，默认 2）");
+      }
+      case "inspect_gui" -> params.addProperty("additionalProperties", false);
+      case "open_container" -> {
+        params.addProperty("additionalProperties", false);
+        propStringDesc(props, "object", "query_world/scan_world 返回的对象ID，与 place 或坐标三选一");
+        propStringDesc(props, "place", "已记住地点名，与 object 或坐标三选一");
+      }
       case "select_tool_profile" -> {
         params.addProperty("additionalProperties", false);
         propEnum(
@@ -1211,6 +1281,10 @@ public final class ToolSchemas {
   }
 
   private static void propStringDesc(JsonObject props, String key, String desc) {
+    propDesc(props, key, desc);
+  }
+
+  private static void propDesc(JsonObject props, String key, String desc) {
     if (props.has(key) && props.get(key).isJsonObject()) {
       props.getAsJsonObject(key).addProperty("description", desc);
     }

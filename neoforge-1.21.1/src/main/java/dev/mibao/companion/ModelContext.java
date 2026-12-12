@@ -116,18 +116,38 @@ public final class ModelContext {
   /** Freezes tool definitions per task stage so consecutive requests emit byte-identical tools. */
   public static final class StageToolSnapshot {
     private static final int MAX_SWITCHES = 16;
+    /**
+     * Upper bound on the monotonically growing tool set, in serialized characters. Below it, a menu
+     * switch only appends the tools that were never announced before, which keeps the already
+     * cached prefix intact; above it the set is replaced, trading one cache miss for a bounded
+     * per-turn context.
+     */
+    public static final int MAX_UNION_CHARS = 36_000;
+
     private String stageKey = "";
+    private String menuSession = "";
+    private boolean menuDeepSeek;
+    private Set<String> menuMods = Set.of();
     private String activeProfile = "";
+    private String activeMenuKind = "";
     private JsonArray frozen;
     private boolean frozenCompact;
+    private boolean lastAppendOnly;
+    private long lastUseSeq;
     private final ArrayList<MenuSwitch> switches = new ArrayList<>();
     private int switchMark = 0;
 
     public synchronized void reset() {
       stageKey = "";
+      menuSession = "";
+      menuDeepSeek = false;
+      menuMods = Set.of();
       activeProfile = "";
+      activeMenuKind = "";
       frozen = null;
       frozenCompact = false;
+      lastAppendOnly = false;
+      lastUseSeq = ToolMenu.useSequence();
       switches.clear();
       switchMark = 0;
     }
@@ -153,6 +173,18 @@ public final class ModelContext {
     /** True when the menu changed after the first freeze; the caller must surface the switch. */
     public synchronized boolean switchedSinceFreeze() {
       return switchMark > 0;
+    }
+
+    /**
+     * True when the most recent switch removed tools the model was already told about (overflow or
+     * an explicit shrink). Only then may the menu note enter the model-visible runtime policy: a
+     * pure append keeps every announced tool usable, so telling the model "tools changed" is noise
+     * that costs attention on every container switch.
+     *
+     * @return true when announced tool names may have disappeared
+     */
+    public synchronized boolean lastSwitchDestructive() {
+      return switchMark > 0 && !lastAppendOnly;
     }
 
     /**
@@ -191,6 +223,10 @@ public final class ModelContext {
     public synchronized String switchNote() {
       if (switchMark <= 0 || switches.isEmpty()) return "";
       MenuSwitch last = switches.get(switches.size() - 1);
+      String effect =
+          lastAppendOnly
+              ? "，工具集只增不减：已公布的工具仍然可用"
+              : "，上一轮公布的部分工具名可能已失效，请按本轮工具表调用";
       return "工具菜单已切换("
           + last.reason()
           + ") "
@@ -200,7 +236,8 @@ public final class ModelContext {
           + "，工具数 "
           + last.previousToolCount()
           + "→"
-          + last.toolCount();
+          + last.toolCount()
+          + effect;
     }
 
     public synchronized JsonArray resolve(
@@ -228,10 +265,45 @@ public final class ModelContext {
         Supplier<Set<String>> installedModsSupplier,
         Supplier<JsonArray> fullSchemas,
         boolean deepSeekContractView) {
+      return resolve(
+          sessionId,
+          configuredCompact,
+          task,
+          "",
+          installedModsSupplier,
+          fullSchemas,
+          deepSeekContractView);
+    }
+
+    public synchronized JsonArray resolve(
+        String sessionId,
+        boolean configuredCompact,
+        String task,
+        String activeMenuKind,
+        Supplier<Set<String>> installedModsSupplier,
+        Supplier<JsonArray> fullSchemas,
+        boolean deepSeekContractView) {
+      String session = sessionId == null ? "" : sessionId;
+      if (frozen != null && (!menuSession.equals(session) || menuDeepSeek != deepSeekContractView))
+        reset();
       if (frozen == null) {
         frozenCompact = configuredCompact;
       }
-      String profile = frozenCompact ? ToolMenu.profile(sessionId, task) : "all";
+      String prospectiveProfile = frozenCompact
+          ? ToolMenu.resolveProfile(sessionId, task, activeMenuKind) : "all";
+      boolean reuseMods = frozen != null && configuredCompact != frozenCompact
+          && prospectiveProfile.equals(activeProfile);
+      Set<String> installed = reuseMods ? menuMods
+          : (frozenCompact && installedModsSupplier != null ? installedModsSupplier.get() : Set.of());
+      Set<String> detected = installed == null ? Set.of() : Set.copyOf(installed);
+      if (frozen != null && !menuMods.equals(detected)) reset();
+      if (frozen == null) frozenCompact = configuredCompact;
+      menuSession = session;
+      menuDeepSeek = deepSeekContractView;
+      menuMods = detected;
+      String cleanMenuKind = activeMenuKind == null ? "" : activeMenuKind.trim();
+      String profile =
+          frozenCompact ? ToolMenu.resolveProfile(sessionId, task, cleanMenuKind) : "all";
       String key =
           (sessionId == null ? "" : sessionId)
               + "|"
@@ -242,35 +314,112 @@ public final class ModelContext {
               + deepSeekContractView;
       if (frozen == null || !key.equals(stageKey)) {
         String previousProfile = activeProfile;
+        String previousMenuKind = this.activeMenuKind;
         String previousSignature = currentSignature();
         int previousToolCount = frozen == null ? 0 : frozen.size();
         JsonArray all = fullSchemas.get();
+        JsonArray selected;
         if (frozenCompact) {
-          Set<String> installed =
-              installedModsSupplier == null ? Set.of() : installedModsSupplier.get();
-          frozen =
+          selected =
               ToolMenu.select(
                   all,
                   sessionId,
                   task,
-                  installed == null ? Set.of() : installed,
+                  cleanMenuKind,
+                  detected,
                   deepSeekContractView);
         } else {
-          frozen =
-              deepSeekContractView ? ToolSchemas.deepSeekContractView(all) : all.deepCopy();
+          selected = deepSeekContractView ? ToolSchemas.deepSeekContractView(all) : all.deepCopy();
         }
-        stageKey = key;
+        boolean[] unionFlag = {false};
+        long useSeq = ToolMenu.useSequence();
+        boolean explicitRequest = useSeq != lastUseSeq;
+        lastUseSeq = useSeq;
+        int frozenChars = frozen == null ? 0 : frozen.toString().length();
+        // An explicit profile request must be able to shrink again: after "all" grew the frozen set
+        // past the union budget, a later select_tool_profile("logistics"|"auto") would otherwise
+        // return the superset forever, because a narrow menu is a subset of it.
+        boolean explicitShrink = frozen != null && explicitRequest && frozenChars > MAX_UNION_CHARS;
+        JsonArray next =
+            explicitShrink
+                ? selected.deepCopy()
+                : (frozen == null ? selected : unionTools(frozen, selected, unionFlag));
+        boolean appendOnly = !explicitShrink && frozen != null && unionFlag[0];
         String reason =
             previousSignature.isBlank()
                 ? "initial_freeze"
-                : (!previousProfile.equals(profile)
-                    ? "explicit_profile"
-                    : "task_text_drift");
-        recordSwitch(
-            reason, previousProfile, previousSignature, previousToolCount, profile, frozen);
+                : (explicitShrink
+                    ? "explicit_shrink"
+                    : (!appendOnly
+                        ? "menu_union_overflow"
+                        : (!cleanMenuKind.equals(previousMenuKind) && !previousProfile.equals(profile)
+                            ? "menu_context_switch"
+                            : (!previousProfile.equals(profile)
+                                ? "explicit_profile"
+                                : "task_text_drift"))));
+        stageKey = key;
         activeProfile = profile;
+        this.activeMenuKind = cleanMenuKind;
+        if (!ToolMenu.signature(next).equals(previousSignature)) {
+          frozen = next;
+          lastAppendOnly = appendOnly;
+          recordSwitch(reason, previousProfile, previousSignature, previousToolCount, profile, next);
+        }
+      } else {
+        this.activeMenuKind = cleanMenuKind;
       }
       return frozen.deepCopy();
+    }
+
+    /**
+     * Keeps every tool already announced and appends only the newly selected ones.
+     *
+     * <p>The tool array sits at the front of a DeepSeek request, so replacing it invalidates the
+     * prefix cache for the system rules, the task facts and the whole history behind it. Appending
+     * keeps those bytes identical: the new tools are the only uncached tokens. A switch that adds
+     * nothing returns the frozen array unchanged, so repeated container/AE toggling costs nothing.
+     *
+     * @param current the frozen tool set
+     * @param selected the menu the current stage resolved to
+     * @return {@code current} when nothing is missing, otherwise current plus the new tools
+     */
+    private static JsonArray unionTools(JsonArray current, JsonArray selected, boolean[] appendOnly) {
+      JsonArray out = new JsonArray();
+      Map<String, JsonElement> present = new HashMap<>();
+      int size = 1;
+      for (JsonElement el : current) {
+        out.add(el.deepCopy());
+        size += el.toString().length() + 1;
+        String name = toolName(el);
+        if (!name.isBlank()) present.put(name, el);
+      }
+      boolean added = false;
+      for (JsonElement el : selected) {
+        String name = toolName(el);
+        if (name.isBlank()) continue;
+        JsonElement prior = present.putIfAbsent(name, el);
+        if (prior != null) {
+          if (!prior.equals(el)) return selected.deepCopy();
+          continue;
+        }
+        out.add(el.deepCopy());
+        size += el.toString().length() + 1;
+        added = true;
+        if (size > MAX_UNION_CHARS) {
+          appendOnly[0] = false;
+          return selected.deepCopy();
+        }
+      }
+      if (!added) return current;
+      appendOnly[0] = true;
+      return out;
+    }
+
+    private static String toolName(JsonElement el) {
+      if (el == null || !el.isJsonObject()) return "";
+      JsonObject fn = el.getAsJsonObject().getAsJsonObject("function");
+      if (fn == null || !fn.has("name") || !fn.get("name").isJsonPrimitive()) return "";
+      return fn.get("name").getAsString();
     }
   }
 
@@ -352,8 +501,9 @@ public final class ModelContext {
     int reasoningChars = 0;
     int imageChars = 0;
 
-    if (stripped.has("messages") && stripped.get("messages").isJsonArray()) {
-      for (var el : stripped.getAsJsonArray("messages")) {
+    for (String listKey : List.of("messages", "input", "contents")) {
+      if (!stripped.has(listKey) || !stripped.get(listKey).isJsonArray()) continue;
+      for (var el : stripped.getAsJsonArray(listKey)) {
         if (!el.isJsonObject()) continue;
         JsonObject msg = el.getAsJsonObject();
         if (msg.has("reasoning_content")
@@ -362,9 +512,10 @@ public final class ModelContext {
           reasoningChars +=
               new JsonPrimitive(msg.get("reasoning_content").getAsString()).toString().length();
         }
-        if (msg.has("content") && msg.get("content").isJsonArray()) {
+        for (String partsKey : List.of("content", "parts")) {
+          if (!msg.has(partsKey) || !msg.get(partsKey).isJsonArray()) continue;
           JsonArray filtered = new JsonArray();
-          for (var partEl : msg.getAsJsonArray("content")) {
+          for (var partEl : msg.getAsJsonArray(partsKey)) {
             if (partEl.isJsonObject()) {
               var p = partEl.getAsJsonObject();
               String t = str(p, "type");
@@ -378,7 +529,7 @@ public final class ModelContext {
             }
             filtered.add(partEl);
           }
-          msg.add("content", filtered);
+          msg.add(partsKey, filtered);
         }
       }
     }
@@ -433,7 +584,7 @@ public final class ModelContext {
       String thinkingEffort,
       String planningEffort,
       boolean legacyNative) {
-    return prepareFinalDeepSeekWire(
+    return prepareFinalWire(
         req, model, thinkingMode, thinkingEffort, planningEffort, legacyNative, false);
   }
 
@@ -445,7 +596,56 @@ public final class ModelContext {
       String planningEffort,
       boolean legacyNative,
       boolean streaming) {
-    StableResult stable = buildStable(req);
+    return prepareFinalWire(
+        req, model, thinkingMode, thinkingEffort, planningEffort, legacyNative, streaming);
+  }
+
+  public static PreparedWire prepareFinalWire(
+      StableRequest req,
+      String model,
+      String thinkingMode,
+      String thinkingEffort,
+      String planningEffort,
+      boolean legacyNative,
+      boolean streaming) {
+    boolean hasTools = req.tools() != null && req.tools().size() > 0;
+    // Semantic gate before the shape repair: a turn that lost both its reasoning replay and its
+    // receipt is an *unclosed* replay gap and must refuse to send. Repair closes the group for
+    // provider-shape reasons; running it first would downgrade that hard refusal into a checkpoint
+    // rebuild and silently continue.
+    boolean semanticGate =
+        req.vault() != null
+            && req.profile() != null
+            && req.profile().replayReasoningInTools()
+            && hasTools;
+    if (!ToolCallPairing.declarationsValid(req.conversation())) {
+      return new PreparedWire(false, false, req.sessionId(), null, null, null,
+          "INVALID_TOOL_CALL_HISTORY", List.of(), null);
+    }
+    if (semanticGate) {
+      var pre =
+          req.vault()
+              .verifyHistory(
+                  req.sessionId(), req.profile(), toJsonArray(req.conversation()), true);
+      if (pre.status() == ReasoningVault.IntegrityStatus.UNCLOSED_MISSING_REPLAY) {
+        return new PreparedWire(
+            false,
+            false,
+            req.sessionId(),
+            null,
+            null,
+            null,
+            pre.reasonCode(),
+            pre.unresolvedToolIds(),
+            null);
+      }
+    }
+    // Cheap safety net for the provider's strict pairing rule: a history poisoned by any earlier
+    // exception would otherwise fail every following request with HTTP 400.
+    ToolCallPairing.RepairResult pairing = ToolCallPairing.repair(req.conversation());
+    StableRequest cleanReq = pairing.changed() ? withConversation(req, pairing.messages()) : req;
+    List<JsonObject> historyUpdate = pairing.changed() ? pairing.messages() : null;
+    StableResult stable = buildStable(cleanReq);
     if (!stable.ok()) {
       return new PreparedWire(
           false,
@@ -464,7 +664,6 @@ public final class ModelContext {
     JsonArray finalMessages = stable.messages();
     List<String> finalRefs = new ArrayList<>(stable.pendingReceiptRefs());
     List<JsonObject> updatedHistory = null;
-    boolean hasTools = req.tools() != null && req.tools().size() > 0;
 
     if (req.vault() != null
         && req.profile() != null
@@ -536,6 +735,7 @@ public final class ModelContext {
         }
         finalMessages = rebuilt.messages();
         finalRefs = checkpointRefs.isEmpty() ? rebuilt.pendingReceiptRefs() : checkpointRefs;
+        if (updatedHistory != null) historyUpdate = updatedHistory;
       }
     }
 
@@ -563,7 +763,7 @@ public final class ModelContext {
             legacyNative,
             false);
 
-    if (streaming && req.profile() != null) {
+    if (streaming && req.profile() != null && req.profile().deepSeekChat()) {
       wireBody = ProviderStream.request(req.profile().protocol(), wireBody);
     }
 
@@ -589,7 +789,26 @@ public final class ModelContext {
         finalEst,
         "",
         List.copyOf(finalRefs),
-        updatedHistory);
+        historyUpdate);
+  }
+
+  private static StableRequest withConversation(
+      StableRequest r, List<JsonObject> conversation) {    return new StableRequest(
+        r.fixedSystem(),
+        r.taskInitialFacts(),
+        conversation,
+        r.latestScene(),
+        r.tools(),
+        r.maxOutputTokens(),
+        r.softBudgetChars(),
+        r.hardBudgetChars(),
+        r.vault(),
+        r.profile(),
+        r.sessionId(),
+        r.goalSummary(),
+        r.ledger(),
+        r.worldScope(),
+        r.declaredPlanAdvisory());
   }
 
   public static StableResult buildStable(StableRequest req) {
@@ -820,14 +1039,7 @@ public final class ModelContext {
   }
 
   private static boolean completeGroup(List<JsonObject> messages, int start, int end) {
-    var expected = new HashSet<String>();
-    var actual = new HashSet<String>();
-    var assistant = messages.get(start);
-    if (assistant.has("tool_calls"))
-      for (var call : assistant.getAsJsonArray("tool_calls"))
-        expected.add(str(call.getAsJsonObject(), "id"));
-    for (int i = start + 1; i < end; i++) actual.add(str(messages.get(i), "tool_call_id"));
-    return expected.equals(actual);
+    return ToolCallPairing.completeGroup(messages, start, end);
   }
 
   private static int size(List<JsonObject> values) {

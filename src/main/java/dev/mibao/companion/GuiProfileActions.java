@@ -47,22 +47,15 @@ public final class GuiProfileActions {
   }
 
   private static boolean dispatchNativeButtonClick(Screen screen, int gx, int gy, int button, boolean shift) {
+    var modifiers = shift ? Set.of(GLFW.GLFW_KEY_LEFT_SHIFT) : Set.<Integer>of();
     boolean handled;
-    if (shift) {
-      VirtualInput.scrollInput = true;
-      VirtualInput.begin(Set.of(GLFW.GLFW_KEY_LEFT_SHIFT));
-    }
-    try {
-      AgentPointer.beginProbe(gx, gy);
+    try (var scope = VirtualInput.modifierScope(screen, modifiers)) {
       handled = screen.mouseClicked(gx, gy, button);
-      screen.mouseReleased(gx, gy, button);
-    } finally {
-      AgentPointer.endProbe();
-      if (shift) {
-        VirtualInput.clear();
-        VirtualInput.scrollInput = false;
+    }
+    if (Minecraft.getInstance().screen == screen) {
+      try (var scope = VirtualInput.modifierScope(screen, modifiers)) {
+        screen.mouseReleased(gx, gy, button);
       }
-      GuiContext.invalidate();
     }
     return handled;
   }

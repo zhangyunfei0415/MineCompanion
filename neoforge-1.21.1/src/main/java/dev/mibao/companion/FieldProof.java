@@ -30,5 +30,25 @@ final class FieldProof {
     return confirmed;
   }
 
+  static Map<String, Integer> caughtDirect(
+      Map<String, Integer> before,
+      Map<String, Integer> after,
+      Map<String, Integer> pickedUp,
+      boolean allowDirectInventory,
+      String excludedRodItemId) {
+    Map<String, Integer> confirmed = new LinkedHashMap<>(caught(before, after, pickedUp));
+    if (!allowDirectInventory || after == null) return confirmed;
+    after.forEach(
+        (key, countAfter) -> {
+          if (VoidFishingCompat.isSameItemKey(key, excludedRodItemId)) return;
+          int countBefore = before == null ? 0 : before.getOrDefault(key, 0);
+          int delta = countAfter - countBefore;
+          if (delta > 0) {
+            confirmed.merge(key, delta, Math::max);
+          }
+        });
+    return confirmed;
+  }
+
   private FieldProof() {}
 }

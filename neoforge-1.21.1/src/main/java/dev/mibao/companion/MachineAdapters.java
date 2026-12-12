@@ -9,8 +9,16 @@ public final class MachineAdapters {
     var out = new JsonObject();
     var entries = new JsonArray();
     var errors = new JsonArray();
+    String cleanQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
     for (String family : List.of("ae2", "refinedstorage")) {
-      if (!query.isBlank() && !query.contains(family) && !family.contains(query)) continue;
+      boolean aliasMatch =
+          ("ae2".equals(family) && (cleanQuery.contains("应用能源") || cleanQuery.contains("ae")))
+              || ("refinedstorage".equals(family)
+                  && (cleanQuery.contains("精致存储") || cleanQuery.contains("rs")));
+      if (!cleanQuery.isBlank()
+          && !aliasMatch
+          && !cleanQuery.contains(family)
+          && !family.contains(cleanQuery)) continue;
       var row = new JsonObject();
       row.addProperty("id", family + "_terminal");
       row.addProperty("kind", "builtin_client_adapter");

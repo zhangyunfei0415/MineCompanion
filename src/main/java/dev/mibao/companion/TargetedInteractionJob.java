@@ -19,9 +19,10 @@ public final class TargetedInteractionJob extends Actions.Job {
   private final Navigator nav = new Navigator();
   private final AimGate aim = new AimGate();
   private final SneakHold sneakHold = new SneakHold();
+  private boolean navigationStopped;
   private InventoryMove prepare;
   private InteractionOutcome outcome;
-  private int stage, delay, sneakWarmup, rotSettleTicks, velocitySettleTicks;
+  private int stage, delay, rotSettleTicks, velocitySettleTicks;
   private boolean hadBlockItem, targetHadBlockEntity;
 
   private static Minecraft mc() {
@@ -87,6 +88,10 @@ public final class TargetedInteractionJob extends Actions.Job {
 
   @Override
   void tick() {
+    if (stage < 2 && (LocalDialogue.editing || !Companion.inputFocusPermitted())) {
+      finish("[INPUT_BLOCKED] Interaction input not authorized");
+      return;
+    }
     Actions.status = stage == 0 ? "背包准备 · 定向交互" : stage == 1 ? "前往目标并瞄准指定面" : "界面交互 · 核对可复核证据";
     if (++ticks > 1400) {
       finish("失败：定向交互超时；已发动作不重放");
@@ -128,19 +133,23 @@ public final class TargetedInteractionJob extends Actions.Job {
       return;
     }
     if (stage == 1) {
-      int r = nav.tick();
+      int r = navigationStopped ? 1 : nav.tick();
       if (r < 0) {
         finish(navFailure());
         return;
       }
       if (r == 0) return;
+      if (!navigationStopped) {
+        nav.stop();
+        navigationStopped = true;
+      }
       if (mc().player.getDeltaMovement().horizontalDistanceSqr() > 0.0004
           && ++velocitySettleTicks < 6) {
         return;
       }
-      if (sneak) {
-        sneakHold.hold();
-        if (++sneakWarmup < 2) return;
+      if (sneak && !sneakHold.holdReady("TargetedInteractionJob")) {
+        if (sneakHold.failed()) finish("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed; no interaction sent");
+        return;
       }
       var hit =
           explicitSubHit
@@ -195,12 +204,12 @@ public final class TargetedInteractionJob extends Actions.Job {
         mc().gameMode.startDestroyBlock(pos, face);
         mc().gameMode.stopDestroyBlock();
       } else mc().gameMode.useItemOn(mc().player, hand, hit);
+      sneakHold.release();
       stage = 2;
       return;
     }
     if (stage == 2) {
-      if (sneak) sneakHold.maintain();
-      outcome.tick();
+        outcome.tick();
       if (++delay < 8) return;
       if (mc().player.containerMenu != mc().player.inventoryMenu) {
         if (MenuContext.synchronizedNow()) {

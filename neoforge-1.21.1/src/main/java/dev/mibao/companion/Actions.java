@@ -178,6 +178,19 @@ public final class Actions {
     o.addProperty("y", p.getY());
     o.addProperty("z", p.getZ());
     o.addProperty("job", status);
+    int freeSlots = 0;
+    for (int i = 0; i < p.getInventory().items.size(); i++) {
+      if (p.getInventory().items.get(i).isEmpty()) freeSlots++;
+    }
+    o.addProperty("free_inventory_slots", freeSlots);
+    if (p.fishing != null) {
+      var fishing = new JsonObject();
+      fishing.addProperty("hook_id", p.fishing.getId());
+      fishing.addProperty("void_locked", VoidFishingCompat.isHookLockedOnVoid(p.fishing));
+      Boolean biting = FishingSignal.biting(p.fishing);
+      if (biting != null) fishing.addProperty("biting", biting);
+      o.add("fishing", fishing);
+    }
     o.add("menu_summary", menuSummary());
     o.addProperty("details", "inspect_menu offset/limit; inspect_gui; observe compact=false");
     return o;

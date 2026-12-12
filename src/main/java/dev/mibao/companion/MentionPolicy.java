@@ -39,8 +39,23 @@ public final class MentionPolicy {
   }
 
   public enum IdentityTrust {
+    SIGNED_PLAYER_CHAT,
+    SESSION_PLAYER_CHAT,
     VERIFIED_PLAYER_CHAT,
     UNVERIFIED_SYSTEM_CHAT
+  }
+
+  public static IdentityTrust playerChatTrust(boolean hasOnlineProfile, boolean hasCryptographicSignature) {
+    if (!hasOnlineProfile) return IdentityTrust.UNVERIFIED_SYSTEM_CHAT;
+    return hasCryptographicSignature
+        ? IdentityTrust.SIGNED_PLAYER_CHAT
+        : IdentityTrust.SESSION_PLAYER_CHAT;
+  }
+
+  public static boolean isVerifiedPlayerTrust(IdentityTrust trust) {
+    return trust == IdentityTrust.SIGNED_PLAYER_CHAT
+        || trust == IdentityTrust.SESSION_PLAYER_CHAT
+        || trust == IdentityTrust.VERIFIED_PLAYER_CHAT;
   }
 
   public record ChatEnvelope(

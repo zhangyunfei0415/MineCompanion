@@ -10,7 +10,7 @@ python -X utf8 harness-client.py stop
 import argparse,json,time,uuid,urllib.request,urllib.error,urllib.parse,sys,os,subprocess,socket
 from pathlib import Path
 
-DEFAULT=Path(os.environ.get('APPDATA', str(Path.home())))/'.minecraft'/'config'/'logistics-companion'/'harness-connection.json'
+DEFAULT=Path(r'D:\123\.minecraft\versions\All the Mods 9 - To the Sky - atm9sky\config\logistics-companion\harness-connection.json')
 NATIVE_TOOLS=frozenset(('status','connect','heartbeat','events','reply','task','record','receipt','action','screenshot','release','stop','capabilities','game_tools'))
 MAX_KEEPALIVE_SECONDS=30*24*3600
 DEFAULT_BACKOFF_BASE=1.0

@@ -20,11 +20,12 @@ class SoundPolicyTest {
         SoundPolicy.Tier.WARN,
         SoundPolicy.classify(
             "minecraft:entity.skeleton.shoot", "HOSTILE", 8.0, false, List.of(), List.of(), List.of()));
-    // Must never promote ordinary skeleton footsteps/ambient to WARN
+    // Nearby ambience is an alert, and does not count as an attack cue.
     assertEquals(
-        SoundPolicy.Tier.IGNORE,
+        SoundPolicy.Tier.WARN,
         SoundPolicy.classify(
             "minecraft:entity.skeleton.ambient", "HOSTILE", 6.0, false, List.of(), List.of(), List.of()));
+    assertFalse(SoundPolicy.isAttackCue("minecraft:entity.skeleton.ambient"));
     assertEquals(
         SoundPolicy.Tier.INFO,
         SoundPolicy.classify(

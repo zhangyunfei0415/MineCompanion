@@ -77,9 +77,8 @@ public final class LoopGuard {
         return new GuardDecision(
             Action.REUSE_OR_WAIT,
             "UNCHANGED_OBSERVE_LIMIT",
-            "现场自上次观察起没有实质变化（同一 domain_fingerprint），本次观察已用缓存的现场代替，"
-                + "本次不计入推理轮；不要再重复 observe_compact，直接推进当前步骤，"
-                + "或进入有界等待（wait_events）后再看",
+            "现场自上次观察起没有实质变化（同一 domain_fingerprint）；不要再重复 observe_compact，"
+                + "本次没有带来新证据，请直接推进当前步骤，或进入有界等待（wait_events）后再看",
             null);
       }
       return new GuardDecision(Action.ALLOW, "", "", null);

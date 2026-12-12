@@ -44,7 +44,7 @@ def legacyCore = '''
     SkillSteps SmeltBalance SmeltFuelPlan SoundPolicy SseReader StablePromptLayout StanceGeometry
     StatusFeed StepEvidence StowLadder SupplyWait SurvivalPolicy TargetRecovery TargetScore TaskActions
     TaskCancelPolicy TaskCard TaskIdentity TeardownReachPlanner TerraformPlanner TerraformSpec
-    TestCommandPolicy ToolCallGate ToolContractValidator ToolDispatchPipeline ToolMenu ToolResultLedger
+    TestCommandPolicy ToolCallGate ToolCallPairing ToolContractValidator ToolDispatchPipeline ToolMenu ToolResultLedger
     ToolResultSummary ToolSchemas TooltipCapture TransferProof UiProfile UiSignature UsageStats
     VersionRange ViewReject VirtualKeyState VisionPolicy VolatileTagPolicy WatchPowerState
     WhitelistPolicy WorkPlan WorkSlotPolicy WorldMemory WorldScope

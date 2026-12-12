@@ -45,7 +45,7 @@ class WholeBatchGateTest {
     int end = source.indexOf("\n        for (JsonElement c : arr) calls.add(", block);
     assertTrue(end > block, "the queueing loop is gone");
     String branch = source.substring(block, end);
-    assertTrue(branch.contains("history.add(m)"), "every call needs its receipt");
+    assertTrue(branch.contains("ToolCallPairing.answerBatch("), "every call needs its receipt");
     assertTrue(branch.contains("return;"), "a refused batch must not dispatch");
     assertFalse(branch.contains("calls.add("), "no call may be queued after a refusal");
   }

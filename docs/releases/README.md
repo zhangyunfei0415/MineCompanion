@@ -1,5 +1,7 @@
 # 发布说明归档
 
+- [0.9.2 · Forge / NeoForge](RELEASE-0.9.2.md)
+
 安装包见 [GitHub Releases](https://github.com/zhangyunfei0415/MineCompanion/releases)。各版本的改动和分工见 [版本与贡献记录](../../VERSION-HISTORY.md)。
 
 | 版本 | 说明 |

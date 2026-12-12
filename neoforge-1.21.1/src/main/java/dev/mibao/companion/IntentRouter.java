@@ -31,6 +31,12 @@ public final class IntentRouter {
   /** Every routable intent, most specific first. */
   public static final List<Intent> INTENTS =
       List.of(
+          // Before "deliver": a mining commission contains 委托 but is not a delivery order, and
+          // routing it to run_order contradicted ToolMenu's own gathering route for the same text.
+          new Intent(
+              "mining_order",
+              "plan_mining",
+              List.of("采矿委托", "挖矿委托", "矿石委托", "mining commission")),
           new Intent(
               "mining_expedition",
               "mine_expedition",
@@ -44,7 +50,15 @@ public final class IntentRouter {
           new Intent(
               "deliver",
               "run_order",
-              List.of("交付", "送达", "搬运", "运过去", "送到", "给主人", "委托", "deliver", "bring")),
+              List.of("交付", "送达", "搬运", "运过去", "送到", "给主人", "运输委托", "deliver", "bring")),
+          new Intent(
+              "ae_craft",
+              "ae_craft_plan",
+              List.of("ae下单", "自动合成", "请求合成", "ae craft", "autocraft")),
+          new Intent(
+              "blueprint",
+              "blueprint_build",
+              List.of("蓝图建造", "按蓝图", "照蓝图", "litematic", "schematic", "blueprint")),
           new Intent("craft", "craft_item", List.of("合成", "制作", "craft", "make")),
           new Intent("smelt", "smelt_item", List.of("烧制", "烧炼", "冶炼", "熔炼", "smelt", "furnace")),
           new Intent(
@@ -53,7 +67,10 @@ public final class IntentRouter {
           new Intent("chop", "chop_wood", List.of("砍树", "伐木", "砍木头", "chop", "lumber")),
           new Intent(
               "collect", "collect_items", List.of("捡东西", "收集掉落", "拾取", "捡起", "collect", "pick up")),
+          new Intent("fish", "fish", List.of("钓鱼", "鱼竿", "fishing", "fish")),
           new Intent("hunt", "hunt_mobs", List.of("打怪", "击杀", "狩猎", "清怪", "hunt", "kill")),
+          new Intent(
+              "quest", "quest_book_state", List.of("任务书", "ftb任务", "任务进度", "quest book", "ftbquests")),
           new Intent("status", "task_status", List.of("进度", "怎么样了", "到哪一步", "status", "progress")),
           new Intent("report", "task_result", List.of("结果", "回执", "账本", "result", "receipt")));
 

@@ -531,6 +531,7 @@ public final class GuiProfileActions {
     private UiProfile.ControlDef ctrl;
     private int gx, gy;
     private long menuRevBefore, dataRevBefore;
+    private Map<Integer, Integer> dataBefore;
     private boolean handled;
     private int waitTicks;
 
@@ -558,6 +559,7 @@ public final class GuiProfileActions {
         this.expectedScreen = ac;
         this.menuRevBefore = MenuContext.revision();
         this.dataRevBefore = MenuContext.dataRevision();
+        this.dataBefore = MenuContext.dataSnapshot();
 
         if (ctrl.kind().equals("widget_label")) {
           List<AbstractWidget> matches = GuiContext.findActiveWidgetsByLabel(ctrl.label());
@@ -703,7 +705,16 @@ public final class GuiProfileActions {
                     + "；可能坐标偏移或界面改版，请重新 inspect_gui 校准 UiProfile。");
         return;
       }
-      finish("成功：已触发控件 " + controlName + evidence + "；最终生产结果仍须观察核验。");
+      finish(
+          triggerDispatchedResult(
+                  controlName,
+                  handled,
+                  screenChanged,
+                  menuUpdated,
+                  dataChanged,
+                  dataBefore,
+                  MenuContext.dataSnapshot())
+              .toString());
     }
 
     @Override
@@ -712,6 +723,28 @@ public final class GuiProfileActions {
       TooltipCapture.reset();
       return "部分完成：控件触发操作已中断，界面保留现场，请重新观察。";
     }
+  }
+
+  static JsonObject triggerDispatchedResult(
+      String controlName,
+      boolean handled,
+      boolean screenChanged,
+      boolean menuUpdated,
+      boolean dataChanged,
+      Map<Integer, Integer> dataBefore,
+      Map<Integer, Integer> dataAfter) {
+    JsonObject out = new JsonObject();
+    out.addProperty("status", "dispatched");
+    out.addProperty("control", controlName == null ? "" : controlName);
+    out.addProperty("handled", handled);
+    out.addProperty("business_success", false);
+    out.addProperty("screen_changed", screenChanged);
+    out.addProperty("menu_updated", menuUpdated);
+    out.addProperty("data_slots_changed", dataChanged);
+    out.add("data_delta", buildDeltaJson(dataBefore, dataAfter));
+    out.addProperty(
+        "note", "控件点击已派发并观察到界面/数据变化（可能含机器自身运行进度），尚未核验业务目标状态；请 inspect_gui / inspect_tooltip 核对，未重放。");
+    return out;
   }
 
   private static final class WaitOutputJob extends Actions.Job {

@@ -19,12 +19,23 @@ class PreDispatchGateTest {
     boolean enabled = true;
     boolean recovering = false;
     boolean askApproved = false;
+    boolean focused = true, threat;
     Store.Config config = new Store.Config();
     CommandProfile commands = new CommandProfile();
 
     @Override
     public boolean enabled() {
       return enabled;
+    }
+
+    @Override
+    public boolean inputFocusPermitted() {
+      return focused;
+    }
+
+    @Override
+    public boolean respondingToThreat() {
+      return threat;
     }
 
     @Override
@@ -69,6 +80,19 @@ class PreDispatchGateTest {
 
   private static PreDispatchGate.Kind kind(String tool, JsonObject args, FakeEnv env) {
     return PreDispatchGate.check(tool, args, env).kind();
+  }
+
+  @Test
+  void focusAndDefenseKeepObserveAvailableButGateWorldWritesEvenWithFullControl() {
+    var env = new FakeEnv();
+    env.config.permission = "FULL";
+    env.focused = false;
+    assertEquals(PreDispatchGate.Kind.PASS, kind("observe_compact", json("{}"), env));
+    assertTrue(PreDispatchGate.check("break_block", json("{}"), env).message().contains("INPUT_FOCUS"));
+    env.focused = true;
+    env.threat = true;
+    assertEquals(PreDispatchGate.Kind.PASS, kind("task_cancel", json("{}"), env));
+    assertTrue(PreDispatchGate.check("deposit", json("{}"), env).message().contains("THREAT_ACTIVE"));
   }
 
   @Test

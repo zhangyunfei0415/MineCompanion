@@ -1,5 +1,9 @@
 # 0.9.0 · release-0.9.0-20261201-01 · 2026-12-01
 
+## 0.9.2
+
+Forge 1.20.1 与 NeoForge 1.21.1 同步 DeepSeek 协议、模型切换、批次回执和交付对账修复。DeepSeek 完成初版优化，GPT‑6.3 Astra 主审并设计发布介绍，Codex 完成修复与回移。详见 [0.9.2 发布说明](docs/releases/RELEASE-0.9.2.md)。
+
 - 正式发布版：在 `0.8.9` 基础上完成多配置档管理（`ModelProfileStore` 主模型/判断层切换与 origin 隔离凭据）、跨驱动持久工作账本与真实交付结案（`CompanionJournal` / `CommunityTasks` / MCP `work_journal` & `claim_work`）、主模型优先 7 意图 `@` 语义裁决与 90s–1h 可配免 `@` 续话（`MentionTriageService` / `MentionDialogueTracker`）、本机 `127.0.0.1` 回环主动唤醒合并（`HarnessWakeupService` / `harness-wake-bridge.py`）、创造/生存 `/fly`/模组飞行 3D 跟随（`FollowPolicy` / `FollowControl`）、统一「角色与人设」工坊（4 套模板、`DeskMultiLineBox` 多行编辑、共享 `@` 别名与 `SESSION_DRAFTS` 白名单暂存），以及账本第 7 栏 `记忆与对话`（`WorkbenchMemoryView` + `ConversationBook.readTolerant` 凭据脱敏查看）。
 - 见 [0.9.0 正式版发布说明](docs/releases/RELEASE-0.9.0-20261201.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
 

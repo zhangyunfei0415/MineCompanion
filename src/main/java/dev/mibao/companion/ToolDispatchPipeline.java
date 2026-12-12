@@ -111,25 +111,17 @@ public final class ToolDispatchPipeline {
 
   public synchronized boolean onReceiptQueried(
       String refOrId, ToolResultLedger.Receipt receipt) {
+    if (receipt == null || !receipt.verifiedMutated() || receipt.actual() == null
+        || receipt.actual() <= 0) return false;
     String cleanRef = refOrId == null ? "" : refOrId.trim();
-    String recRef = receipt == null || receipt.ref() == null ? "" : receipt.ref().trim();
-    String recCallId = receipt == null || receipt.callId() == null ? "" : receipt.callId().trim();
+    String recRef = receipt.ref() == null ? "" : receipt.ref().trim();
+    String recCallId = receipt.callId() == null ? "" : receipt.callId().trim();
     boolean matched = false;
     for (UnresolvedWriteRecord rec : unresolvedWrites.values()) {
-      boolean byRef =
-          !rec.receiptRef.isBlank()
-              && (rec.receiptRef.equals(cleanRef)
-                  || (!recRef.isBlank() && rec.receiptRef.equals(recRef)));
-      boolean byCallId =
-          (!recCallId.isBlank()
-                  && (recCallId.equals(rec.firstCallId)
-                      || recCallId.equals(rec.lastSettledCallId)))
-              || (!cleanRef.isBlank()
-                  && (cleanRef.equals(rec.firstCallId)
-                      || cleanRef.equals(rec.lastSettledCallId)));
-      boolean partialVerified =
-          "partial".equals(rec.status) && (receipt == null || receipt.verifiedMutated());
-      if ((byRef || byCallId) && partialVerified) {
+      boolean latest = !rec.lastSettledCallId.isBlank() && rec.lastSettledCallId.equals(recCallId);
+      boolean sameReference = rec.receiptRef.isBlank() || rec.receiptRef.equals(recRef);
+      if ("partial".equals(rec.status) && latest && sameReference
+          && (cleanRef.equals(recRef) || cleanRef.equals(recCallId))) {
         rec.reconciled = true;
         matched = true;
       }
@@ -325,8 +317,9 @@ public final class ToolDispatchPipeline {
       }
 
       if (unresolvedWrites.size() >= 256 && !unresolvedWrites.containsKey(writeKey)) {
-        String oldest = unresolvedWrites.keySet().iterator().next();
-        unresolvedWrites.remove(oldest);
+        String blocked = "失败：[UNRESOLVED_WRITE_CAPACITY] 未决写入达到上限，请先核对原回执";
+        gate.onSettled(cleanCallId, currentEpoch, blocked, "");
+        return new DispatchOutcome(false, blocked, false, "UNRESOLVED_WRITE_CAPACITY");
       }
       long plannedTarget =
           safeArgs.has("count") && safeArgs.get("count").isJsonPrimitive()
@@ -417,13 +410,12 @@ public final class ToolDispatchPipeline {
           !explicitUnverified && ToolResultLedger.isVerifiedMutated(true, outcome, parsed, m.actual());
       boolean failed = Rules.actionFailed(result) || explicitUnverified;
       if (receiptRef != null && !receiptRef.isBlank()) prev.receiptRef = receiptRef;
-      if (!failed && (m.missing() == null || m.missing() <= 0)) {
+      if (!failed && verifiedMutation && (m.missing() == null || m.missing() <= 0)) {
         if (m.actual() != null && m.actual() > 0 && verifiedMutation) {
           prev.deliveredCount += m.actual();
         }
         if (prev.targetCount <= 0
-            || prev.deliveredCount >= prev.targetCount
-            || m.actual() == null) {
+            || prev.deliveredCount >= prev.targetCount) {
           // Fully verified completion clears the unresolved write guard for this target.
           unresolvedWrites.remove(writeKey);
         } else {

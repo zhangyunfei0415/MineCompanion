@@ -7,10 +7,9 @@ var JumpInsnNode = Java.type('org.objectweb.asm.tree.JumpInsnNode');
 var InsnNode = Java.type('org.objectweb.asm.tree.InsnNode');
 var LabelNode = Java.type('org.objectweb.asm.tree.LabelNode');
 
-function injectInput(method, kind) {
+function injectInput(method) {
     var code = new InsnList();
     var original = new LabelNode();
-    if (kind === 'keys') {
         code.add(new VarInsnNode(Opcodes.LLOAD, 0));
         code.add(new VarInsnNode(Opcodes.ILOAD, 2));
         code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, 'dev/mibao/companion/VirtualInput', 'keyState', '(JI)I', false));
@@ -19,13 +18,6 @@ function injectInput(method, kind) {
         code.add(new InsnNode(Opcodes.IRETURN));
         code.add(original);
         code.add(new InsnNode(Opcodes.POP));
-    } else {
-        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, 'dev/mibao/companion/VirtualInput', 'focused', '()Z', false));
-        code.add(new JumpInsnNode(Opcodes.IFEQ, original));
-        code.add(new InsnNode(Opcodes.ICONST_1));
-        code.add(new InsnNode(Opcodes.IRETURN));
-        code.add(original);
-    }
     method.instructions.insert(code);
     method.maxStack += 5;
     return method;
@@ -38,7 +30,7 @@ function injectGate(method, kind) {
         code.add(new VarInsnNode(Opcodes.LLOAD, 1));
         code.add(new VarInsnNode(Opcodes.ILOAD, 3));code.add(new VarInsnNode(Opcodes.ILOAD, 4));
         if(kind === 'key'){code.add(new VarInsnNode(Opcodes.ILOAD, 5));code.add(new VarInsnNode(Opcodes.ILOAD, 6));}
-        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, 'dev/mibao/companion/WatchMode', kind==='key'?'key':'character', kind==='key'?'(JIIII)Z':'(JII)Z', false));
+        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, 'dev/mibao/companion/WatchMode', kind==='key'?'physicalKey':'character', kind==='key'?'(JIIII)Z':'(JII)Z', false));
     }
     code.add(new JumpInsnNode(Opcodes.IFEQ,original));code.add(new InsnNode(Opcodes.RETURN));code.add(original);method.instructions.insert(code);method.maxStack+=8;return method;
 }
@@ -104,11 +96,7 @@ function initializeCoreMod() {
         'companion_watch_mouse': {target:{type:'METHOD',class:'net.minecraft.client.MouseHandler',methodName:ASMAPI.mapMethod('m_91523_'),methodDesc:'()V'},transformer:function(method){return injectGate(method,'mouse');}},
         'companion_game_keys': {
             target: {type:'METHOD', class:'com.mojang.blaze3d.platform.InputConstants', methodName:ASMAPI.mapMethod('m_84830_'), methodDesc:'(JI)Z'},
-            transformer: function(method) { return injectInput(method, 'keys'); }
-        },
-        'companion_background_lease': {
-            target: {type:'METHOD', class:'net.minecraft.client.Minecraft', methodName:ASMAPI.mapMethod('m_91302_'), methodDesc:'()Z'},
-            transformer: function(method) { return injectInput(method, 'focus'); }
+            transformer: injectInput
         }
     };
 }

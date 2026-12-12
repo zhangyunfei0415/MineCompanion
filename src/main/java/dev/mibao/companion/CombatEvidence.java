@@ -57,7 +57,8 @@ public final class CombatEvidence {
     var mc = Minecraft.getInstance();
     var injured = mc.level.getEntity(packet.entityId());
     if (injured != null) put(hurts, injured.getUUID());
-    Entity source = packet.getSource(mc.level).getEntity();
+    var damage = packet.getSource(mc.level);
+    Entity source = damage.getEntity();
     UUID followTarget = FollowControl.currentTargetUuid();
     if (injured != null
         && followTarget != null
@@ -67,6 +68,7 @@ public final class CombatEvidence {
     }
     if (packet.entityId() != mc.player.getId()) return;
     if (source instanceof Monster) put(attackers, source.getUUID());
+    SoundReflex.damage(source, damage.getDirectEntity());
   }
 
   public static void event(ClientboundEntityEventPacket packet) {
@@ -107,7 +109,8 @@ public final class CombatEvidence {
     defenseDestination = null;
     if (shielding) {
       var mc = Minecraft.getInstance();
-      if (mc.player != null && mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
+      if (mc.player != null && mc.gameMode != null && mc.player.isUsingItem())
+        mc.gameMode.releaseUsingItem(mc.player);
       PlayerControls.release();
     }
     shielding = false;
@@ -126,6 +129,7 @@ public final class CombatEvidence {
     var mc = Minecraft.getInstance();
     long now = System.nanoTime();
     if (!Store.config.selfDefense
+        || !"COUNTER".equals(Store.config.damageResponse)
         || !Agent.enabled
         || Agent.paused
         || (Actions.job instanceof HuntJob || Actions.job instanceof RangedHuntJob)

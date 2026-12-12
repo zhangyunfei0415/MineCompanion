@@ -12,6 +12,14 @@ public final class PermissionPolicy {
         : "[PERMISSION_REQUIRED] 探索工具仅允许只走不拆；矿洞破障由采矿作业和导航权限决定";
   }
 
+  /**
+   * Single focus rule for every virtual-input emitter: the game window must be active unless the
+   * player explicitly enabled background input. Evaluated continuously, not only on focus change.
+   */
+  public static boolean inputFocusPermitted(boolean backgroundInput, boolean windowActive) {
+    return backgroundInput || windowActive;
+  }
+
   public static String denial(String tool, Grants g) {
     if ("FULL".equals(g.mode()) || !"LIMITED".equals(g.mode())) return "";
     if ((tool.equals("drop_inventory") || tool.equals("handoff_to_owner")) && !g.drop())
@@ -23,6 +31,9 @@ public final class PermissionPolicy {
                 "transport",
                 "restock",
                 "open_container",
+                "open_nearby_storage",
+                "close_storage",
+                "chest_receipt",
                 "brew_batch",
                 "enchant_item",
                 "anvil_item",

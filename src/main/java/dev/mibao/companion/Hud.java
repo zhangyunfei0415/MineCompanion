@@ -74,7 +74,17 @@ public final class Hud {
     return v;
   }
 
+  private static OverlayLayout.Rect compactToggle;
+
+  static boolean clickCompactToggle(double x, double y) {
+    return compactToggle != null
+        && GuiGeometry.inside(x, y, compactToggle.x(), compactToggle.y(),
+            compactToggle.width(), compactToggle.height());
+  }
+
   public static void render(GuiGraphics g, int width, int height) {
+    compactToggle = null;
+    ProcessHud.clearHitArea();
     var mc = Minecraft.getInstance();
     if (mc.player == null || mc.options.hideGui || !Store.config.hud || Panel.managing(mc.screen))
       return;
@@ -82,12 +92,22 @@ public final class Hud {
     var v = peer != null ? peer : localView();
     boolean linked = peer != null;
     boolean stale = linked && System.currentTimeMillis() - v.updated >= 7000;
-    int w = OverlayLayout.sidebarWidth(width, Store.config.hudWidth),
-        x = Store.config.hudLeft ? 8 : width - w - 8;
+    var placement = HudPlacement.current();
+    int w = placement.contentWidth(width), x = 0, y = 0;
     int limit = layout(width, height).hudBottom();
-    int y = Math.min(Store.config.hudY, Math.max(8, limit - 80));
+    int budget = placement.heightBudget(limit);
+    if (budget < 62 || w < 75) return;
     if (Store.config.processDetailed && !linked) {
-      ProcessHud.render(g, x, y, w, limit, v);
+      int h = Math.min(235, budget);
+      var rect = placement.bounds(width, limit, h);
+      g.pose().pushPose();
+      g.pose().translate(rect.x(), rect.y(), 0);
+      g.pose().scale(placement.scale(), placement.scale(), 1);
+      try {
+        ProcessHud.render(g, 0, 0, w, h, v, rect.x(), rect.y(), placement.scale());
+      } finally {
+        g.pose().popPose();
+      }
       return;
     }
     UiTheme t = UiTheme.current();
@@ -104,9 +124,11 @@ public final class Hud {
     }
     // Live control mode and the real planner connection come first.
     if (!linked) lines.add(new Text(controlLine(), fg));
-    if (Store.config.hudAlerts && SoundReflex.active()) {
+    if (!linked && Store.config.hudAlerts && (SoundReflex.active() || SoundReflex.alerting())) {
       var sr = SoundReflex.observe();
-      wrap(lines, "避险 · " + sr.get("detail").getAsString(), w - 20, t.danger(), 2);
+      String alert = SoundReflex.active() ? sr.get("detail").getAsString()
+          : sr.get("sound").getAsString() + " · " + sr.get("bearing").getAsString();
+      wrap(lines, "警报 · " + alert, w - 20, t.danger(), 2);
     }
     if (!linked && Store.config.hudAlerts) {
       var env = EnvironmentWatch.observe();
@@ -219,9 +241,15 @@ public final class Hud {
       }
     }
     int header = card == null ? 34 : 40;
-    int maxLines = Math.max(1, (limit - y - header - 20) / 11);
+    int maxLines = Math.max(1, (budget - header - 20) / 11);
     boolean clipped = lines.size() > maxLines;
     int shown = Math.min(lines.size(), maxLines), h = header + 10 + shown * 11;
+    var rect = placement.bounds(width, limit, h);
+    compactToggle = new OverlayLayout.Rect(rect.x(),
+        rect.y() + Math.round(18 * placement.scale()), rect.width(), Math.round(14 * placement.scale()));
+    g.pose().pushPose();
+    g.pose().translate(rect.x(), rect.y(), 0);
+    g.pose().scale(placement.scale(), placement.scale(), 1);
     g.fill(x + 2, y + 3, x + w + 2, y + h + 3, 0x36000000);
     UiDraw.fillRounded(g, x, y, w, h, bg, t.border());
     UiDraw.fillHGradient(g, x + 1, y, w - 2, 2, accent, t.accentAlt());
@@ -261,6 +289,7 @@ public final class Hud {
         y + h - 10,
         muted,
         false);
+    g.pose().popPose();
   }
 
   private static long linkCheckedAt;

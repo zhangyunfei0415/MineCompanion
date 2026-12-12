@@ -233,14 +233,14 @@ public final class SoundReflex {
     Navigator.release();
     MiningExpedition.cancelActive();
     PlayerControls.release();
-    if (preserveProgress && Actions.job != null) {
+    if (Actions.job != null) {
       var job = Actions.job;
-      String progress = job.interrupted();
+      String progress = preserveProgress ? job.interrupted() : "";
       interruptedProgress = progress;
-      job.finish(progress.isBlank() ? "部分完成：" + reason : "部分完成：" + reason + " " + progress);
+      job.finish(progress.isBlank() ? "结果未核实：[INTERRUPTED] " + reason
+          : "部分完成：" + reason + " " + progress);
     }
     Agent.clearContinuationTasksForSafety();
-    if (Actions.job != null) Actions.job.finish(reason);
   }
 
   public static boolean tick() {

@@ -1,5 +1,9 @@
 # MineCompanion 版本与贡献记录
 
+## 0.9.2 · Forge 与 NeoForge
+
+Forge 1.20.1 与 NeoForge 1.21.1 同步 DeepSeek 协议、模型切换、批次回执和交付对账修复。DeepSeek 完成初版优化，GPT‑6.3 Astra 主审并设计发布介绍，Codex 完成修复与回移。详见 [0.9.2 发布说明](docs/releases/RELEASE-0.9.2.md)。
+
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
 
 ## 0.9.1rc3 · 2026-12-04

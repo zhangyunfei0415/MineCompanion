@@ -192,6 +192,7 @@ public final class Companion {
   @SubscribeEvent
   public void tick(ClientTickEvent.Post e) {
     PlayerControls.completedVanillaTick();
+    WatchMode.reconcilePhysicalKeys();
     Minecraft mc = Minecraft.getInstance();
     while (PANEL.consumeClick()) mc.setScreen(new WorkbenchScreen());
     while (QUICK_START.consumeClick()) WatchMode.startWatching();
