@@ -446,13 +446,6 @@ interface FixedStanceOp {
             return Status.VERIFIED;
           }
         }
-        if (waitTicks >= 10
-            && server != null
-            && server.canBeReplaced()
-            && live.canBeReplaced()
-            && (creative || PlayerEvidence.total(PlayerEvidence.actual(fingerprint)) == beforeCount)) {
-          return needStance("PLACE_REJECTED_SERVER", "服务器退回空位且未消耗物品，尝试换位重试");
-        }
         if (waitTicks > 100) {
           reason = "PLACE_UNCONFIRMED";
           detailMsg = "放置超时未获服务器同步：" + target.toShortString();
@@ -634,13 +627,10 @@ interface FixedStanceOp {
             new ServerboundMovePlayerPacket.Rot(
                 player.getYRot(), player.getXRot(), player.onGround()));
       }
-      InteractionResult ir = mc().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, liveHit);
-      if (!ir.consumesAction()) {
-        return needStance("PLACE_REJECTED_CLIENT", "客户端未接受放置(" + ir + ")，尝试换位");
-      }
-      player.swing(InteractionHand.MAIN_HAND);
       sent = true;
       waitTicks = 0;
+      if (mc().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, liveHit).consumesAction())
+        player.swing(InteractionHand.MAIN_HAND);
       return Status.RUNNING;
     }
 
@@ -743,10 +733,7 @@ interface FixedStanceOp {
                 boolean bagOk = creative || countItem(Items.BUCKET) > beforeBucketCount;
                 yield waterOk && bagOk;
               }
-              case REFILL_BUCKET ->
-                  creative
-                      ? true
-                      : countItem(Items.WATER_BUCKET) > beforeItemCount;
+              case REFILL_BUCKET -> countItem(Items.WATER_BUCKET) > beforeItemCount;
               case HOE -> {
                 BlockState server = PlayerEvidence.block(target);
                 yield level.getBlockState(target).is(Blocks.FARMLAND)
@@ -907,6 +894,14 @@ interface FixedStanceOp {
         return Status.RUNNING;
       }
 
+      if (kind == Kind.PLACE_WATER || kind == Kind.REFILL_BUCKET) {
+        boolean refill = kind == Kind.REFILL_BUCKET;
+        var live = Reach.bucketRay(aimPoint, refill);
+        if (live == null || (refill ? !live.getBlockPos().equals(target)
+            : live.getDirection() != Direction.UP || !Reach.filledBucketDestination(live, true).equals(target)))
+          return needStance("BUCKET_RAY_MISMATCH", "发送前原版桶射线已偏离目标");
+      }
+
       beforeItemCount =
           kind == Kind.REFILL_BUCKET
               ? countItem(Items.WATER_BUCKET)
@@ -920,16 +915,13 @@ interface FixedStanceOp {
             new ServerboundMovePlayerPacket.Rot(
                 player.getYRot(), player.getXRot(), player.onGround()));
       }
+      sent = true;
+      waitTicks = 0;
       InteractionResult ir =
           beforeHeld.getItem() instanceof BucketItem
               ? mc().gameMode.useItem(player, InteractionHand.MAIN_HAND)
               : mc().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, useHit);
-      if (!ir.consumesAction()) {
-        return needStance("USE_REJECTED_CLIENT", "使用物品未生效(" + ir + ")，尝试换位");
-      }
-      player.swing(InteractionHand.MAIN_HAND);
-      sent = true;
-      waitTicks = 0;
+      if (ir.consumesAction()) player.swing(InteractionHand.MAIN_HAND);
       return Status.RUNNING;
     }
 

@@ -81,7 +81,7 @@ class BatchRefusalStopsTheRestTest {
   @Test
   void theDecisionCacheIsInvalidatedBeforeTheGateReadsAnything() throws Exception {
     String agent = source("Agent.java");
-    int execute = agent.indexOf("static void execute(\n      String tool, JsonObject args,");
+    int execute = agent.indexOf("private static void executeBound(String tool, JsonObject args,");
     assertTrue(execute > 0, "the execute overload moved");
     String head = agent.substring(execute, agent.indexOf("PreDispatchGate.check(", execute));
     assertTrue(

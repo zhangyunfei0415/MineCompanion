@@ -11,7 +11,20 @@ public final class SettingsCatalog {
       String keywords,
       int page,
       int section,
-      String category) {}
+      String category,
+      String collapseKey,
+      boolean opensRecovery) {
+    public Entry(
+        String id,
+        String title,
+        String summary,
+        String keywords,
+        int page,
+        int section,
+        String category) {
+      this(id, title, summary, keywords, page, section, category, "", false);
+    }
+  }
 
   public static final List<Entry> ALL =
       List.of(
@@ -55,7 +68,9 @@ public final class SettingsCatalog {
               "判断 decision cloud local google jev openai 自动提交 配置档",
               0,
               -1,
-              "模型与配置档"),
+              "模型与配置档",
+              "model/decision",
+              false),
           new Entry(
               "api_connection",
               "独立 API 参数与密钥表单",
@@ -89,7 +104,9 @@ public final class SettingsCatalog {
               "wakeup 唤醒 bridge probe loopback mcp harness 推送 冷却",
               1,
               -1,
-              "接入与唤醒"),
+              "接入与唤醒",
+              "conn/wakeup",
+              false),
           new Entry(
               "harness_recording",
               "Harness 本地接口与观察录制",
@@ -100,9 +117,9 @@ public final class SettingsCatalog {
               "接入与唤醒"),
           new Entry(
               "harness_lease",
-              "Harness 控制租约时长",
+              "Harness 控制租约时长（连接超时与保活）",
               "预设 5分钟~24小时 / 手动停止租约，或应用自定义分钟数",
-              "租约 lease 超时 心跳 分钟",
+              "租约 lease 超时 心跳 分钟 保活",
               1,
               -1,
               "接入与唤醒"),
@@ -143,6 +160,14 @@ public final class SettingsCatalog {
               -1,
               "权限与安全"),
           new Entry(
+              "approval_preset",
+              "审批预设（请求批准 / 智能托管 / 完全托管）",
+              "只改变审批策略，保留显式细项授权；旧配置仍显示为自定义/旧版权限，不会默认扩权",
+              "approval preset 审批 预设 请求批准 智能托管 完全托管 权限",
+              3,
+              -1,
+              "权限与安全"),
+          new Entry(
               "full_game_control",
               "完全游戏控制与玩家放权预设",
               "一键应用 FULL + 自主准备 + 附近补给，或开关通用键鼠完全控制",
@@ -168,9 +193,9 @@ public final class SettingsCatalog {
               "权限与安全"),
           new Entry(
               "navigation_terrain",
-              "导航地形策略（仅绕行 / 破坏 / 搭路）",
-              "设置寻路时是否允许破坏方块或垫脚搭路，以及仅绕行保护",
-              "导航 地形 绕行 破坏 搭路 垫脚 baritone",
+              "导航地形策略（仅绕行 / 破坏开路 / 搭路）",
+              "设置寻路时是否允许破坏方块开路或垫脚搭路，以及仅绕行保护",
+              "导航 地形 绕行 开路 挖路 破坏 搭路 垫脚 baritone",
               3,
               -1,
               "权限与安全"),
@@ -192,12 +217,14 @@ public final class SettingsCatalog {
               "权限与安全"),
           new Entry(
               "world_commands",
-              "当前世界指令策略",
-              "玩家常用指令白名单、自定义单行指令、clone/summon 及坐标范围上限",
-              "指令 command 自定义 半径 方块 选择器 @a @e",
+              "当前世界指令策略与创造 NBT / 配频授权",
+              "玩家常用指令白名单、创造方块 NBT（setblock/fill）、自用物品 NBT(/give @s)、自定义指令及坐标上限",
+              "nbt 组件 配频 无线 创造 setblock fill give 指令 command 自定义 半径 方块 选择器 @a @e",
               3,
               -1,
-              "权限与安全"),
+              "权限与安全",
+              "perm/commands",
+              false),
           new Entry(
               "members_directory",
               "主人与授权成员管理",
@@ -239,7 +266,9 @@ public final class SettingsCatalog {
               "白名单 抽屉 刷石机 音效 兼容 storagedrawers left_tap whitelist policy",
               4,
               -1,
-              "输入与感知"),
+              "输入与感知",
+              "input/whitelist",
+              false),
           new Entry(
               "input_behavior",
               "开门导航、后台输入与诊断显示",
@@ -255,7 +284,9 @@ public final class SettingsCatalog {
               "快捷键 面板 急停 热键 key f4 f6 f7 f8 f9 f10 home",
               4,
               -1,
-              "输入与感知"),
+              "输入与感知",
+              "input/keys",
+              false),
           new Entry(
               "keys_whitelist",
               "LIMITED 模组按键白名单与导航后端",
@@ -281,7 +312,9 @@ public final class SettingsCatalog {
               "主题 gemini deepseek 霓虹 霓虹亮 深海 纸白 终端 原版 明暗 亮色 暗色 颜色 皮肤 theme",
               5,
               -1,
-              "外观与显示"),
+              "外观与显示",
+              "appear/themes",
+              false),
           new Entry(
               "streaming_process_hud",
               "原生流式接收与前台工作过程",
@@ -316,6 +349,16 @@ public final class SettingsCatalog {
               "外观与显示"),
 
           // Page 6: 数据与维护
+          new Entry(
+              "pending_recovery_review",
+              "待核实订单与物料（AE / 备料 / 原单核验与解锁）",
+              "查看并解除卡住的 AE2 订单、物料搬运或备料未决核实记录；支持安全暂停后本机人工确认",
+              "解锁 点不掉 核验 待核实 ae ae2 原单 订单 恢复记录 阻塞 解除 recovery",
+              6,
+              -1,
+              "数据与维护",
+              "",
+              true),
           new Entry(
               "work_journal_overview",
               "跨驱动持久化工作账本摘要",
@@ -356,20 +399,37 @@ public final class SettingsCatalog {
     String trimmed = query.trim().toLowerCase(Locale.ROOT);
     if (trimmed.isEmpty()) return List.of();
     String[] tokens = trimmed.split("\\s+");
-    var results = new ArrayList<Entry>();
-    for (var e : ALL) {
-      String haystack =
-          (e.title() + " " + e.summary() + " " + e.keywords() + " " + e.category())
-              .toLowerCase(Locale.ROOT);
+    record Ranked(Entry entry, int score, int index) {}
+    var ranked = new ArrayList<Ranked>();
+    for (int idx = 0; idx < ALL.size(); idx++) {
+      var e = ALL.get(idx);
+      String title = e.title().toLowerCase(Locale.ROOT);
+      String summary = e.summary().toLowerCase(Locale.ROOT);
+      String kw = e.keywords().toLowerCase(Locale.ROOT);
+      String cat = e.category().toLowerCase(Locale.ROOT);
+      String haystack = title + " " + summary + " " + kw + " " + cat;
       boolean allMatch = true;
+      int score = 0;
+      Set<String> kwTokens = new HashSet<>(Arrays.asList(kw.split("[\\s/()（）、·]+")));
+      Set<String> titleTokens = new HashSet<>(Arrays.asList(title.split("[\\s/()（）、·]+")));
       for (String token : tokens) {
         if (!haystack.contains(token)) {
           allMatch = false;
           break;
         }
+        if (kwTokens.contains(token)) score += 100;
+        if (titleTokens.contains(token)) score += 80;
+        if (title.contains(token)) score += 40;
+        if (kw.contains(token)) score += 25;
+        if (summary.contains(token)) score += 10;
+        if (cat.contains(token)) score += 5;
       }
-      if (allMatch) results.add(e);
+      if (allMatch) ranked.add(new Ranked(e, score, idx));
     }
-    return results;
+    ranked.sort(
+        Comparator.comparingInt(Ranked::score)
+            .reversed()
+            .thenComparingInt(Ranked::index));
+    return ranked.stream().map(Ranked::entry).toList();
   }
 }

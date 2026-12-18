@@ -49,6 +49,9 @@ public final class RecipeKnowledge {
     o.addProperty("recipe_id", r.getId().toString());
     o.addProperty("type", String.valueOf(BuiltInRegistries.RECIPE_TYPE.getKey(r.getType())));
     o.addProperty("source", "client synchronized recipe definition");
+    o.addProperty("knowledge_schema", 2);
+    o.addProperty("world_scope", Store.scope());
+    o.addProperty("recipe_generation", RecipeBridge.generation());
     o.addProperty("class", r.getClass().getName());
     o.add("output", item(r.getResultItem(mc().level.registryAccess())));
     var groups = new JsonArray();
@@ -100,6 +103,9 @@ public final class RecipeKnowledge {
             limit);
     o.addProperty(
         "source", "client recipe manager; some JEI-only recipes and custom conditions are absent");
+    o.addProperty("knowledge_schema", 2);
+    o.addProperty("world_scope", Store.scope());
+    o.addProperty("recipe_generation", RecipeBridge.generation());
     return o;
   }
 

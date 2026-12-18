@@ -20,6 +20,7 @@ final class WorkbenchSettingsViews {
       renderSearchResults(q);
       return;
     }
+    renderQuickSettingsBar(ui.theme());
     switch (page) {
       case 0 -> modelsAndProfiles();
       case 1 -> connectionAndWakeup();
@@ -31,6 +32,91 @@ final class WorkbenchSettingsViews {
     }
   }
 
+  private void renderQuickSettingsBar(UiTheme t) {
+    var recSnap =
+        RecoveryReview.inspect(Store.scope(), Store.data == null ? null : Store.data.checkpoints);
+    int recCount = recSnap.actionable().size();
+    String badge =
+        recCount > 0
+            ? "待核实 " + recCount + " 项"
+            : ("HARNESS".equals(Store.config.driver) ? "Harness" : "API");
+    int badgeColor = recCount > 0 ? t.danger() : t.accent();
+    ui.collapsibleCard(
+        "settings/quick",
+        "高频快捷操作",
+        badge,
+        badgeColor,
+        recCount > 0,
+        () -> {
+          Runnable draftCheck =
+              () -> {
+                ui.setStatus("当前页面存在未保存草稿，请先保存或取消草稿后再执行快捷切换。");
+                ui.rebuild();
+              };
+          ui.row(
+              "HARNESS".equals(Store.config.driver) ? "切回 API 模型" : "切换本地 Harness",
+              () -> {
+                if (ui.hasAnyDirtyDraft()) {
+                  draftCheck.run();
+                  return;
+                }
+                String next = "HARNESS".equals(Store.config.driver) ? "API" : "HARNESS";
+                Agent.switchDriver(next);
+                ui.setStatus("已安全移交并切换规划入口为：" + next);
+                ui.rebuild();
+              },
+              "待核实订单与物料 (" + recCount + ")",
+              () -> {
+                if (recCount > 0) {
+                  Minecraft.getInstance()
+                      .setScreen(
+                          new WorkbenchRecoveryScreen(
+                              ui, recSnap.actionable().get(0).review().operation(), true));
+                } else {
+                  Minecraft.getInstance().setScreen(new WorkbenchRecoveryScreen(ui));
+                }
+              });
+          var cmdProf = CommandSettings.profile();
+          boolean hasCreative = cmdProf.creativeBlockNbt || cmdProf.creativeItemComponents;
+          ui.row(
+              Store.config.navigationDetourOnly ? "导航：仅绕行（点此允许开路）" : "导航：可开路（点此切回仅绕行）",
+              () -> {
+                if (ui.hasAnyDirtyDraft()) {
+                  draftCheck.run();
+                  return;
+                }
+                Store.config.navigationDetourOnly = !Store.config.navigationDetourOnly;
+                if (Store.config.navigationDetourOnly) Store.config.navigationBreak = false;
+                Store.saveSettingsOnly();
+                ui.setStatus(
+                    Store.config.navigationDetourOnly
+                        ? "已开启导航仅绕行（禁止破坏方块和搭路）"
+                        : "已关闭仅绕行；仍受下方破坏/搭路开关与权限模式约束");
+                ui.rebuild();
+              },
+              hasCreative ? "一键撤销创造 NBT 授权" : "指令与创造授权",
+              () -> {
+                if (ui.hasAnyDirtyDraft()) {
+                  draftCheck.run();
+                  return;
+                }
+                if (hasCreative) {
+                  cmdProf.creativeBlockNbt = false;
+                  cmdProf.creativeItemComponents = false;
+                  Store.save();
+                  ui.setStatus("已撤销本世界创造方块 NBT 与自用物品 NBT 授权");
+                  ui.rebuild();
+                } else {
+                  ui.openSettingsTarget(
+                      SettingsCatalog.ALL.stream()
+                          .filter(e -> "world_commands".equals(e.id()))
+                          .findFirst()
+                          .orElse(null));
+                }
+              });
+        });
+  }
+
   private void renderSearchResults(String query) {
     UiTheme t = ui.theme();
     var hits = SettingsCatalog.search(query);
@@ -40,9 +126,9 @@ final class WorkbenchSettingsViews {
         hits.isEmpty() ? t.warning() : t.accent(),
         () -> {
           if (hits.isEmpty()) {
-            ui.mutedText("未找到与「" + query + "」匹配的设置项；可尝试：配置档、唤醒、人设、判断、公屏、导航、租约、主题。");
+            ui.mutedText("未找到与「" + query + "」匹配的设置项；可尝试：解锁、核验、租约、配频、NBT、开路、唤醒、主题。");
           } else {
-            ui.mutedText("点击下方条目直接跳转到对应设置卡片或编辑页：");
+            ui.mutedText("点击下方条目直接跳转到对应设置卡片、核验弹窗或编辑页：");
           }
           ui.button("清空搜索条件", ui::clearSettingsQuery);
         });
@@ -50,16 +136,16 @@ final class WorkbenchSettingsViews {
       ui.card(
           entry.title(),
           entry.category(),
-          t.accent(),
+          entry.opensRecovery() ? t.danger() : t.accent(),
           () -> {
             ui.mutedText(entry.summary());
-            ui.primaryButton(
-                entry.section() >= 0 ? "打开子页面 · " + entry.title() : "前往 · " + entry.category(),
-                () -> {
-                  ui.clearSettingsQueryOnly();
-                  if (entry.section() >= 0) ui.section(entry.section(), true);
-                  else ui.go(true, entry.page());
-                });
+            String btnLabel =
+                entry.opensRecovery()
+                    ? "打开待核实订单与物料"
+                    : (entry.section() >= 0
+                        ? "打开子页面 · " + entry.title()
+                        : "前往 · " + entry.category());
+            ui.primaryButton(btnLabel, () -> ui.openSettingsTarget(entry));
           });
     }
   }
@@ -216,10 +302,12 @@ final class WorkbenchSettingsViews {
     boolean off = "OFF".equals(Store.config.decisionMode);
     String decPrefix = "profile/dec/";
     boolean decDirty = ui.hasDraftPrefix(decPrefix);
-    ui.card(
+    ui.collapsibleCard(
+        "model/decision",
         "局部判断层与配置档（候选优选）",
         decDirty ? "未保存修改" : Store.config.decisionMode,
         decDirty ? t.warning() : (off ? t.textMuted() : t.success()),
+        !off || decDirty,
         () -> {
           ui.segmentRow(
               Store.config.decisionProfiles.values().stream()
@@ -477,6 +565,8 @@ final class WorkbenchSettingsViews {
               });
         });
 
+    renderLeaseCard(t);
+
     String judgeMode = ModelProfileStore.normalizeMentionJudgeMode(Store.config.mentionJudgeMode);
     int followupSec =
         ModelProfileStore.normalizeMentionFollowupSeconds(Store.config.mentionFollowupSeconds);
@@ -621,12 +711,14 @@ final class WorkbenchSettingsViews {
         });
 
     String wakePrefix = "wakeup/";
-    ui.card(
+    ui.collapsibleCard(
+        "conn/wakeup",
         "Harness 主动唤醒（仅本机 127.0.0.1 回环）",
         Store.config.harnessWakeEnabled ? wakeCap : "轮询 (POLL_ONLY)",
         Store.config.harnessWakeEnabled
             ? ("ACTIVE_WAKE".equals(wakeCap) ? t.success() : t.warning())
             : t.textMuted(),
+        Store.config.harnessWakeEnabled || ui.hasDraftPrefix(wakePrefix),
         () -> {
           ui.toggleRow(
               "收到多人派工/只读@时主动唤醒本机 Harness 桥接",
@@ -759,6 +851,21 @@ final class WorkbenchSettingsViews {
           ui.mutedText("可使用仓库内 harness-wake-bridge.py 启动本机 127.0.0.1:25580 唤醒桥（dsh --profile headless）。");
         });
 
+    ui.collapsibleCard(
+        "conn/diag",
+        "诊断与统计",
+        "",
+        0,
+        false,
+        () ->
+            ui.row(
+                "查看能力目录",
+                () -> ui.openNotice(ui.capabilities()),
+                "模型用量统计",
+                () -> ui.openNotice(UsageStats.human(Store.data.usageStats))));
+  }
+
+  private void renderLeaseCard(UiTheme t) {
     ui.card(
         "Harness 控制租约时长",
         HarnessLeasePolicy.label(Store.config.harnessLeaseSeconds),
@@ -777,17 +884,6 @@ final class WorkbenchSettingsViews {
               () -> leaseSetting(HarnessLeasePolicy.customMinutes(ui.value("lease/minutes", "60"))));
           ui.mutedText("有限时长为空闲超时（心跳/请求自动续期）；急停键、主动释放与退出世界仍立即撤销控制。");
         });
-
-    ui.card(
-        "诊断与统计",
-        "",
-        0,
-        () ->
-            ui.row(
-                "查看能力目录",
-                () -> ui.openNotice(ui.capabilities()),
-                "模型用量统计",
-                () -> ui.openNotice(UsageStats.human(Store.data.usageStats))));
   }
 
   private void stageDocWithUndo(String key, String prevKey, String nextValue, String savedBaseline) {
@@ -1356,10 +1452,35 @@ final class WorkbenchSettingsViews {
                       "FULL 完全放权",
                       "FULL".equals(Store.config.permission) || Store.config.fullGameControl,
                       () -> ui.mode("FULL"))));
+          ui.segmentRow(
+              List.of(
+                  new WorkbenchScreen.SegmentOption(
+                      "请求批准",
+                      "request_each".equals(ApprovalPresetPolicy.canonical(Store.config.approvalPreset)),
+                      () -> ui.approvalPreset("request_each")),
+                  new WorkbenchScreen.SegmentOption(
+                      "智能托管",
+                      "smart_custody".equals(ApprovalPresetPolicy.canonical(Store.config.approvalPreset)),
+                      () -> ui.approvalPreset("smart_custody")),
+                  new WorkbenchScreen.SegmentOption(
+                      "完全托管",
+                      "full_custody".equals(ApprovalPresetPolicy.canonical(Store.config.approvalPreset)),
+                      () -> ui.approvalPreset("full_custody"))));
+          ui.mutedText(
+              "当前审批预设："
+                  + ApprovalPresetPolicy.displayLabel(
+                      Store.config.approvalPreset,
+                      Store.config.permission,
+                      Store.config.fullGameControl)
+                  + "。预设只改变审批策略，不能开启已禁用细项；旧配置保持原权限。");
           ui.toggleRow(
               "完全游戏控制（免游戏操作审批，允许通用键鼠）",
               () -> Store.config.fullGameControl,
-              v -> Store.config.fullGameControl = v,
+              v -> {
+                Store.config.fullGameControl = v;
+                Store.config.approvalPreset = "";
+                Agent.revokeTaskApproval();
+              },
               true,
               "高权限",
               t.warning());
@@ -1368,6 +1489,8 @@ final class WorkbenchSettingsViews {
               () -> {
                 Agent.stop("玩家应用放权预设，旧作业结束");
                 Store.config.permission = "FULL";
+                Store.config.approvalPreset = "";
+                Agent.revokeTaskApproval();
                 Store.config.playerAutonomy = true;
                 Store.config.nearbySupplyPickup = true;
                 Store.config.executionStyle = "FLUENT";
@@ -1477,14 +1600,62 @@ final class WorkbenchSettingsViews {
           if (full) {
             ui.mutedText("提示：当前处于 FULL 或完全游戏控制模式，下列开关仅在切回 LIMITED / ASK 后生效。");
           }
-          ui.toggle("容器与仓储", () -> Store.config.allowContainers, v -> Store.config.allowContainers = v);
-          ui.toggle("GUI 界面操作", () -> Store.config.allowGui, v -> Store.config.allowGui = v);
-          ui.toggle("丢弃物品", () -> Store.config.allowDrop, v -> Store.config.allowDrop = v);
-          ui.toggle("实体交互", () -> Store.config.allowEntityUse, v -> Store.config.allowEntityUse = v);
-          ui.toggle("采集挖掘", () -> Store.config.allowMine, v -> Store.config.allowMine = v);
-          ui.toggle("种植与放置", () -> Store.config.allowPlace, v -> Store.config.allowPlace = v);
-          ui.toggle("通用键鼠输入", () -> Store.config.allowInput, v -> Store.config.allowInput = v);
-          ui.toggle("主动清怪", () -> Store.config.allowHunt, v -> Store.config.allowHunt = v);
+          ui.toggle(
+              "容器与仓储",
+              () -> Store.config.allowContainers,
+              v -> {
+                Store.config.allowContainers = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "GUI 界面操作",
+              () -> Store.config.allowGui,
+              v -> {
+                Store.config.allowGui = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "丢弃物品",
+              () -> Store.config.allowDrop,
+              v -> {
+                Store.config.allowDrop = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "实体交互",
+              () -> Store.config.allowEntityUse,
+              v -> {
+                Store.config.allowEntityUse = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "采集挖掘",
+              () -> Store.config.allowMine,
+              v -> {
+                Store.config.allowMine = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "种植与放置",
+              () -> Store.config.allowPlace,
+              v -> {
+                Store.config.allowPlace = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "通用键鼠输入",
+              () -> Store.config.allowInput,
+              v -> {
+                Store.config.allowInput = v;
+                Agent.revokeTaskApproval();
+              });
+          ui.toggle(
+              "主动清怪",
+              () -> Store.config.allowHunt,
+              v -> {
+                Store.config.allowHunt = v;
+                Agent.revokeTaskApproval();
+              });
         });
 
     // 4. Navigation Terrain & Autonomy
@@ -1533,12 +1704,13 @@ final class WorkbenchSettingsViews {
     // 5. World Command Policy (fixed: explicit draft + Save/Cancel instead of saving per keystroke!)
     var commands = CommandSettings.profile();
     boolean cmdDirty = ui.hasDraftPrefix("cmd/");
+    boolean creativeOn = commands.creativeBlockNbt || commands.creativeItemComponents;
     ui.collapsibleCard(
         "perm/commands",
         "当前世界 / 服务器指令策略",
-        cmdDirty ? "未保存修改" : "不授予 OP",
-        cmdDirty ? t.warning() : t.textMuted(),
-        false,
+        cmdDirty ? "未保存修改" : (creativeOn ? "创造NBT已开" : "不授予 OP"),
+        (cmdDirty || creativeOn) ? t.warning() : t.textMuted(),
+        cmdDirty || creativeOn,
         () -> {
           ui.field("cmd/player", "普通玩家指令与别名（逗号分隔）", commands.playerCommands, v -> {});
           ui.field("cmd/radius", "坐标命令最大半径（1..1024）", Integer.toString(commands.radius), v -> {});
@@ -1593,6 +1765,31 @@ final class WorkbenchSettingsViews {
               false,
               "",
               0);
+          ui.worldToggleRow(
+              "允许创造方块 NBT（仅 setblock / fill，不开启宽选择器）",
+              () -> commands.creativeBlockNbt,
+              v -> commands.creativeBlockNbt = v,
+              true,
+              commands.creativeBlockNbt ? "限定生效" : "",
+              t.warning());
+          ui.worldToggleRow(
+              "允许创造自用物品 NBT（仅 /give @s，不授予 OP）",
+              () -> commands.creativeItemComponents,
+              v -> commands.creativeItemComponents = v,
+              true,
+              commands.creativeItemComponents ? "限定生效" : "",
+              t.warning());
+          ui.row(
+              "一键撤销创造 NBT 授权",
+              () -> {
+                commands.creativeBlockNbt = false;
+                commands.creativeItemComponents = false;
+                Store.save();
+                ui.setStatus("已撤销本世界创造方块 NBT 与自用物品 NBT 授权");
+                ui.rebuild();
+              },
+              "查看创造权限清单",
+              () -> ui.openNotice(Store.GSON.toJson(CommandSettings.creativeChecklist())));
           ui.button(
               "查看已检测模组与接口能力",
               () -> ui.openNotice(Store.GSON.toJson(IntegrationStatus.view())));
@@ -1769,10 +1966,12 @@ final class WorkbenchSettingsViews {
           case "sound_ignore" -> "自定义 IGNORE 音效";
           default -> "非破坏左键抽屉白名单";
         };
-    ui.card(
+    ui.collapsibleCard(
+        "input/whitelist",
         "模组兼容白名单（Agent 可通过 policy_whitelist 自维护）",
         wlList.size() + " 条自定义",
         t.accent(),
+        ui.hasDraftPrefix("wl/"),
         () -> {
           ui.segmentRow(
               List.of(
@@ -1829,10 +2028,12 @@ final class WorkbenchSettingsViews {
               });
         });
 
-    ui.card(
+    ui.collapsibleCard(
+        "input/keys",
         "模组快捷键总览",
         "7 项",
         t.accentAlt(),
+        false,
         () -> {
           ui.keybindRow("打开工作台面板", Companion.PANEL.getTranslatedKeyMessage().getString());
           ui.keybindRow("一键开启 AI 接管与观看", Companion.QUICK_START.getTranslatedKeyMessage().getString());
@@ -1846,16 +2047,6 @@ final class WorkbenchSettingsViews {
 
   private void appearance() {
     UiTheme t = ui.theme();
-    ui.card(
-        "视觉主题工坊",
-        t.shortBadge(),
-        t.accent(),
-        () -> {
-          ui.mutedText(
-              "含 Gemini 暗夜极光 / 晨曦亮色、DeepSeek 深海蓝、纸白、终端与原版橡木 6 套主题，点选即时换肤。");
-          ui.swatchRow(UiTheme.ALL);
-        });
-
     ui.card(
         "前台过程与流式展示",
         Store.config.processDetailed ? "详细过程" : "简洁侧栏",
@@ -1884,35 +2075,6 @@ final class WorkbenchSettingsViews {
               () -> Store.config.localDialogue,
               v -> Store.config.localDialogue = v);
           ui.mutedText("Home 进入本地输入后可点击侧栏切换简洁/详细，滚轮翻阅历史；工作说明不作为执行证明。");
-        });
-
-    ui.card(
-        "布局、角色形象与人设",
-        Store.config.avatarStyle.equals("OFF")
-            ? "立绘关闭"
-            : switch (Store.config.avatar) {
-              case "CHATGPT" -> "ChatGPT龙娘";
-              case "GEMINI" -> "Gemini星灵";
-              default -> "DeepSeek鲸娘";
-            },
-        t.accent(),
-        () -> {
-          ui.row(
-              "拖动编辑观看布局 / 缩放",
-              () -> Minecraft.getInstance().setScreen(new HudLayoutEditor(ui)),
-              "恢复默认侧栏布局",
-              () -> {
-                HudPlacement.DEFAULT.save();
-                Store.config.hudOpacity = 85;
-                Store.saveSettingsOnly();
-                ui.setStatus("已恢复默认侧栏位置与宽度");
-                ui.rebuild();
-              });
-          ui.row(
-              "侧栏参数设置",
-              () -> ui.section(7, true),
-              "前往「角色与人设」独立设置",
-              () -> ui.go(true, 2));
         });
 
     ui.card(
@@ -1977,10 +2139,73 @@ final class WorkbenchSettingsViews {
               });
           ui.mutedText("建议至少保持 20 FPS 以稳住客户端寻路、画面观察与点击同步；退出观看/急停/断开会自动还原原设置。");
         });
+
+    ui.card(
+        "布局、角色形象与人设",
+        Store.config.avatarStyle.equals("OFF")
+            ? "立绘关闭"
+            : switch (Store.config.avatar) {
+              case "CHATGPT" -> "ChatGPT龙娘";
+              case "GEMINI" -> "Gemini星灵";
+              default -> "DeepSeek鲸娘";
+            },
+        t.accent(),
+        () -> {
+          ui.row(
+              "拖动编辑观看布局 / 缩放",
+              () -> Minecraft.getInstance().setScreen(new HudLayoutEditor(ui)),
+              "恢复默认侧栏布局",
+              () -> {
+                HudPlacement.DEFAULT.save();
+                Store.config.hudOpacity = 85;
+                Store.saveSettingsOnly();
+                ui.setStatus("已恢复默认侧栏位置与宽度");
+                ui.rebuild();
+              });
+          ui.row(
+              "侧栏参数设置",
+              () -> ui.section(7, true),
+              "前往「角色与人设」独立设置",
+              () -> ui.go(true, 2));
+        });
+
+    ui.collapsibleCard(
+        "appear/themes",
+        "视觉主题工坊（6 套明暗主题）",
+        t.shortBadge(),
+        t.accent(),
+        false,
+        () -> {
+          ui.mutedText(
+              "含 Gemini 暗夜极光 / 晨曦亮色、DeepSeek 深海蓝、纸白、终端与原版橡木 6 套主题，点选即时换肤。");
+          ui.swatchRow(UiTheme.ALL);
+        });
   }
 
   private void maintenance() {
     UiTheme t = ui.theme();
+    var recSnap =
+        RecoveryReview.inspect(Store.scope(), Store.data == null ? null : Store.data.checkpoints);
+    ui.card(
+        "待核实订单与物料 · 诊断入口",
+        recSnap.actionable().isEmpty()
+            ? (recSnap.anomalies().isEmpty() ? "无阻塞" : "异常 " + recSnap.anomalies().size())
+            : "待核实 " + recSnap.actionable().size(),
+        recSnap.actionable().isEmpty() ? t.success() : t.danger(),
+        () -> {
+          ui.mutedText(
+              recSnap.actionable().isEmpty()
+                  ? "当前世界没有阻塞后续 AE2 合成/备料的待人工核实原单。"
+                  : "当前存在 "
+                      + recSnap.actionable().size()
+                      + " 条待人工核实原单；点击下方按钮查看并安全解除。");
+          ui.row(
+              "打开待核实订单与物料",
+              () -> Minecraft.getInstance().setScreen(new WorkbenchRecoveryScreen(ui)),
+              "查看恢复摘要",
+              () ->
+                  ui.openNotice(RecoveryReview.humanSummary(recSnap)));
+        });
     var journal = CompanionJournal.query(Store.data.workJournal, Store.scope(), "", "", "", "", 0, 5);
     int jTotal = journal.get("total").getAsInt();
     String handoff = journal.get("handoff_summary").getAsString();

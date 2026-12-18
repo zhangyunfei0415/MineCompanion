@@ -43,7 +43,10 @@ public final class PlayerEvidence {
   }
 
   public static void begin() {
-    reset();
+    inventory.clear();
+    receivedSlots.clear();
+    revision = 0;
+    cursor = null;
     var p = Minecraft.getInstance().player;
     for (int i = 0; i < 41; i++) inventory.put(i, p.getInventory().getItem(i).copy());
   }

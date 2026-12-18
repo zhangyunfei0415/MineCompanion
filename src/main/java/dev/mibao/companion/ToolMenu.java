@@ -28,7 +28,6 @@ public final class ToolMenu {
           "finish",
           "say",
           "go_to",
-          "plan_mining",
           "query_world",
           "inspect_block",
           "list_library",
@@ -42,7 +41,8 @@ public final class ToolMenu {
           "follow",
               Set.of("follow_targets", "follow_start", "follow_status", "follow_stop",
                   "follow_enter_portal", "duty_status", "duty_set", "observe_owner_focus",
-                  "handoff_to_owner", "explore_query", "explore_roam", "explore_return", "inspect_client"),
+                  "handoff_to_owner", "explore_query", "explore_roam", "explore_return",
+                  "inspect_client", "inspect_crosshair", "use_crosshair"),
           "logistics",
               Set.of(
                   "explore_mark",
@@ -57,12 +57,20 @@ public final class ToolMenu {
                   "organize_inventory",
                   "restock",
                   "run_order",
+                  "material_prep",
                   "logistics_status",
                   "resume_order",
                   "transport",
                   "fetch",
                   "deposit",
                   "open_container",
+                  "lookup_client_recipes",
+                  "ae_inventory",
+                  "ae_fetch",
+                  "ae_deposit",
+                  "rs_inventory",
+                  "rs_fetch",
+                  "rs_deposit",
                   "inspect_menu",
                   "list_places",
                   "remember_place",
@@ -84,11 +92,15 @@ public final class ToolMenu {
           "production",
               Set.of(
                   "recipe_status",
+                  "lookup_client_recipes",
                   "search_items",
                   "lookup_recipes",
                   "recipe_details",
                   "plan_recipe",
                   "craft_item",
+                  "craft_batch",
+                  "blueprint_prepare",
+                  "material_prep",
                   "smelt_item",
                   "brew_batch",
                   "enchant_item",
@@ -120,11 +132,16 @@ public final class ToolMenu {
                   "ae_pattern_action",
                   "ae_craft_plan",
                   "ae_craft_confirm",
+                  "rs_inventory",
+                  "rs_fetch",
+                  "rs_deposit",
                   "auto_action",
                   "run_order",
                   "logistics_status",
                   "resume_order",
                   "policy_whitelist",
+                  "inspect_crosshair",
+                  "use_crosshair",
                   "resync_inventory"),
           "construction",
               Set.of(
@@ -146,6 +163,9 @@ public final class ToolMenu {
                   "unstick",
                   "blueprint_list",
                   "blueprint_inspect",
+                  "blueprint_prepare",
+                  "material_prep",
+                  "blueprint_capture",
                   "blueprint_build",
                   "blueprint_status",
                   "scaffold_build",
@@ -153,6 +173,8 @@ public final class ToolMenu {
                   "terraform_run",
                   "terraform_control",
                   "rollback_journal",
+                  "inspect_crosshair",
+                  "use_crosshair",
                   "policy_whitelist"),
           "gathering",
               Set.of(
@@ -164,6 +186,7 @@ public final class ToolMenu {
                   "fish",
                   "find_blocks",
                   "light_survey",
+                  "plan_mining",
                   "mine_resource",
                   "mine_expedition",
                   "preview_mining_route",
@@ -228,6 +251,8 @@ public final class ToolMenu {
                   "quest_scroll",
                   "move_inventory",
                   "resync_inventory",
+                  "inspect_crosshair",
+                  "use_crosshair",
                   "open_inventory"),
           "commands",
               Set.of(
@@ -241,6 +266,8 @@ public final class ToolMenu {
                   "creative_clear_slot",
                   "resync_inventory",
                   "inventory_memory",
+                  "inspect_crosshair",
+                  "use_crosshair",
                   "inspect_client"));
   private static String override = "", overrideTask = "";
   /**
@@ -315,13 +342,16 @@ public final class ToolMenu {
     if (text.matches("(?s).*(探路|开图|漫游|回程|岔口|迷宫|后室|工作面|探索地图|记住.{0,8}入口|explor).*"))
       return "gathering";
     if (text.startsWith("采矿委托：")
+        || text.matches("(?s).*(?<![a-z0-9_])(?:plan_mining|mining|mine (?:iron|coal|copper|diamonds?|ores?))(?![a-z0-9_]).*")
         || text.matches("(?s).*(采矿|矿道|矿井|矿脉|开矿|挖矿|挖.{0,12}(钻石|铁矿|煤矿|铜矿|红石)|下挖).*"))
       return "gathering";
     if (text.matches("(?s).*(指令|创造|/give|/home|传送).*")) return "commands";
+    if (text.matches("(?s).*(蓝图|blueprint|litematic|schematic).*")) return "construction";
     if (text.matches("(?s).*(任务书|gui|界面|按钮|tooltip).*")) return "gui";
     if (text.matches("(?s).*(整平|平地|填平|区域填充|水田开荒|terraform).*")) return "construction";
-    if (text.matches("(?s).*(平台|搭建|建造|蓝图|litematic|schematic|回滚|撤销|恢复方块|桥|照明|火把).*")) return "construction";
-    if (text.matches("(?s).*(ae|rs|样板|配方|合成|制作|做饭|烹饪|生产|熔炼|酿造|抗火药水|治疗药水|机器|附魔|铁砧|改名|修理|记忆包|本地化|适配).*"))
+    if (text.matches("(?s).*(平台|搭建|建造|回滚|撤销|恢复方块|桥|照明|火把).*")) return "construction";
+    if (text.matches("(?s).*(?<![a-z0-9_])(?:ae2?|rs)(?![a-z0-9_]).*")
+        || text.matches("(?s).*(applied energistics|refined storage|应用能源|精致存储|recipe|样板|配方|合成|制作|做饭|烹饪|生产|熔炼|酿造|抗火药水|治疗药水|机器|附魔|铁砧|改名|修理|记忆包|本地化|适配).*"))
       return "production";
     if (text.matches("(?s).*(农|种|收割|骨粉|田|作物|甘蔗|竹子|仙人掌|南瓜|西瓜).*")) return "farming";
     if (text.matches("(?s).*(战斗|攻击|防身|怪).*")) return "combat";

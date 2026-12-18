@@ -8,6 +8,10 @@ public final class LocalExecutor {
   private static ExecutionPolicy.Lane lane = ExecutionPolicy.Lane.REST;
 
   private static void interruptInput(String message) {
+    interruptInput(message, false);
+  }
+
+  private static void interruptInput(String message, boolean preservePausedTasks) {
     FollowControl.suspend(message);
     DutyScheduler.suspend(message);
     BaritoneNavigation.cancelActive(message);
@@ -15,14 +19,28 @@ public final class LocalExecutor {
     if (Actions.job instanceof BaritoneMiningJob mining) mining.interruptedBy(message);
     if (Actions.job instanceof UseHandJob use) use.suspend();
     if (Actions.job instanceof PlatformJob building) building.interruptedBy(message);
-    else if (Actions.job instanceof MiningJob
+    else if (Actions.job instanceof Actions.MoveJob) {
+      Actions.job.finish(message);
+    } else if (!preservePausedTasks
+        && (Actions.job instanceof MaterialPrepJob
+            || Actions.job instanceof GenericMachineJob
+            || Actions.job instanceof BrewJob
+            || Actions.job instanceof CraftBatchJob
+            || Actions.job instanceof JeiTransferJob)) {
+      Actions.job.finish(message);
+    } else if (Actions.job instanceof MiningJob
         || Actions.job instanceof PlaceJob
         || Actions.job instanceof AutoActionJob
         || Actions.job instanceof TargetedInteractionJob
+        || Actions.job instanceof CrosshairUseJob
         || Actions.job instanceof BlueprintBuildJob
+        || Actions.job instanceof ScaffoldJob
+        || Actions.job instanceof BlueprintPrepareJob
+        || BlueprintCapture.isCaptureJob(Actions.job)
         || Actions.job instanceof RollbackJob) {
       Actions.job.finish(message);
     } else if (Actions.job instanceof GameInputJob) Actions.job.finish(message);
+    PlayerControls.release();
   }
 
   static void textEntryStarted() {
@@ -33,6 +51,7 @@ public final class LocalExecutor {
   }
 
   public static void tick() {
+    BlueprintBuildJob.tickPreviews();
     if (LocalDialogue.editing) {
       PlayerControls.release();
       lane = ExecutionPolicy.Lane.PAUSED;
@@ -50,7 +69,9 @@ public final class LocalExecutor {
     }
     if (Agent.paused || managing || !Companion.inputFocusPermitted()) {
       SoundReflex.relinquish();
-      interruptInput("输入已释放：暂停、伙伴面板打开或未授权后台输入。");
+      boolean keepPausedPrep =
+          Agent.paused && Agent.enabled && Companion.inputFocusPermitted() && !managing;
+      interruptInput("输入已释放：暂停、伙伴面板打开或未授权后台输入。", keepPausedPrep);
       lane = ExecutionPolicy.Lane.PAUSED;
       PlayerControls.release();
       Perception.tick();
@@ -65,8 +86,10 @@ public final class LocalExecutor {
       return;
     }
     if (!Agent.controlWorldValid()) {
+      SoundReflex.relinquish();
       interruptInput("输入已释放：当前世界控制已失效。");
       lane = ExecutionPolicy.Lane.REST;
+      PlayerControls.release();
       Perception.tick();
       return;
     }
@@ -116,6 +139,7 @@ public final class LocalExecutor {
                 || Agent.restock != null
                 || Agent.session != null
                 || Agent.busy);
+    if (!defending) BaritoneNavigation.guardAerial();
     if (!defending) Actions.tick();
     Perception.tick();
     if (!defending) Agent.tick();

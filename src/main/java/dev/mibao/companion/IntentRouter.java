@@ -46,6 +46,9 @@ public final class IntentRouter {
               "terraform_run",
               List.of("整地", "平整地面", "填坑", "铺地", "地形改造", "flatten", "terraform")),
           new Intent(
+              "blueprint_prepare", "blueprint_prepare",
+              List.of("蓝图备料", "蓝图补料", "为蓝图准备材料", "prepare blueprint materials")),
+          new Intent(
               "restock", "restock", List.of("补货", "补料", "补满", "缺料补齐", "restock", "top up")),
           new Intent(
               "deliver",
@@ -54,11 +57,18 @@ public final class IntentRouter {
           new Intent(
               "ae_craft",
               "ae_craft_plan",
-              List.of("ae下单", "自动合成", "请求合成", "ae craft", "autocraft")),
+              List.of("ae下单", "ae2下单", "ae自动合成", "ae2自动合成", "ae craft", "ae2 craft",
+                  "ae 下单", "ae2 下单", "ae 自动合成", "ae2 自动合成")),
+          new Intent(
+              "blueprint_capture", "blueprint_capture",
+              List.of("采集蓝图", "扫描蓝图", "导出蓝图", "capture blueprint", "scan schematic")),
           new Intent(
               "blueprint",
               "blueprint_build",
               List.of("蓝图建造", "按蓝图", "照蓝图", "litematic", "schematic", "blueprint")),
+          new Intent(
+              "recipe_lookup", "lookup_client_recipes",
+              List.of("查配方", "配方查询", "查询配方", "recipe lookup", "look up recipe")),
           new Intent("craft", "craft_item", List.of("合成", "制作", "craft", "make")),
           new Intent("smelt", "smelt_item", List.of("烧制", "烧炼", "冶炼", "熔炼", "smelt", "furnace")),
           new Intent(
@@ -107,11 +117,12 @@ public final class IntentRouter {
     var runners = new java.util.ArrayList<String>();
     if (!text.isBlank())
       for (var intent : INTENTS) {
-        if (announced != null && !announced.isEmpty() && !announced.contains(intent.tool())) continue;
+        if (announced != null && !announced.contains(intent.tool())) continue;
         int score = 0;
         for (var word : intent.keywords())
           if (!word.isBlank() && text.contains(word.toLowerCase(Locale.ROOT))) score++;
         if (score == 0) continue;
+        if (intent.id().equals("blueprint_capture") || intent.id().equals("blueprint_prepare")) score += 3;
         if (score > bestScore) {
           if (best != null) runners.add(best.id());
           best = intent;

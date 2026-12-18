@@ -7,6 +7,18 @@ import org.junit.jupiter.api.Test;
 
 class FaceHitMathTest {
   @Test
+  void topApproachUsesTheSampledSurfaceRatherThanTheTallestPartOfTheBlock() {
+    var shape = List.of(new FaceHitMath.Box(0, 0, 0, 1, .5, 1),
+        new FaceHitMath.Box(0, .5, 0, .25, 1, 1));
+    var sampledTop = FaceHitMath.resolveFaceTarget("up", .75, .5, shape);
+    assertEquals(.5, sampledTop.dy(), .001);
+    assertTrue(FaceHitMath.approachesFace("up", new FaceHitMath.LocalPoint(.75, .7, .5), sampledTop));
+    assertFalse(FaceHitMath.approachesFace("up", new FaceHitMath.LocalPoint(.75, .4, .5), sampledTop));
+    var tallTop = FaceHitMath.resolveFaceTarget("up", .1, .5, shape);
+    assertFalse(FaceHitMath.approachesFace("up", new FaceHitMath.LocalPoint(.75, .7, .5), tallTop));
+  }
+
+  @Test
   void subSlotsResolveClearOfMiddleDividerAndBorders() {
     var top = FaceHitMath.resolveUV(null, null, "top");
     var bottom = FaceHitMath.resolveUV(null, null, "bottom");

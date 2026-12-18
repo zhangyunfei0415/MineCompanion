@@ -9,9 +9,23 @@ public final class PermissionView {
   public static JsonObject current() {
     var c = Store.config;
     var o = new JsonObject();
-    boolean full = c.fullGameControl || "FULL".equals(c.permission);
+    ApprovalPresetPolicy.Preset preset = ApprovalPresetPolicy.explicit(c.approvalPreset);
+    boolean full = c.fullGameControl || (preset == null && "FULL".equals(c.permission));
+    String effectiveMode =
+        c.fullGameControl
+            ? "FULL"
+            : preset == null
+                ? c.permission
+                : switch (preset) {
+                  case REQUEST_EACH -> "ASK";
+                  case SMART_CUSTODY, FULL_CUSTODY -> "LIMITED";
+                };
     o.addProperty("configured_mode", c.permission);
-    o.addProperty("mode", c.fullGameControl ? "FULL" : c.permission);
+    o.addProperty("mode", effectiveMode);
+    o.addProperty("approval_preset", ApprovalPresetPolicy.canonical(c.approvalPreset));
+    o.addProperty(
+        "approval_preset_label",
+        ApprovalPresetPolicy.displayLabel(c.approvalPreset, c.permission, c.fullGameControl));
     o.addProperty("full_game_control", c.fullGameControl);
     o.addProperty("game_freedom", full);
     o.addProperty("navigation_break", NavigationPermissions.canBreak());
@@ -32,7 +46,11 @@ public final class PermissionView {
             + " or missing execution adapters");
     o.addProperty("auto_open_doors", c.autoOpenDoors);
     o.addProperty("explicit_resource_hunt", c.huntResources);
-    o.addProperty("per_action_approval", !c.fullGameControl && "ASK".equals(c.permission));
+    o.addProperty(
+        "per_action_approval",
+        !c.fullGameControl
+            && (preset == ApprovalPresetPolicy.Preset.REQUEST_EACH
+                || (preset == null && "ASK".equals(c.permission))));
     o.addProperty("mine", full || c.allowMine);
     o.addProperty("plant_and_place", full || c.allowPlace);
     o.addProperty("hunt", full || c.allowHunt);
@@ -48,7 +66,11 @@ public final class PermissionView {
     o.addProperty("guest_safe_chat", c.allowGuestChat);
     o.addProperty("chat_typing", c.allowChatTyping);
     o.addProperty("chat_submit", c.allowChatSubmit);
+    var cmdProfile = CommandSettings.profile();
     o.add("commands", CommandSettings.observe());
+    o.addProperty("creative_block_nbt", cmdProfile.creativeBlockNbt);
+    o.addProperty("creative_item_components", cmdProfile.creativeItemComponents);
+    o.addProperty("creative_permissions_path", "F8 / 设置 / 权限与行为 / 指令与创造授权");
     o.addProperty("help_notifications", c.helpNotifications);
     o.addProperty("low_health_guard", !c.testIgnoreLowHealth);
     o.addProperty("finish_local_after_disconnect", c.harnessFinishLocal);

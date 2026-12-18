@@ -20,6 +20,9 @@ public final class Rules {
           "rollback_journal",
           "blueprint_list",
           "blueprint_inspect",
+          "blueprint_capture",
+          "blueprint_prepare",
+          "material_prep",
           "blueprint_build",
           "blueprint_status",
           "scaffold_build",
@@ -230,6 +233,8 @@ public final class Rules {
           "list_skills",
           "read_web",
           "search_web",
+          "inspect_crosshair",
+          "use_crosshair",
           "finish");
   public static final Set<String> WRITE =
       Set.of(
@@ -260,6 +265,10 @@ public final class Rules {
           "fish",
           "policy_whitelist",
           "rollback_journal",
+          "blueprint_capture",
+          "blueprint_prepare",
+          "material_prep",
+          "blueprint_status",
           "blueprint_build",
           "scaffold_build",
           "terraform_run",
@@ -338,7 +347,8 @@ public final class Rules {
           "use_block",
           "open_container",
           "click_slot",
-          "craft_recipe");
+          "craft_recipe",
+          "use_crosshair");
 
   private static final Set<String> MINE_TOOLS =
       Set.of(
@@ -374,6 +384,8 @@ public final class Rules {
           "state_matches",
           "rejected",
           "dispatched",
+          "plan_drift",
+          "not_found",
           "interrupted_unknown_result");
   private static final Set<String> STANDARD_STORAGES =
       Set.of("chest", "trapped_chest", "barrel", "hopper", "dispenser", "dropper", "shulker_box");
@@ -386,6 +398,17 @@ public final class Rules {
 
   public static String limitedDenial(
       String tool, JsonObject args, boolean mine, boolean place, boolean hunt) {
+    if (args != null && tool.startsWith("blueprint_")) {
+      String error = BlueprintOperations.validate(tool, args);
+      if (!error.isEmpty()) return "失败：" + error;
+      var kind = BlueprintOperations.classify(tool, args);
+      if (!kind.writes()) return "";
+      if (kind == BlueprintOperations.Kind.RESUME && !place)
+        return "失败：[PERMISSION_REQUIRED] 续建需要放置权限";
+      if (!mine && (kind == BlueprintOperations.Kind.CLEANUP
+          || (kind == BlueprintOperations.Kind.BUILD && BlueprintOperations.needsRemoval(args))))
+        return "失败：[PERMISSION_REQUIRED] 自动拆架需要采集权限，可显式指定 scaffold_mode=none 或 keep_scaffold=true";
+    }
     if ("terraform_preview".equals(tool)) return "";
     if ("terraform_control".equals(tool)) {
       String act =

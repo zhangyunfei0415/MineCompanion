@@ -83,6 +83,41 @@ class PreDispatchGateTest {
   }
 
   @Test
+  void previewAndEmergencyStopDoNotGrantWriteOrReconcilePrivileges() {
+    var env = new FakeEnv();
+    env.config.permission = "LIMITED";
+    env.config.fullGameControl = false;
+    env.config.allowMine = env.config.allowPlace = env.config.allowContainers = false;
+    env.config.allowGui = true;
+    var preview = json("{\"name\":\"hut\",\"x\":0,\"y\":70,\"z\":0,\"dry_run\":true}");
+    assertEquals(PreDispatchGate.Kind.PASS, kind("blueprint_build", preview, env));
+    preview.addProperty("resume", true);
+    assertEquals(PreDispatchGate.Kind.REFUSED, kind("blueprint_build", preview, env));
+    preview.remove("resume");
+    preview.remove("dry_run");
+    assertEquals(PreDispatchGate.Kind.REFUSED, kind("blueprint_build", preview, env));
+    assertEquals(PreDispatchGate.Kind.REFUSED, kind("blueprint_status", json("{\"action\":\"resume\"}"), env));
+    preview.add("sources", JsonParser.parseString("[{\"x\":1,\"y\":70,\"z\":0}]"));
+    assertEquals(PreDispatchGate.Kind.REFUSED, kind("blueprint_prepare", preview, env));
+    env.config.allowContainers = true;
+    assertEquals(PreDispatchGate.Kind.PASS, kind("blueprint_prepare", preview, env));
+    env.config.allowGui = false;
+    assertEquals(PreDispatchGate.Kind.REFUSED, kind("blueprint_prepare", preview, env));
+    preview.remove("sources");
+    preview.addProperty("reconcile", "12345678-1234-1234-1234-123456789abc");
+    env.config.allowContainers = false;
+    assertEquals(PreDispatchGate.Kind.PASS, kind("blueprint_prepare", preview, env));
+    env.config.permission = "ASK";
+    assertEquals(PreDispatchGate.Kind.NEEDS_APPROVAL, kind("blueprint_prepare", preview, env));
+    env.recovering = true;
+    assertEquals(PreDispatchGate.Kind.PASS, kind("blueprint_status", json("{\"action\":\"pause\"}"), env));
+    env.recovering = false;
+    env.config.permission = "FULL";
+    assertEquals(PreDispatchGate.Kind.REFUSED, kind("gui_distribute",
+        json("{\"gui_view\":1,\"source_slot\":3,\"target_slots\":[4]}"), env));
+  }
+
+  @Test
   void focusAndDefenseKeepObserveAvailableButGateWorldWritesEvenWithFullControl() {
     var env = new FakeEnv();
     env.config.permission = "FULL";

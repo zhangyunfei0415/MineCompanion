@@ -62,6 +62,14 @@ public final class RsTerminalBridge {
         .sum();
   }
 
+  /** Aggregate positive stored entries; returning 0 on vanished last stack lets proof match delta. */
+  static long proofAmount(String item) {
+    return entries().stream()
+        .filter(e -> Actions.match(e.stack, item))
+        .mapToLong(e -> Math.max(0L, e.stored))
+        .sum();
+  }
+
   public static void interaction(String id, String action) {
     if (!action.equals("PICKUP_SINGLE")) throw new IllegalArgumentException("RS仅支持逐个提取");
     try {

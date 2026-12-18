@@ -15,7 +15,8 @@ public final class CapabilityCatalog {
     if (tool.equals("fish")) return "gathering";
     if (tool.equals("illuminate_area")) return "construction";
     if (tool.equals("vehicle_control")) return "movement";
-    if (Set.of("run_order", "prepare_bag", "logistics_status").contains(tool)) return "logistics";
+    if (Set.of("run_order", "prepare_bag", "logistics_status", "material_prep").contains(tool))
+      return "logistics";
     if (tool.startsWith("ae_") || tool.startsWith("rs_")) return "virtual_storage";
     if (Set.of("game_command", "creative_take", "creative_clear_slot").contains(tool))
       return "test_preparation";
@@ -33,6 +34,7 @@ public final class CapabilityCatalog {
     if (Set.of(
             "press_key",
             "use_hand",
+            "use_crosshair",
             "interact_block",
             "use_block",
             "use_item_on_block",
@@ -54,6 +56,12 @@ public final class CapabilityCatalog {
     if (tool.contains("recipe") || tool.equals("search_items")) return "recipes";
     if (tool.contains("library") || tool.contains("skill")) return "skills";
     return "observation";
+  }
+
+  static boolean mutates(String tool, JsonObject args) {
+    if ("material_prep".equals(tool)) return !MaterialPrepArgs.isReadOnly(args);
+    if (tool != null && tool.startsWith("blueprint_")) return BlueprintOperations.recordsChange(tool, args);
+    return mutates(tool);
   }
 
   public static boolean mutates(String tool) {

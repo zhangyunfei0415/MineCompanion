@@ -1,6 +1,7 @@
 package dev.mibao.companion;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import java.util.*;
 
 /**
@@ -16,11 +17,18 @@ public final class BlueprintPlanner {
       String blockId,
       String itemId,
       JsonObject placementState,
-      boolean attached) {}
+      boolean attached,
+      Map<String, String> targetState) {
+    public BuildStep(int wx, int wy, int wz, String blockId, String itemId,
+        JsonObject placementState, boolean attached) {
+      this(wx, wy, wz, blockId, itemId, placementState, attached, properties(placementState));
+    }
+  }
 
   public enum MatchStatus {
     MATCHED,
     STATE_MISMATCH,
+    MERGE_SLAB,
     MISSING,
     BLOCKED_EXISTING
   }
@@ -172,11 +180,9 @@ public final class BlueprintPlanner {
   public static boolean stateMatches(
       String actualBlockId, Map<String, String> actualProps, BuildStep step) {
     if (step == null || actualBlockId == null || !actualBlockId.equals(step.blockId())) return false;
-    JsonObject desired = step.placementState();
-    if (desired == null || desired.size() == 0) return true;
-    for (var entry : desired.entrySet()) {
+    for (var entry : step.targetState().entrySet()) {
       String actualVal = actualProps == null ? null : actualProps.get(entry.getKey());
-      if (actualVal == null || !actualVal.equals(entry.getValue().getAsString())) return false;
+      if (!entry.getValue().equals(actualVal)) return false;
     }
     return true;
   }
@@ -184,22 +190,107 @@ public final class BlueprintPlanner {
   public static MatchStatus classifyBlock(
       String actualBlockId, Map<String, String> actualProps, boolean replaceable, BuildStep step) {
     if (step != null && actualBlockId != null && actualBlockId.equals(step.blockId())) {
-      return stateMatches(actualBlockId, actualProps, step)
-          ? MatchStatus.MATCHED
-          : MatchStatus.STATE_MISMATCH;
+      if (stateMatches(actualBlockId, actualProps, step)) return MatchStatus.MATCHED;
+      if (doubleSlab(step) && actualProps != null
+          && !"true".equals(actualProps.get("waterlogged"))
+          && ("top".equals(actualProps.get("type")) || "bottom".equals(actualProps.get("type")))) {
+        return MatchStatus.MERGE_SLAB;
+      }
+      return MatchStatus.STATE_MISMATCH;
     }
     if (replaceable || BlueprintFormat.isAirBlock(actualBlockId)) return MatchStatus.MISSING;
     return MatchStatus.BLOCKED_EXISTING;
+  }
+
+  private static Map<String, String> properties(JsonObject state) {
+    Map<String, String> result = new LinkedHashMap<>();
+    if (state != null) state.entrySet().forEach(e -> result.put(e.getKey(), e.getValue().getAsString()));
+    return Map.copyOf(result);
+  }
+
+  public static boolean doubleSlab(BuildStep step) {
+    return "double".equals(step.targetState().get("type"));
+  }
+
+  static boolean pendingWater(BuildStep step, MatchStatus status) {
+    return status == MatchStatus.MISSING && BlueprintFinishPolicy.WATER.equals(step.blockId())
+        && (BlueprintFinishPolicy.waterSource(step.targetState())
+            || BlueprintFinishPolicy.falling(step.targetState()));
+  }
+
+  public static int materialRemaining(BuildStep step, MatchStatus status) {
+    return switch (status) {
+      case MISSING -> itemCountForVoxel(step.blockId(), step.targetState());
+      case MERGE_SLAB -> 1;
+      default -> 0;
+    };
+  }
+
+  public static String completionState(
+      int targets, int matched, boolean fullRange, boolean unresolvedOrCleanupFailed) {
+    if (targets <= 0 || matched != targets || unresolvedOrCleanupFailed) return "partial";
+    return fullRange ? "complete" : "range_complete";
+  }
+
+  static void addDifferencePage(JsonObject out, JsonArray rows, int offset, int limit) {
+    int start = Math.max(0, offset);
+    int size = Math.max(1, Math.min(100, limit));
+    var page = new JsonArray();
+    for (int i = start; i < rows.size() && page.size() < size; i++) page.add(rows.get(i).deepCopy());
+    out.add("structure_differences", page);
+    out.addProperty("differences_total", rows.size());
+    out.addProperty("differences_offset", start);
+    out.addProperty("differences_limit", size);
+    if (start < rows.size() - page.size()) out.addProperty("differences_next_offset", start + page.size());
+  }
+
+  static JsonObject releaseAbortedBlockers(JsonObject checkpoint, boolean releaseScaffolds) {
+    if (!checkpoint.has("state") || !"aborted".equals(checkpoint.get("state").getAsString())) {
+      throw new IllegalArgumentException("Only an aborted blueprint can be manually released");
+    }
+    var revised = new JsonObject();
+    checkpoint.entrySet().forEach(e -> revised.add(e.getKey(), e.getValue()));
+    revised.remove("unresolved_writes");
+    if (releaseScaffolds) {
+      revised.remove("scaffold_stack");
+      revised.addProperty("scaffolds_remaining", 0);
+    }
+    return revised;
+  }
+
+  static boolean canSettleWrite(String kind, MatchStatus status, boolean confirmedFirstBottom,
+      boolean authoritative) {
+    if (!authoritative || "scaffold".equals(kind)) return false;
+    return status == MatchStatus.MATCHED
+        || ("first_slab".equals(kind) && status == MatchStatus.MERGE_SLAB && confirmedFirstBottom);
+  }
+
+  static BuildStep target(BlueprintFormat.Voxel voxel, int x, int y, int z) {
+    return new BuildStep(x + voxel.x(), y + voxel.y(), z + voxel.z(), voxel.blockId(),
+        toPlaceItemId(voxel.blockId(), voxel.properties()),
+        filterPlacementProperties(voxel.properties()), isAttachedDecoration(voxel.blockId()),
+        voxel.properties() == null ? Map.of() : Map.copyOf(voxel.properties()));
+  }
+
+  public static List<BuildStep> allTargets(
+      BlueprintFormat.BlueprintSpec spec, int x, int y, int z, int lo, int hi) {
+    var result = new ArrayList<>(buildOrder(spec, x, y, z, lo, hi));
+    for (var voxel : spec.voxels) {
+      if (voxel.y() >= lo && voxel.y() <= hi
+          && isUnsupportedDirect(voxel.blockId(), voxel.properties())) {
+        result.add(target(voxel, x, y, z));
+      }
+    }
+    return List.copyOf(result);
   }
 
   public static Map<String, Integer> billOfMaterials(BlueprintFormat.BlueprintSpec spec) {
     Map<String, Integer> need = new TreeMap<>();
     if (spec == null) return need;
     for (BlueprintFormat.Voxel v : spec.voxels) {
-      if (isUnsupportedDirect(v.blockId(), v.properties())) continue;
-      String item = toPlaceItemId(v.blockId(), v.properties());
-      if (item.isBlank()) continue;
-      need.merge(item, itemCountForVoxel(v.blockId(), v.properties()), Integer::sum);
+      var target = target(v, 0, 0, 0);
+      if (isUnsupportedDirect(target.blockId(), target.targetState()) || target.itemId().isBlank()) continue;
+      need.merge(target.itemId(), materialRemaining(target, MatchStatus.MISSING), Integer::sum);
     }
     return need;
   }
@@ -395,15 +486,7 @@ public final class BlueprintPlanner {
       curX = chosen.x();
       curZ = chosen.z();
       scheduled.add(new GridPos(chosen.x(), chosen.y(), chosen.z()));
-      out.add(
-          new BuildStep(
-              anchorX + chosen.x(),
-              anchorY + chosen.y(),
-              anchorZ + chosen.z(),
-              chosen.blockId(),
-              toPlaceItemId(chosen.blockId(), chosen.properties()),
-              filterPlacementProperties(chosen.properties()),
-              attached));
+      out.add(target(chosen, anchorX, anchorY, anchorZ));
 
       // Incrementally promote newly supported horizontal neighbors
       for (int[] dir : dirs) {

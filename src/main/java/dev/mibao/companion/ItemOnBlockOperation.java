@@ -1,5 +1,8 @@
 package dev.mibao.companion;
 
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
@@ -28,13 +31,33 @@ public final class ItemOnBlockOperation {
       verify = new InventorySession(false);
   private final int oldSlot;
   private int phase, ticks, delay, beforeCount, velocitySettleTicks;
+  private int terminal;
   private boolean sent, effect, targetEffect, adjacentPlaced, menu;
+  private BooleanSupplier dispatchGuard = () -> true;
+  private BlockPos expectedBucketDestination;
   private ItemStack before;
   private BlockState blockBefore, aboveBefore, placedBefore;
   private BlockPos placedPos;
   public String detail = "", error = "";
   private Item bucketResult;
   private int bucketResultBefore;
+  private boolean glassBottleUse;
+  boolean cauldronOnly;
+  private int waterBottlesBefore;
+
+  private int waterBottleCount() {
+    int n = 0;
+    for (int i = 0; i < 41; i++) {
+      var s = mc().player.getInventory().getItem(i);
+      if (s.is(Items.POTION)
+          && net.minecraft.world.item.alchemy.PotionUtils.getCustomEffects(s).isEmpty()
+          && net.minecraft.world.item.alchemy.PotionUtils.getPotion(s)
+              == net.minecraft.world.item.alchemy.Potions.WATER) {
+        n += s.getCount();
+      }
+    }
+    return n;
+  }
 
   private int itemCount(Item item) {
     int n = 0;
@@ -49,6 +72,7 @@ public final class ItemOnBlockOperation {
   private net.minecraft.world.phys.Vec3 usedPosition;
   private String machineBefore;
   private long machineRevision;
+  private WorkstationEvidence.WorkstationSnapshot workstationBefore;
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -117,7 +141,22 @@ public final class ItemOnBlockOperation {
     return n;
   }
 
+  /** Installs the parent's last precondition check before the single item-use dispatch. */
+  public ItemOnBlockOperation beforeDispatch(BooleanSupplier guard) {
+    if (phase != 0) throw new IllegalStateException("item operation already started");
+    dispatchGuard = Objects.requireNonNull(guard);
+    return this;
+  }
+
+  /** Binds a vanilla filled bucket to the exact editable cell required by the parent. */
+  public ItemOnBlockOperation expectBucketDestination(BlockPos destination) {
+    if (phase != 0) throw new IllegalStateException("item operation already started");
+    expectedBucketDestination = Objects.requireNonNull(destination).immutable();
+    return this;
+  }
+
   public int tick() {
+    if (terminal != 0) return terminal;
     if (phase < 3 && (LocalDialogue.editing || !Companion.inputFocusPermitted()))
       return fail("[INPUT_BLOCKED] Interaction input not authorized");
     if (++ticks > 1400)
@@ -174,15 +213,15 @@ public final class ItemOnBlockOperation {
         nav.stop();
         navigationStopped = true;
       }
-      if (mc().player.getDeltaMovement().horizontalDistanceSqr() > 0.0004
-          && ++velocitySettleTicks < 6) {
-        return 0;
-      }
+      if (mc().player.getDeltaMovement().horizontalDistanceSqr() > 0.0004)
+        return ++velocitySettleTicks < 12 ? 0 : fail("[STANCE_MOVING] 站位未稳定，未发送");
       if (sneak && !sneakHold.holdReady("ItemOnBlockOperation")) {
         return sneakHold.failed() ? fail("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed; no interaction sent") : 0;
       }
       if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu)
         return fail("[MENU_CHANGED] 使用前菜单变化");
+      if (mc().player.isSpectator() || !mc().level.getWorldBorder().isWithinBounds(target))
+        return fail("[WRONG_CONTEXT] 当前模式或世界边界不允许目标交互");
       if (emptyHand
           ? !mc().player.getMainHandItem().isEmpty()
           : !WorldSense.fingerprint(before)
@@ -199,24 +238,63 @@ public final class ItemOnBlockOperation {
                       targetUv.v())
                   : Reach.faceFrom(target, mc().player.getEyePosition(), explicitFace))
               : (top ? Reach.top(target) : Reach.hit(target));
-      if (hit == null) return fail("[NO_VISIBLE_FACE] 没有可见且在距离内的交互面");
-      if (!aim.ready(hit.getLocation())) return 0;
+      if (hit == null)
+        return fail("[NO_VISIBLE_FACE] 没有可见且在距离内的交互面" + Reach.blockedBy(target));
+      boolean bucket = before.getItem() instanceof BucketItem;
+      var targetState = mc().level.getBlockState(target);
+      if (cauldronOnly && (!before.is(Items.WATER_BUCKET) || sneak || mc().player.isShiftKeyDown()
+          || !(targetState.is(Blocks.CAULDRON) || (targetState.is(Blocks.WATER_CAULDRON)
+              && targetState.getValue(net.minecraft.world.level.block.LayeredCauldronBlock.LEVEL) < 3))))
+        return fail("[CAULDRON_CHANGED] 指定炼药锅不可补水，未使用水桶");
+      boolean fillFromSource = before.is(Items.GLASS_BOTTLE) && targetState.is(Blocks.WATER);
+      if (fillFromSource) {
+        var waterHit = Reach.bucketRay(hit.getLocation(), true);
+        if (!targetState.getFluidState().isSource() || waterHit == null || !target.equals(waterHit.getBlockPos()))
+          return fail("[BOTTLE_RAY_MISMATCH] 装瓶射线未命中指定水源");
+        hit = waterHit;
+      }
+      if (bucket) {
+        var live = Reach.bucketRay(hit.getLocation(), before.is(Items.BUCKET));
+        if (live == null || !live.getBlockPos().equals(target) || live.getDirection() != hit.getDirection())
+          return fail("[BUCKET_RAY_MISMATCH] 原版桶视线未命中指定方块与面");
+        hit = live;
+      }
+      if (expectedBucketDestination != null
+          && (!(before.is(Items.WATER_BUCKET) || before.is(Items.LAVA_BUCKET))
+              || !expectedBucketDestination.equals(Reach.filledBucketDestination(hit, before.is(Items.WATER_BUCKET)))
+              || !mc().level.hasChunkAt(expectedBucketDestination)
+              || !mc().level.getWorldBorder().isWithinBounds(expectedBucketDestination)))
+        return fail("[BUCKET_DESTINATION_CHANGED] 桶的预计落水格不是授权目标，未发送");
+      if (!aim.ready(hit.getLocation()))
+        return aim.timedOut() ? fail("[AIM_TIMEOUT] 瞄准未收敛，未发送") : 0;
       placedPos = hit.getBlockPos().relative(hit.getDirection());
       blockBefore = mc().level.getBlockState(target);
       aboveBefore = mc().level.getBlockState(target.above());
       placedBefore = mc().level.hasChunkAt(placedPos) ? mc().level.getBlockState(placedPos) : aboveBefore;
       machineBefore = MachineObservation.state(target);
       machineRevision = MachineObservation.revision(target);
+      workstationBefore = captureWorkstationSnapshot();
       if (before.is(Items.BUCKET)) {
         var fluid = mc().level.getFluidState(target);
         bucketResult =
             fluid.is(net.minecraft.tags.FluidTags.WATER)
+                || blockBefore.is(Blocks.WATER_CAULDRON)
                 ? Items.WATER_BUCKET
-                : fluid.is(net.minecraft.tags.FluidTags.LAVA) ? Items.LAVA_BUCKET : null;
+                : fluid.is(net.minecraft.tags.FluidTags.LAVA)
+                        || blockBefore.is(Blocks.LAVA_CAULDRON)
+                    ? Items.LAVA_BUCKET
+                    : null;
       } else if (before.is(Items.WATER_BUCKET) || before.is(Items.LAVA_BUCKET))
         bucketResult = Items.BUCKET;
       if (bucketResult != null) bucketResultBefore = itemCount(bucketResult);
       beforeCount = count();
+      glassBottleUse =
+          before.is(Items.GLASS_BOTTLE)
+              && (blockBefore.is(Blocks.WATER_CAULDRON)
+                  || blockBefore.getFluidState().is(net.minecraft.tags.FluidTags.WATER));
+      waterBottlesBefore = glassBottleUse ? waterBottleCount() : 0;
+      if (!dispatchGuard.getAsBoolean() || terminal != 0)
+        return fail("[DISPATCH_GUARD] 使用前复核未通过，未发送");
       outcome = InteractionOutcome.begin(target, placedPos, target.above());
       if (explicitSubHit) outcome.recordHitPoint(targetUv.u(), targetUv.v());
       PlayerEvidence.begin();
@@ -234,9 +312,18 @@ public final class ItemOnBlockOperation {
       sent = true;
       usedAt = System.nanoTime();
       usedPosition = hit.getLocation();
-      if (before.getItem() instanceof BucketItem)
+      if (bucket) {
+        if (expectedBucketDestination == null) {
+          var blockOutcome = mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit);
+          if (!cauldronOnly && !blockOutcome.consumesAction()) {
+            mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
+          }
+        } else {
+          mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
+        }
+      } else if (fillFromSource) {
         mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
-      else mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit);
+      } else mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit);
       mc().player.swing(InteractionHand.MAIN_HAND);
       sneakHold.release();
       phase = 3;
@@ -255,11 +342,49 @@ public final class ItemOnBlockOperation {
       effect |= hitTargetNow || changed(target.above(), aboveBefore) || adjNow;
       menu = mc().player.containerMenu != mc().player.inventoryMenu;
       if (menu) {
+        if (bucketResult != null)
+          return fail("[MENU_CHANGED] 用桶后菜单变化，未核实流体效果，不重放");
         if (!MenuContext.matches(target)) return fail("[MENU_CHANGED] 物品使用后出现来源不明的菜单");
         if (MenuContext.synchronizedNow())
           return success("menu_synchronized", Math.max(0, beforeCount - count()));
         if (delay > 100) return fail("[MENU_UNCONFIRMED] 已打开但同步未完成，不重放；" + context());
         return 0;
+      }
+      if (workstationBefore != null && !(before.getItem() instanceof BucketItem)
+          && Store.config.workstationFastConfirm) {
+        var afterSnap = captureWorkstationSnapshot();
+        boolean hasFreshWs =
+            afterSnap != null
+                && (!Objects.equals(workstationBefore.storedFingerprint(), afterSnap.storedFingerprint())
+                    || workstationBefore.storedCount() != afterSnap.storedCount()
+                    || workstationBefore.nearbyDrops().size() != afterSnap.nearbyDrops().size());
+        var wsVerdict = WorkstationEvidence.evaluate(workstationBefore, afterSnap, hasFreshWs);
+        if (wsVerdict.earlyConfirmAllowed()) {
+          if (wsVerdict.status() == WorkstationEvidence.Status.PROCESSED_DROP_UNCOLLECTED
+              && !WorkstationEvidence.shouldFailUncollectedDrop(wsVerdict, delay)) {
+            return 0;
+          }
+          PrepTelemetry.shared()
+              .recordOp(
+                  Agent.task,
+                  "workstation_use",
+                  Agent.task,
+                  target.toShortString(),
+                  "1",
+                  "",
+                  0L,
+                  delay,
+                  0,
+                  1,
+                  1,
+                  0);
+          if (wsVerdict.status() == WorkstationEvidence.Status.PROCESSED_DROP_UNCOLLECTED) {
+            return fail("[DROP_UNCOLLECTED] " + wsVerdict.detail());
+          }
+          return success(
+              "workstation_" + wsVerdict.status().name().toLowerCase(java.util.Locale.ROOT),
+              Math.max(0, beforeCount - count()));
+        }
       }
       // Wait for packet processing before a full inventory verification. A no-effect use is not
       // retried.
@@ -280,6 +405,19 @@ public final class ItemOnBlockOperation {
     effect |= hitTargetFinal || changed(target.above(), aboveBefore) || adjFinal;
     int consumed = Math.max(0, beforeCount - count());
     verify.close();
+    if (glassBottleUse) {
+      int afterWater = waterBottleCount();
+      if (consumed == 1 && afterWater == waterBottlesBefore + 1) {
+        return success("glass_bottle_filled", consumed);
+      }
+      return fail(
+          "[BOTTLE_FILL_UNCONFIRMED] 空瓶减少="
+              + consumed
+              + "；水瓶变化="
+              + (afterWater - waterBottlesBefore)
+              + "；未确认装瓶成功，不重复取瓶"
+              + context());
+    }
     boolean containerOrSubTarget = blockBefore.hasBlockEntity() || explicitSubHit;
     if (containerOrSubTarget
         && !sneak
@@ -303,8 +441,29 @@ public final class ItemOnBlockOperation {
               + "；"
               + outcome.detail());
     }
-    if (bucketResult != null && consumed == 1 && itemCount(bucketResult) == bucketResultBefore + 1)
-      return success("bucket_exchange_verified", consumed);
+    if (bucketResult != null) {
+      boolean refill = before.is(Items.BUCKET);
+      var fluid = (refill ? bucketResult == Items.WATER_BUCKET : before.is(Items.WATER_BUCKET))
+          ? net.minecraft.tags.FluidTags.WATER : net.minecraft.tags.FluidTags.LAVA;
+      boolean cauldronVerified =
+          expectedBucketDestination == null
+              && (blockBefore.getBlock()
+                      instanceof net.minecraft.world.level.block.AbstractCauldronBlock
+                  || mc().level.getBlockState(target).getBlock()
+                      instanceof net.minecraft.world.level.block.AbstractCauldronBlock)
+              && changed(target, blockBefore);
+      boolean worldVerified =
+          cauldronVerified
+              || bucketStateChanged(target, blockBefore, fluid, refill)
+              || (!refill && bucketStateChanged(placedPos, placedBefore, fluid, false));
+      if (expectedBucketDestination != null)
+        worldVerified = bucketStateChanged(expectedBucketDestination,
+            expectedBucketDestination.equals(target) ? blockBefore : placedBefore, fluid, false);
+      boolean bagVerified = mc().player.isCreative()
+          || (consumed == 1 && itemCount(bucketResult) == bucketResultBefore + 1);
+      if (worldVerified && bagVerified) return success("bucket_world_and_exchange_verified", consumed);
+      return fail("[BUCKET_UNCONFIRMED] 未同时核实指定位置的流体变化和桶交换，先观察，不重放");
+    }
     if (blockBefore.is(Blocks.FARMLAND)
         && before.getItem() instanceof BlockItem placed
         && placed.getBlock() instanceof net.minecraft.world.level.block.CropBlock) {
@@ -399,7 +558,18 @@ public final class ItemOnBlockOperation {
     return server != null && !server.equals(old) && server.equals(mc().level.getBlockState(p));
   }
 
+  private boolean bucketStateChanged(
+      BlockPos pos, BlockState old, net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid,
+      boolean removed) {
+    if (pos == null || old == null || !mc().level.hasChunkAt(pos) || !changed(pos, old)) return false;
+    var was = old.getFluidState();
+    var current = mc().level.getFluidState(pos);
+    return removed ? was.is(fluid) && was.isSource() && !current.is(fluid)
+        : !(was.is(fluid) && was.isSource()) && current.is(fluid) && current.isSource();
+  }
+
   private int success(String proof, int consumed) {
+    terminal = 1;
     detail =
         "成功：物品对方块使用已核实；目标 "
             + target.toShortString()
@@ -416,12 +586,65 @@ public final class ItemOnBlockOperation {
   }
 
   private int fail(String why) {
+    terminal = -1;
     error = why;
     stop();
     return -1;
   }
 
+  private WorkstationEvidence.WorkstationSnapshot captureWorkstationSnapshot() {
+    if (!Store.config.workstationFastConfirm) return null;
+    var mc = mc();
+    if (mc.level == null || mc.player == null) return null;
+    var be = mc.level.getBlockEntity(target);
+    if (be == null || !MachineObservation.isCustomPacketSyncedWorkstation(target)) return null;
+    String storedFp = "";
+    int storedCount = 0;
+    try {
+      var m = be.getClass().getMethod("getStoredItem");
+      if (m.invoke(be) instanceof ItemStack st && !st.isEmpty()) {
+        storedFp = WorldSense.fingerprint(st);
+        storedCount = st.getCount();
+      }
+    } catch (Throwable ignored) {
+    }
+    ItemStack held = mc.player.getMainHandItem();
+    String heldFp = held.isEmpty() ? "" : WorldSense.fingerprint(held);
+    Map<String, Integer> bag = new java.util.LinkedHashMap<>();
+    for (int i = 0; i < 36; i++) {
+      var st = mc.player.getInventory().getItem(i);
+      if (!st.isEmpty()) bag.merge(WorldSense.fingerprint(st), st.getCount(), Integer::sum);
+    }
+    java.util.List<WorkstationEvidence.DropLocation> drops = new java.util.ArrayList<>();
+    var box = new net.minecraft.world.phys.AABB(target).inflate(3.5);
+    for (var ie : mc.level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+      var st = ie.getItem();
+      if (!st.isEmpty()) {
+        drops.add(
+            new WorkstationEvidence.DropLocation(
+                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(st.getItem()).toString(),
+                st.getCount(),
+                ie.getX(),
+                ie.getY(),
+                ie.getZ(),
+                ie.getStringUUID()));
+      }
+    }
+    return new WorkstationEvidence.WorkstationSnapshot(
+        storedFp,
+        storedCount,
+        heldFp,
+        held.getCount(),
+        held.getDamageValue(),
+        java.util.Map.copyOf(bag),
+        java.util.List.copyOf(drops));
+  }
+
   public void stop() {
+    if (terminal == 0) {
+      terminal = -1;
+      error = sent ? "[INTERRUPTED] 动作已发，先观察，不重放" : "[INTERRUPTED] 使用物品已停止，未发送";
+    }
     sneakHold.release();
     nav.stop();
     if (prepare != null) prepare.stop();

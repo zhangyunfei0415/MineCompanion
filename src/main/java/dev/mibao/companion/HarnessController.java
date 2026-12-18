@@ -425,12 +425,17 @@ public final class HarnessController {
     o.add("planning_policy", RuntimeStrategy.view());
     o.add("community", CommunityTasks.view());
     o.add("logistics", LogisticsRuntime.summary());
+    o.add(
+        "recovery",
+        RecoveryReview.summaryJson(
+            Store.scope(), Store.data == null ? null : Store.data.checkpoints));
     o.add("profile_summary", ModelProfileStore.sanitizedSummary(Store.config));
     o.add("wakeup", HarnessWakeupService.shared().statusJson());
     o.addProperty(
         "handoff_summary", CompanionJournal.handoffSummary(Store.data.workJournal, Store.scope(), 3));
     o.addProperty("physical_key_gate", WatchMode.keyHookSeen);
     o.addProperty("physical_mouse_gate", WatchMode.mouseHookSeen);
+    o.add("prep_telemetry", PrepTelemetry.shared().toJson());
     return o;
   }
 
@@ -563,6 +568,16 @@ public final class HarnessController {
         String signature = TaskIdentity.signature(tool, args);
         var existing = session.existing(id, signature);
         if (existing != null) return publicReceipt(existing);
+        String contractError = BlueprintOperations.validate(tool, args);
+        if (tool.equals("gui_distribute")) {
+          try {
+            GuiDistributeArgs.parse(args);
+          } catch (IllegalArgumentException bad) {
+            contractError = bad.getMessage();
+          }
+        }
+        if (!contractError.isEmpty()) return publicReceipt(
+            session.blocked(id, signature, Agent.epoch, tool, "失败：" + contractError));
         String workId = Agent.str(a, "work_id", "");
         long expectedGen = a.has("claim_generation") ? a.get("claim_generation").getAsLong() : 0L;
         if (!workId.isBlank()) {
@@ -573,7 +588,7 @@ public final class HarnessController {
                 session.blocked(
                     id, signature, Agent.epoch, tool, "失败：" + claimErr.getMessage()));
           }
-        } else if (Rules.WRITE.contains(tool)) {
+        } else if (BlueprintOperations.recordsChange(tool, args)) {
           var pendingVerifyTask =
               Store.data != null && Store.data.community != null
                   ? Store.data.community.firstPendingVerification(Store.scope())
@@ -720,20 +735,49 @@ public final class HarnessController {
               "失败：[BUSY] 当前暂停/忙碌/待审批；先查状态或回执，不叠加写动作"));
         if (!Agent.paused && !Cooperation.yielding() && DutyScheduler.ownsCurrentJob()
             && !foregroundBusy()
+            && !tool.startsWith("blueprint_")
             && (Rules.WRITE.contains(tool)
                 || Set.of("go_to", "duty_set", "follow_start", "explore_branch", "explore_roam", "explore_return")
                     .contains(tool))) {
           DutyScheduler.yieldCurrentJob("明确指令抢占：" + tool);
         }
-        var r = session.begin(id, signature, Agent.epoch, tool);
+        var r = session.begin(id, signature, Agent.epoch, tool, args);
+        Runnable preflight = null;
+        if (BlueprintOperations.recordsChange(tool, args)) {
+          var board = Store.data.community;
+          var initial = board == null ? null : workId.isBlank() ? board.active() : board.byId(workId);
+          String boundWork = initial == null ? "" : initial.id;
+          long boundGeneration = initial == null ? 0 : initial.claimGeneration;
+          String boundOwner = initial == null ? "" : initial.claimOwner;
+          preflight = () -> {
+            long now = System.currentTimeMillis();
+            session.requirePending(lease, scope(), Agent.epoch, id, r, now);
+            if (!Store.config.mcp || !"HARNESS".equals(Store.config.driver))
+              throw new IllegalArgumentException("[DRIVER_MISMATCH] 原接口已停用，未派发");
+            var live = Store.data.community;
+            if (!workId.isBlank()) {
+              if (live == null) throw new IllegalArgumentException("[TASK_NOT_FOUND] 原任务已失效");
+              live.verifyClaim(workId, harnessCallerOwner, expectedGen);
+            } else if (live != null && live.firstPendingVerification(Store.scope()) != null) {
+              throw new IllegalArgumentException("[WORK_PENDING_VERIFICATION] 请先核实原操作");
+            }
+            var task = live == null ? null : workId.isBlank() ? live.active() : live.byId(workId);
+            if (task == null ? !boundWork.isEmpty() : !boundWork.equals(task.id)
+                || task.claimGeneration != boundGeneration || !Objects.equals(boundOwner, task.claimOwner))
+              throw new IllegalArgumentException("[WORK_CLAIM_SUPERSEDED] 任务已转交，请重新观察");
+            if (!mentionId.isBlank() && !guestAllowed) requireLiveMemberMention(mentionId, now);
+          };
+        }
         boolean trackInflight = !isControlOrQueryTool(tool) && !allowBlueprintControlWhenBusy(tool, args);
         if (trackInflight) {
           session.markInflight(id, Agent.epoch);
           activeRequestId = id == null ? "" : id;
         }
-        Agent.localConversation = true;
-        Hud.FEED.acknowledge();
-        if (RestockTask.latest != null && RestockTask.latest.ended > 0) RestockTask.latest = null;
+        if (!tool.startsWith("blueprint_") || BlueprintOperations.recordsChange(tool, args)) {
+          Agent.localConversation = true;
+          Hud.FEED.acknowledge();
+          if (RestockTask.latest != null && RestockTask.latest.ended > 0) RestockTask.latest = null;
+        }
         event("tool_started", tool + " request_id=" + id);
         Agent.execute(
             tool,
@@ -749,11 +793,23 @@ public final class HarnessController {
                 r.add("outcome", ActionOutcome.describe(result));
                 event("tool_returned", tool + "：" + Rules.clean(result, 16000));
               }
-            });
+            }, preflight);
         return publicReceipt(r);
       }
       default -> throw new IllegalArgumentException("未知Harness工具");
     }
+  }
+
+  private static void requireLiveMemberMention(String mentionId, long now) {
+    var mention = mentionInbox.get(mentionId, scope(), now);
+    if (mention == null || mention.state == PlayerMentionInbox.State.EXPIRED
+        || (mention.state == PlayerMentionInbox.State.RESOLVED
+            && (mention.taskId == null || mention.taskId.isBlank())))
+      throw new IllegalArgumentException("[MENTION_EXPIRED] 原提及已过期或结案，未派发");
+    var role = MentionPolicy.resolveRole(Store.data.members, Store.data.revokedMembers,
+        Store.config.owner, Store.config.trusted, mention.senderUuid, mention.senderName);
+    if (role == MentionPolicy.Role.GUEST || mention.isReadOnlyOrGuest())
+      throw new IllegalArgumentException("[PERMISSION_DENIED] 原成员已无写权限，未派发");
   }
 
   static String harnessOwner(String lease) {
@@ -817,8 +873,15 @@ public final class HarnessController {
   }
 
   private static boolean allowBlueprintControlWhenBusy(String tool, JsonObject args) {
-    if ("blueprint_build".equals(tool)) {
-      return args != null && args.has("dry_run") && args.get("dry_run").getAsBoolean();
+    if (tool.startsWith("blueprint_")) {
+      return BlueprintOperations.validate(tool, args).isEmpty()
+          && BlueprintOperations.classify(tool, args).whileBusy();
+    }
+    if ("material_prep".equals(tool)) {
+      return MaterialPrepArgs.validate(args).isEmpty()
+          && (MaterialPrepArgs.isReadOnly(args)
+              || MaterialPrepArgs.isStop(args)
+              || "reconcile".equals(MaterialPrepArgs.action(args)));
     }
     if ("terraform_preview".equals(tool)) {
       return true;
@@ -830,10 +893,6 @@ public final class HarnessController {
     if ("scaffold_build".equals(tool)) {
       String act = Agent.str(args, "action", "status").strip().toLowerCase(Locale.ROOT);
       return act.isBlank() || act.equals("status") || act.equals("abort");
-    }
-    if ("blueprint_status".equals(tool)) {
-      String act = Agent.str(args, "action", "status").strip().toLowerCase(Locale.ROOT);
-      return act.isBlank() || act.equals("status") || act.equals("pause") || act.equals("abort");
     }
     return false;
   }

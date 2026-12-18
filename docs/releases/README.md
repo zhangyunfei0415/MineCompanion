@@ -4,6 +4,7 @@
 
 | 版本 | 说明 |
 | --- | --- |
+| **0.9.3rc4** | [Forge 1.20.1 / NeoForge 1.21.1 双平台预发布版（零硬编码通用机器执行器、精确批量手势、双边部分核销与审批票据，Pre-release）](RELEASE-0.9.3rc4.md) |
 | **0.9.2** | [Forge 1.20.1 / NeoForge 1.21.1 双平台三构建（全模型减负、虚空钓鱼、DeepSeek 专项优化与 6.3 Astra 终审加固，Pre-release）](RELEASE-0.9.2.md) |
 | **0.9.1rc3** | [NeoForge 1.21.1 · API 模式、输入与自保](RELEASE-0.9.1rc3-20261204.md) |
 | **0.9.1rc2** | [NeoForge 1.21.1 · ATM10 8.6 审阅修补与 3D 飞行升级（Pre-release）](RELEASE-0.9.1rc2-20261203.md) |

@@ -21,7 +21,8 @@ public final class ActionOutcome {
           String status = result.get("status").getAsString();
           if (status.equals("verified")) state = "verified";
           else if (status.equals("rejected")) state = "failed";
-          else if (status.equals("cancelled")) state = "cancelled";
+          else if (status.equals("cancelled") || status.equals("stopped") || status.equals("paused"))
+            state = "cancelled";
           else if (status.equals("partial")) state = "partial";
           else if (java.util.Set.of("unverified", "dispatched", "position_changed", "state_matches")
               .contains(status)) state = "partial";

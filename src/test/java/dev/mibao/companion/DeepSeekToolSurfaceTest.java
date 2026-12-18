@@ -224,7 +224,7 @@ class DeepSeekToolSurfaceTest {
   void compactToolMenuIsOnByDefaultAndStillReducibleForLegacySaves() {
     assertTrue(new Store.Config().compactToolMenu, "compactToolMenu must default to true");
     assertEquals(
-        220,
+        225,
         ToolSchemas.all().size(),
         "the full schema stays available; only the default menu shrinks");
   }

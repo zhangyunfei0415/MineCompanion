@@ -2,6 +2,22 @@
 
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
 
+## 0.9.3rc4 · 2026-12-18
+
+- 发布页与标签：[v0.9.3rc4](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)（GitHub Pre-release，仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为公开 `Latest`）；对应标签 `v0.9.3rc4`（`main` Forge 1.20.1）与 `v0.9.3rc4-neoforge`（`neoforge-1.21.1` NeoForge 1.21.1）。本版仅构建与发布双平台 Baritone 后端，暂不开发 NeoNavigator，仍待实机联机验收。
+- 构建产物（双平台 `-03` 最终验收构建）：
+  - **Forge 1.20.1 · Java 17 · Baritone 1.10.1**（`forge-1.20.1-0.9.3rc4-03`）：`logistics-companion-0.9.3rc4.jar`（`17,955,900` 字节，SHA-256 `e91f9eca7751269e3fb499c92639fd60aca8494e61e1ee5973e677411646ac9b`）；源码包 `logistics-companion-0.9.3rc4-sources.jar`（`15,315,566` 字节，SHA-256 `a596021186c53ea509b4a256428c1a82eeef60b189c436bfff98b7f52a807685`）。
+  - **NeoForge 1.21.1 · Java 21 · Baritone 1.11.3**（`neoforge-1.21.1-0.9.3rc4-baritone-03`）：`logistics-companion-neoforge-1.21.1-baritone-0.9.3rc4.jar`（`19,175,687` 字节，SHA-256 `9cd893357363d6c4def9bf37e2cc903ad456b2271987dc45d6682c4a551e03af`）；源码包 `logistics-companion-neoforge-1.21.1-baritone-0.9.3rc4-sources.jar`（`11,948,612` 字节，SHA-256 `4abc7b95df72e2d85d748a4c2d8ed96b1dce1e01530e932e772f43d42da7d9c1`）。
+- 离线验证（`0` 失败 / `0` 错误 / `0` 跳过）：
+  - Forge 1.20.1：`test --rerun` `211` 套件 / `1,160` 项通过；`test-harness-lease-client.py` `28/28`、`test-harness-wake-bridge.py` `5/5`；`Store.class` `javap` 确认 SRG 重映射 `Minecraft.m_91087_` / `f_91069_`；通用核心 5 类 `0` 硬编码。
+  - NeoForge 1.21.1：`:test --rerun` `54` 套件 / `304` 项通过（含 `DeepSeekCacheTest` 10/10，228 工具未破 36KB 上限）、`:sharedCoreTest --rerun` `164` 套件 / `884` 项通过；Python Harness `9/9` + `28/28` + `5/5`；通用核心 5 类 `0` 硬编码。
+- 协作分工（`0.9.3rc1 → 0.9.3rc4`）：
+  - **项目维护者**：确定 `0.9.3` 双平台维持 Baritone、把复杂策略下沉至 Mod 本地执行器而非设置页的核心方向，并提供 NIFUaero、云梭 02 与樱花大规模备料等整合包实机反馈。
+  - **GPT-6.2 / 6.3 Astra & Codex**：编写 `0.9.3rc2` / `rc3` / `rc4` 规划与复审任务书；解决 Windows JDK Unix Domain Socket 回环故障并完成 `rc3` NeoForge 编译/手势/容器/DeepSeek 缓存修复；主导 `0.9.3rc4-02` 第二轮双平台攻坚与构建。
+  - **Gemini（Hydrogen / Neon）**：Hydrogen 完成樱花大规模备料基准复盘推动生产策略内化；Neon 主导 `rc2`/`rc3` 施工，完成 `rc4` 深度复审（15 P0 / 14 P1 / 8 P2 / 5 测试缺口），实现 NeoForge `0.9.3rc4-03` 全部 P0/P1 修复与五层零硬编码通用机器执行器（QED 迁移、异构 `acme:alloy_kiln` 泛化及跨模型技能复用），编写 Forge 迁移指南并复审检出 DeepSeek 移植中的 SRG 反射 P0 与 2 项 P1，完成双平台 GitHub 发布集成。
+  - **DeepSeek（`deepseek-v4.1-flash`）**：完成 `0.9.3rc4-01` 第一轮双平台 W2–W7 施工与 Forge rc3 回移；按迁移指南完成 Forge `0.9.3rc4-03` 46 个源码增量移植并完成 `Store.initialRoot` SRG 字节码重映射、`JeiTransferJob` 与 QED 预览 3 项复审修复。
+- 详细改动与发布校验见 [0.9.3rc4 发布说明](docs/releases/RELEASE-0.9.3rc4.md) 与 [通用机器设计](docs/0.9.3rc4-GENERIC-MACHINE-DESIGN.md)。
+
 ## 0.9.2 · 2026-12-12
 
 - 发布页与标签：[v0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2)（`prerelease: true`，仍保留 [`v0.9.0`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) 为 `Latest` 正式版）；对应标签 `v0.9.2`（`main`）与 `v0.9.2-neoforge`（`neoforge-1.21.1`）。
@@ -283,8 +299,8 @@
   - Claude Opus（`claude --model opus`）+ Astra（`gpt-6.2-astra`，Codex CLI）+ Gemini：完成多人 `@` 触发触发机制、异步长轮询、双模式安全公屏回复与 `GUEST` 只读硬沙箱方案的只读联合架构评审并对齐落地方案。
   - Gemini：实现两阶段 `@` 收件箱、`wait_events` 非阻塞长轮询、HARNESS 任务结案接口、API/HARNESS 双模式自然应答、独立 `GUEST_IO` 隔离通道及 `HarnessController.currentScope()` 作用域统一，补充 2 套离线单测、完成构建及 `rc6` 备份 / `rc7` 部署。
 - 核心改动：
-  1. **符号 `@` 识别、UUID 身份分级与 `GUEST` 硬沙箱**：新增 [MentionPolicy.java](file:///D:/Companion%20mod/companion-mod/src/main/java/dev/mibao/companion/MentionPolicy.java) 与 [PlayerMentionInbox.java](file:///D:/Companion%20mod/companion-mod/src/main/java/dev/mibao/companion/PlayerMentionInbox.java)，支持 `@配置名` / `@游戏账号ID` 与全角 `＠`，按真实 UUID 严格区分 `OWNER / ADMIN / MEMBER / GUEST`（防同名冒充与撤销成员）；授权成员句首硬指令（含新增 `duty` 值守口令）秒级直行，其余请求走两阶段 `player_mention` 对话收件箱，避免空闲聊天占死 `CommunityBoard`。新增默认关闭配置 `allowGuestChat`（`Store` / `PermissionView` / `WorkbenchSettingsViews` / `SettingsCatalog`），开启后未授权访客仅走只读安全聊天，`GUEST_READONLY_TOOLS` 严禁一切世界写入/持久化/执行命令副作用。
-  2. **非阻塞 `wait_events` 长轮询与 HARNESS 队列闭环**：新增 [HarnessEventHub.java](file:///D:/Companion%20mod/companion-mod/src/main/java/dev/mibao/companion/HarnessEventHub.java)，升级 [HarnessHttp.java](file:///D:/Companion%20mod/companion-mod/src/main/java/dev/mibao/companion/HarnessHttp.java) 异步写回通道，使 `wait_events`（支持 `kinds=["player_mention"]`、最长 20 秒、上限 4 路并发）挂起时不占用主请求线程池与游戏主线程；新增 `mentions`、`reply_to_mention`、`accept_mention_work`、`complete_mention_task` MCP 工具，彻底解决 HARNESS 模式下 `CommunityBoard` `ACTIVE` 永不结案的卡死问题；统一 `HarnessController.currentScope()`（`world|dimension`）保证收件箱/事件/工作接收作用域严格一致。
+  1. **符号 `@` 识别、UUID 身份分级与 `GUEST` 硬沙箱**：新增 [MentionPolicy.java](src/main/java/dev/mibao/companion/MentionPolicy.java) 与 [PlayerMentionInbox.java](src/main/java/dev/mibao/companion/PlayerMentionInbox.java)，支持 `@配置名` / `@游戏账号ID` 与全角 `＠`，按真实 UUID 严格区分 `OWNER / ADMIN / MEMBER / GUEST`（防同名冒充与撤销成员）；授权成员句首硬指令（含新增 `duty` 值守口令）秒级直行，其余请求走两阶段 `player_mention` 对话收件箱，避免空闲聊天占死 `CommunityBoard`。新增默认关闭配置 `allowGuestChat`（`Store` / `PermissionView` / `WorkbenchSettingsViews` / `SettingsCatalog`），开启后未授权访客仅走只读安全聊天，`GUEST_READONLY_TOOLS` 严禁一切世界写入/持久化/执行命令副作用。
+  2. **非阻塞 `wait_events` 长轮询与 HARNESS 队列闭环**：新增 [HarnessEventHub.java](src/main/java/dev/mibao/companion/HarnessEventHub.java)，升级 [HarnessHttp.java](src/main/java/dev/mibao/companion/HarnessHttp.java) 异步写回通道，使 `wait_events`（支持 `kinds=["player_mention"]`、最长 20 秒、上限 4 路并发）挂起时不占用主请求线程池与游戏主线程；新增 `mentions`、`reply_to_mention`、`accept_mention_work`、`complete_mention_task` MCP 工具，彻底解决 HARNESS 模式下 `CommunityBoard` `ACTIVE` 永不结案的卡死问题；统一 `HarnessController.currentScope()`（`world|dimension`）保证收件箱/事件/工作接收作用域严格一致。
   3. **双模式自然应答与公屏防注入**：升级 `ChatOutbox.offerSafe` 与 `Messages.mentionReply`（硬拦截 `/` 开头指令、`BRIEF` 模式允许每单 1 次 `ACK` 与 `FINAL`、`publicReply` 关闭时立即停发），修复原 `reply` 工具误泄公屏问题；`Agent` 在 API 模式下支持调用工具前先发自然开场应答（`ACK`）、跳过多人入口的 `local()` 快捷口令，并为 `GUEST` 提供隔离 `GUEST_IO` 零工具闲聊通道（零历史/记忆/录制持久化）。
   4. **新增离线 JUnit 5 测试**：`MentionPolicyAndInboxTest`（4 用例）与 `HarnessEventHubAndHttpTest`（2 用例，含真实本地回环 `HarnessHttp` 挂满 4 路 `wait_events` 时 `status`/`heartbeat` 无阻塞并发实测）。
 - 自动化验证：`.\build-local.ps1 -Tasks @('build','--offline','--console=plain')` 全绿（**158 个测试套件 / 783 项测试**，0 失败 / 0 错误 / 0 跳过）；`test-harness-lease-client.py` **28 项全部通过**（`0.042s`）；`coremods/companion_input.js` SHA-256 保持 `0D70D197D7179F380139A9310A652C9D62A8918A204AC359B11E33C7D0F29CD4` 不变。已完成 `rc6` 备份至 `mods_backup\` 并部署 `logistics-companion-0.8.8rc7.jar` 至实机 `mods\` 目录。

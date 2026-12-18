@@ -119,6 +119,15 @@ public final class MenuClickJob extends Actions.Job {
         finishResult("失败：槽位越界。");
         return;
       }
+      if (!stow && Store.config.wirelessTerminalAdapt && type == ClickType.QUICK_MOVE) {
+        var targetSlotObj = m.getSlot(target);
+        if (targetSlotObj.container != mc().player.getInventory()
+            && targetSlotObj.getItem().getCount() > 64) {
+          finish(
+              "失败：[OVERSTACK_SLOT_BLOCKED] 检测到超堆(>64)容器槽，禁止 QUICK_MOVE；请改用定量 PICKUP 且勿全局禁用当前模组。");
+          return;
+        }
+      }
       if (type == ClickType.SWAP) {
         var source = m.getSlot(target);
         var held = mc().player.getInventory().getItem(button);
@@ -174,6 +183,9 @@ public final class MenuClickJob extends Actions.Job {
                   ? (type == ClickType.QUICK_MOVE
                       ? "部分完成：[QUICK_MOVE_NO_EFFECT] 服务器确认快捷转移未生效（目标模组容器可能未实现 Shift 转移），建议改用 deposit/fetch 或普通 PICKUP 点击。"
                           + AdapterHint.sentence(MenuContext.adapterFamily())
+                          + (Store.config.wirelessTerminalAdapt && priorTarget.getCount() > 64
+                              ? " 检测到超堆(>64)存储槽，请改用定量 PICKUP 且勿全局禁用当前模组。"
+                              : "")
                       : "部分完成：服务器确认槽位没有变化，请检查物品、槽位条件或机器适配。")
                   : observed
                       ? "成功：已取得服务器同步，目标槽或鼠标确有变化；异步结果不同于预测，须重新观察实际数量，不代表生产已完成。"
@@ -210,6 +222,13 @@ public final class MenuClickJob extends Actions.Job {
     if (!stowIssued) {
       // Only before the stow click: afterwards an empty cursor is just the client prediction.
       if (carried.isEmpty()) {
+        if (Store.config.wirelessTerminalAdapt
+            && !PlayerEvidence.cursorConfirmed()
+            && !MenuContext.synchronizedNow()
+            && !(m instanceof net.minecraft.world.inventory.InventoryMenu)) {
+          finish("部分完成：[CURSOR_UNVERIFIED] 客户端光标为空但服务器尚未确认，请先 resync_inventory，不要盲目 stow_cursor。");
+          return;
+        }
         stowDone = true;
         return;
       }

@@ -143,8 +143,8 @@ public final class TargetedInteractionJob extends Actions.Job {
         nav.stop();
         navigationStopped = true;
       }
-      if (mc().player.getDeltaMovement().horizontalDistanceSqr() > 0.0004
-          && ++velocitySettleTicks < 6) {
+      if (mc().player.getDeltaMovement().horizontalDistanceSqr() > 0.0004) {
+        if (++velocitySettleTicks >= 12) finish("[STANCE_MOVING] 站位未稳定，未发送");
         return;
       }
       if (sneak && !sneakHold.holdReady("TargetedInteractionJob")) {
@@ -157,15 +157,28 @@ public final class TargetedInteractionJob extends Actions.Job {
                   pos, mc().player.getEyePosition(), face, targetUv.u(), targetUv.v())
               : Reach.faceFrom(pos, mc().player.getEyePosition(), face);
       if (hit == null) {
-        finish(explicitSubHit ? "失败：指定面子区域(" + subSlotLabel + ")不可见或被遮挡" : "失败：指定面不可见");
+        finish((explicitSubHit ? "失败：指定面子区域(" + subSlotLabel + ")不可见" : "失败：指定面不可见")
+            + Reach.blockedBy(pos));
         return;
       }
       if (!aim.ready(hit.getLocation())) {
         rotSettleTicks = 0;
+        if (aim.timedOut()) finish("[AIM_TIMEOUT] 瞄准未收敛，未发送");
         return;
       }
       if (left && explicitSubHit && ++rotSettleTicks < 2) {
         Actions.look(hit.getLocation());
+        return;
+      }
+      if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu
+          || mc().player.isSpectator() || !mc().level.getWorldBorder().isWithinBounds(pos)) {
+        finish("[WRONG_CONTEXT] 当前菜单、模式或边界已变化，未发送定向交互");
+        return;
+      }
+      var held = mc().player.getItemInHand(hand);
+      if (item.equals("empty_hand") ? !held.isEmpty()
+          : !item.isBlank() && !Actions.match(held, item)) {
+        finish("[ITEM_CHANGED] 手持物品已变化，未发送定向交互");
         return;
       }
       var state = mc().level.getBlockState(pos);

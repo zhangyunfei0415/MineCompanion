@@ -2,6 +2,7 @@ package dev.mibao.companion;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.inventory.ClickType;
@@ -18,7 +19,16 @@ public final class AeTransferJob extends Actions.Job {
   private String fingerprint;
   private long stored;
   private int requested, resolvedSlot, inventory, completed, delay;
-  private boolean sent, stowing, networkDrift;
+  private boolean sent, stowing, bulkShiftStep, volatileSourceSeen;
+  private int currentStep = 1;
+  private String networkIdentity = "unknown";
+  private long startRevision;
+  private MaterialTransferOperation transfer;
+  private com.google.gson.JsonObject recovery;
+  private String stowNote = "";
+  private CursorStowJob cursorStow;
+  private int stowTicks;
+  private Map<String, Integer> bagSnapshotBeforeStep = Map.of();
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -51,6 +61,21 @@ public final class AeTransferJob extends Actions.Job {
         menu = mc().player.containerMenu;
         if (!mc().player.containerMenu.getCarried().isEmpty())
           throw new IllegalArgumentException("先收好鼠标物品");
+        networkIdentity = AeTerminalBridge.networkIdentityHint();
+        if (Store.config.wirelessTerminalAdapt) {
+          var binding = WirelessTerminalAdapter.currentBinding();
+          if (binding.isWirelessMenu()) {
+            var caps = WirelessTerminalAdapter.inspectOpenMenu();
+            if (!binding.valid() || (!deposit && !caps.canFetch()) || (deposit && !caps.canDeposit())) {
+              throw new IllegalArgumentException(
+                  "[WIRELESS_TERMINAL_UNAVAILABLE] "
+                      + (binding.invalidReason().isBlank()
+                          ? caps.fallbackAdvice()
+                          : binding.invalidReason()));
+            }
+          }
+        }
+        if (item.contains("#sha256:") && reconcileExisting(item)) return;
         if (deposit) {
           List<AeTransferProof.DepositSlot> matching = new ArrayList<>();
           for (int i = 0; i < 36; i++) {
@@ -70,6 +95,8 @@ public final class AeTransferJob extends Actions.Job {
           fingerprint = WorldSense.fingerprint(e.stack());
           if (e.stored() < requested) throw new IllegalArgumentException("AE库存不足");
         }
+        if (reconcileExisting(fingerprint)) return;
+        MaterialTransferOperation.requireSourceClear(dimension, fingerprint, false, networkIdentity, deposit);
         inventory = actual();
         stored = AeTerminalBridge.amount(fingerprint);
         PlayerEvidence.begin();
@@ -85,7 +112,12 @@ public final class AeTransferJob extends Actions.Job {
         }
       }
       if (menu != mc().player.containerMenu) throw new IllegalArgumentException("AE菜单已变化，已发动作不重放");
+      if (recovery != null) {
+        verifyRecovery();
+        return;
+      }
       if (!sent) {
+        bagSnapshotBeforeStep = PlayerEvidence.actual("*");
         if (deposit) {
           int index = -1;
           for (int i = 0; i < mc().player.containerMenu.slots.size(); i++) {
@@ -96,6 +128,11 @@ public final class AeTransferJob extends Actions.Job {
             }
           }
           if (index < 0) throw new IllegalArgumentException("当前菜单没有该玩家槽");
+          currentStep = requested;
+          bulkShiftStep = false;
+          startRevision = PlayerEvidence.revision;
+          transfer.begin(requested, completed, inventory, stored);
+          sent = true;
           mc().gameMode
               .handleInventoryMouseClick(
                   mc().player.containerMenu.containerId,
@@ -103,12 +140,46 @@ public final class AeTransferJob extends Actions.Job {
                   0,
                   ClickType.QUICK_MOVE,
                   mc().player);
-        } else
-          AeTerminalBridge.interaction(
-              AeTerminalBridge.find(fingerprint).serial(), "PICKUP_SINGLE");
-        sent = true;
+        } else {
+          var entry = AeTerminalBridge.find(fingerprint);
+          var source = entry.serial();
+          int remaining = Math.max(1, requested - completed);
+          int stackCap = (int) Math.min(entry.stored(), entry.stack().getMaxStackSize());
+          boolean tryBulk =
+              Store.config.aeBulkFetch
+                  && !volatileSourceSeen
+                  && stackCap > 1
+                  && remaining >= stackCap
+                  && AeTerminalBridge.supportsBulkShift()
+                  && InventoryCapacityPlanner.simulateOccupancy(
+                          bagSlotsSnapshot(),
+                          Map.of(),
+                          List.of(
+                              new InventoryCapacityPlanner.ItemSpec(
+                                  fingerprint, stackCap, Math.max(1, entry.stack().getMaxStackSize()))),
+                          List.of(),
+                          null)
+                      .fits();
+          currentStep = tryBulk ? stackCap : 1;
+          bulkShiftStep = tryBulk;
+          startRevision = PlayerEvidence.revision;
+          transfer.begin(currentStep, completed, inventory, stored);
+          sent = true;
+          AeTerminalBridge.interaction(source, tryBulk ? "SHIFT_CLICK" : "PICKUP_SINGLE");
+          if (tryBulk) stowing = true;
+        }
         delay = 0;
-        if (deposit) MenuRefresh.request();
+        if (deposit || bulkShiftStep) MenuRefresh.request();
+        return;
+      }
+      if (cursorStow != null) {
+        if (++stowTicks <= 80) {
+          cursorStow.tick();
+        } else {
+          cursorStow.stop();
+          cursorStow = null;
+          stowNote = "鼠标收回未取得服务器确认，保留现场";
+        }
         return;
       }
       if (!deposit
@@ -118,12 +189,14 @@ public final class AeTransferJob extends Actions.Job {
           && mc().player.containerMenu.getCarried().getCount() == 1) {
         stowing = true;
         delay = 0;
-        Actions.job =
+        stowTicks = 0;
+        cursorStow =
             new CursorStowJob(
                 result -> {
-                  Actions.job = this;
-                  if (Rules.actionFailed(result)) finish("部分完成：AE已取到鼠标；" + result);
+                  stowNote = result;
+                  cursorStow = null;
                 });
+        cursorStow.managed = true;
         return;
       }
       if (++delay > 100) {
@@ -132,53 +205,70 @@ public final class AeTransferJob extends Actions.Job {
                 + completed
                 + " / "
                 + requested
-                + "；当前动作已发送但双方数量未共同确认，停止且不重放，请ae_inventory和observe核对。";
-        var carried = mc().player.containerMenu.getCarried();
-        if (!deposit && !stowing && !carried.isEmpty() && Actions.match(carried, fingerprint)) {
-          // The cursor holds what this job fetched; stow it before ending instead of leaving it.
-          stowing = true;
-          Actions.job =
-              new CursorStowJob(
-                  result -> {
-                    Actions.job = this;
-                    finish(report + "已尝试收回本次取到鼠标的物品：" + result);
-                  });
-          return;
-        }
+                + "；双方数量未共同确认，原操作 " + transfer.reference()
+                + "。请查看ae_inventory 与 observe。"
+                + (stowNote.isBlank() ? "" : " 鼠标收回步骤：" + stowNote);
         finish(report);
         return;
       }
       if (delay % 4 != 0) return;
-      int step = deposit ? requested : 1;
+      int step = deposit ? requested : currentStep;
       int expected = inventory + (deposit ? -step : step);
       long expectedNetwork = stored + (deposit ? step : -step);
       int actualNow = actual();
       int serverNow = PlayerEvidence.total(PlayerEvidence.confirmed(fingerprint));
       long networkNow = AeTerminalBridge.amount(fingerprint);
-      boolean exact =
-          AeTransferProof.confirmed(
-              PlayerEvidence.revision > 0,
-              deposit,
-              step,
-              inventory,
-              actualNow,
-              serverNow,
-              stored,
-              networkNow);
-      // Other automation may move the same item meanwhile: after the stow settles, a server-confirmed
-      // +1 in the player inventory proves the fetch; the network count is only a note then.
-      boolean playerOnly =
-          !exact
-              && !deposit
-              && stowing
-              && delay >= 20
-              && mc().player.containerMenu.getCarried().isEmpty()
-              && PlayerEvidence.revision > 0
-              && actualNow - inventory == step
-              && serverNow == actualNow;
-      if (exact || playerOnly) {
+      boolean cursorEmpty = mc().player.containerMenu.getCarried().isEmpty();
+      boolean concurrentMutation =
+          TransferAttribution.hasUnexpectedConcurrentGain(
+              bagSnapshotBeforeStep, PlayerEvidence.actual("*"), fingerprint, step);
+      var verdict =
+          deposit
+              ? TransferAttribution.evaluateDepositStep(
+                  PlayerEvidence.revision > startRevision,
+                  true,
+                  true,
+                  cursorEmpty,
+                  step,
+                  inventory,
+                  actualNow,
+                  serverNow,
+                  stored,
+                  networkNow)
+              : TransferAttribution.evaluateExtractionStep(
+                  PlayerEvidence.revision > startRevision,
+                  true,
+                  true,
+                  stowing && cursorStow == null,
+                  cursorEmpty,
+                  PlayerEvidence.cursorConfirmed(),
+                  step,
+                  inventory,
+                  actualNow,
+                  serverNow,
+                  stored,
+                  networkNow,
+                  concurrentMutation);
+
+      if (verdict.attribution() == TransferAttribution.SourceAttribution.DYNAMIC_UNATTRIBUTED
+          && verdict.actionLockReleased()
+          && delay >= 40) {
+        volatileSourceSeen = true;
+        var receipt =
+            TransferAttribution.buildAggregateReceipt(
+                requested, completed, 0, step, false, false, transfer.reference());
+        boolean savedRelease =
+            transfer.settleDynamicUnattributed(
+                step, receipt.sourceVerifiedTotal(), receipt.playerConfirmedTotal(), receipt.toJson());
+        var finalReceipt =
+            TransferAttribution.buildAggregateReceipt(
+                requested, completed, 0, step, false, savedRelease, transfer.reference());
+        finish(finalReceipt.toJson().toString());
+        return;
+      }
+      if (verdict.attribution() == TransferAttribution.SourceAttribution.VERIFIED_EXACT && cursorEmpty) {
+        transfer.confirm();
         completed += step;
-        if (playerOnly) networkDrift = true;
         if (completed == requested) {
           finish(
               "成功：AE"
@@ -186,27 +276,83 @@ public final class AeTransferJob extends Actions.Job {
                   + " "
                   + completed
                   + (deposit ? "（来自背包槽位 " + resolvedSlot + "）" : "")
-                  + (networkDrift
-                      ? "；期间该物品网络数量另有变动（当前 "
-                          + networkNow
-                          + "），取出以服务器背包回执核对，网络数量仅作附注。未使用创造复制。"
-                      : "；客户端网络数量与服务器背包变化共同核对。未使用创造复制。"));
+                  + "；客户端网络数量与服务器背包变化共同核对。未使用创造复制。");
           return;
         }
         inventory = expected;
-        stored = playerOnly ? networkNow : expectedNetwork;
+        stored = expectedNetwork;
         PlayerEvidence.begin();
         sent = false;
         stowing = false;
+        bulkShiftStep = false;
         return;
       }
     } catch (RuntimeException | LinkageError e) {
-      finish((sent ? "部分完成：动作可能已生效；" : "失败：") + e.getMessage() + "；没有自动重试。");
+      finish((sent ? "部分完成：原操作 " + transfer.reference() + " 可能已生效；" : "失败：")
+          + e.getMessage() + "；没有自动重试。");
+    }
+  }
+
+  private List<InventoryCapacityPlanner.BagSlot> bagSlotsSnapshot() {
+    List<InventoryCapacityPlanner.BagSlot> list = new ArrayList<>(36);
+    for (int i = 0; i < 36; i++) {
+      var s = mc().player.getInventory().getItem(i);
+      list.add(
+          new InventoryCapacityPlanner.BagSlot(
+              i,
+              s.isEmpty() ? "" : WorldSense.fingerprint(s),
+              s.getCount(),
+              Math.max(1, s.getMaxStackSize()),
+              !s.isEmpty() && LogisticsRuntime.protectedItem(s),
+              0));
+    }
+    return list;
+  }
+
+  private boolean reconcileExisting(String key) {
+    transfer =
+        new MaterialTransferOperation(dimension, key, "AE", MenuContext.source(), deposit, networkIdentity);
+    var old = transfer.pending();
+    if (old == null) return false;
+    if (!transfer.canReconcile(old))
+      throw new IllegalArgumentException("原操作 " + transfer.reference()
+          + " 的原终端会话已失效或不匹配，请在工作台恢复记录核实；未再次派发");
+    fingerprint = key;
+    recovery = old;
+    PlayerEvidence.begin();
+    MenuRefresh.request();
+    return true;
+  }
+
+  private void verifyRecovery() {
+    if (++delay > 100) {
+      finish("部分完成：原操作 " + transfer.reference() + " 缺少双侧证据，仍待核实。");
+      return;
+    }
+    if (delay % 4 != 0 || !mc().player.containerMenu.getCarried().isEmpty()) return;
+    int before = recovery.get("held_before").getAsInt();
+    long sourceBefore = recovery.get("source_before").getAsLong();
+    int step = recovery.get("step_count").getAsInt();
+    if (AeTransferProof.confirmed(
+        PlayerEvidence.revision > 0, deposit, step, before, actual(),
+        PlayerEvidence.total(PlayerEvidence.confirmed(fingerprint)), sourceBefore,
+        AeTerminalBridge.amount(fingerprint))) {
+      var ref = transfer.reference();
+      transfer.confirm();
+      finish("已核实原操作 " + ref + " 的 " + step + " 个物品。本次未派发新转移。");
     }
   }
 
   @Override
+  void stop() {
+    if (cursorStow != null) cursorStow.stop();
+    cursorStow = null;
+    super.stop();
+  }
+
+  @Override
   String interrupted() {
-    return "AE操作已停止；已发出步骤可能生效，重新观察双方数量，不重放旧请求。";
+    return sent ? "AE操作已停止。原操作 " + transfer.reference()
+        + " 待核实，重新观察双方数量。" : "";
   }
 }
