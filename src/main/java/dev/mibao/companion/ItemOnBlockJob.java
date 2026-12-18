@@ -39,6 +39,11 @@ public final class ItemOnBlockJob extends Actions.Job {
     operation = new ItemOnBlockOperation(p, item, face, sneak, stanceRadius, hitU, hitV, subSlot);
   }
 
+  ItemOnBlockJob cauldronOnly(boolean required) {
+    operation.cauldronOnly = required;
+    return this;
+  }
+
   void tick() {
     Actions.status = "使用物品作用于目标 · 走位/同步/核验";
     int r = operation.tick();

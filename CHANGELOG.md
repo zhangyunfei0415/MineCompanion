@@ -1,3 +1,12 @@
+# 0.9.3rc4 · 2026-12-18
+
+- 双平台 Baritone 预发布版（Forge 1.20.1 `forge-1.20.1-0.9.3rc4-03` + NeoForge 1.21.1 `neoforge-1.21.1-0.9.3rc4-baritone-03`，仍保留 `v0.9.2` 为 `Latest` 正式版；暂不打包 NeoNavigator）：
+  - **零硬编码通用机器执行器与跨模型技能复用（`0.9.3rc4-03`）**：五层架构（`GenericMachineSpec` / `GenericMachineLayoutResolver` / `GenericMachineEngine` / `MachineSkillStore` / `GenericMachineJob`），模组数据隔离至 `GenericMachineCatalog`（核心 5 类 0 硬编码）；支持坐标+`container_slot` 布局解析防偏移与 `LAYOUT_UNVERIFIED` 零点击拦截、Type 1 网格与 Type 2 多输入/燃料/按钮触发/延时消耗/副产物/`QUICK_MOVE -> PICKUP` 兜底取物及光标优先收回、5/8 热恢复与实时撤权、`CANDIDATE -> VERIFIED -> INVALIDATED` 脱敏跨模型复用，QED 默认经通用引擎执行（`legacyQedFallback=false`），工具数维持 228 未破 36K 前缀缓存上限。
+  - **精确手势、多批合成、容量预测与三阶段酿造/JEI（`0.9.3rc3` + `0.9.3rc4`）**：`GridFillPlanner` / `CraftBatchJob` 精确整堆/半堆/均分拖拽与主背包 `0..35` 请求/实核批数分离；`InventoryCapacityPlanner` 修复 `STAGE_TO_CONTAINER` 计数与配方 DAG 保护；`BrewRecipePlan` / `BrewJob` / `BottleFillPolicy` 打通强效药水三阶段酿造、装瓶前空格检查与水锅补水、烈焰粉放行、半壶热恢复；`JeiTransferJob` 补齐模组菜单同步等待与 Forge `ResourceLocation.tryParse` 容错。
+  - **任务账本、双边部分核销与 F8 恢复解锁（`0.9.3rc2` + `0.9.3rc4`）**：`ProductionCheckpoint` + `OperationLedger` 支持 `transfer_partial` / `VERIFIED_PARTIAL` 双边半数/增量结案、零写入拒绝记 `"cancelled"` 与 ≤2,048 字符 `PrepTaskSummary`；`RecoveryReview` 停止屏蔽 `auto_isolated` 硬锁并支持 F8 `commit()` 逐条核销解锁；`AeTransferJob` 修正单/批量并发增益检测，Forge 1.20.1 `Store.initialRoot()` 改用直接 SRG 字节码重映射（`javap` 验证 `m_91087_` / `f_91069_`）。
+  - **三档审批、站台票据与导航安全（`0.9.3rc4`）**：`ApprovalPresetPolicy`（`request_each`/`smart_custody`/`full_custody`，`REQUEST_EACH` 不可被 `askApproved` 绕过）与 `ApprovalBindingPolicy`（嵌套坐标/`epoch`/120s 绑定）；F8 权限开关即时撤权；`Actions.Job.childJob` 暂停延迟回调；`BaritoneNavigation` `[AERIAL_GUARD]`、营火/有害流体防护与 `TemporaryFacilityRecord` 临设账本。
+  - **离线验证基线**：Forge `test --rerun` `211` 套件 / `1,160` 项 + Python `28/28` & `5/5`；NeoForge `:test --rerun` `54` 套件 / `304` 项 + `:sharedCoreTest --rerun` `164` 套件 / `884` 项 + Python `9/9` & `28/28` & `5/5` 全部通过（0 失败 / 0 错误 / 0 跳过；真实整合包实机尚待验收）。详见 [0.9.3rc4 发布说明](docs/releases/RELEASE-0.9.3rc4.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
+
 # 0.9.2 · 2026-12-12
 
 - 双平台预发布版（Forge 1.20.1 `baritone` + NeoForge 1.21.1 `baritone` / `neonav` 三构建，仍保留 `v0.9.0` 为 `Latest` 正式版），收口整合 `0.9.2rc1`、`0.9.2rc2`、`0.9.2-deepseek` 与 GPT-6.3 Astra 终审 Codex 加固及 Forge 回移：

@@ -112,6 +112,84 @@ class Client:
                 pass
         return self.call('connect',lease=False)
 
+def classify_blocked_reason(receipt):
+    """Map a blocked/timeout receipt to a safe next action without replaying the request."""
+    if not isinstance(receipt,dict):
+        return {'reason_code':'UNKNOWN','next_action':'inspect_receipt'}
+    code=str(receipt.get('reason_code') or '').strip().upper()
+    text=json.dumps(receipt,ensure_ascii=False)
+    if not code:
+        for candidate in ('HUMAN_PAUSED','NEEDS_APPROVAL','RECOVERY_REQUIRED','LEASE_INVALID','BUSY','ACTION_TIMEOUT'):
+            if candidate in text:
+                code=candidate;break
+    mapping={
+        'BUSY':'wait_idle_and_retry',
+        'HUMAN_PAUSED':'respect_human_pause_wait_resume',
+        'NEEDS_APPROVAL':'wait_player_approval',
+        'RECOVERY_REQUIRED':'wait_health_recovery',
+        'LEASE_INVALID':'reacquire_lease',
+        'ACTION_TIMEOUT':'poll_existing_request_id',
+    }
+    return {'reason_code':code or 'BLOCKED','next_action':mapping.get(code,'inspect_state_and_replan')}
+
+def run_action_to_completion(client,tool,args=None,request_id=None,poll_interval=0.25,timeout=30.0,clock=time.monotonic,sleep=time.sleep):
+    """Submit an action once, then poll the same request_id until it is terminal."""
+    req_id=request_id or str(uuid.uuid4())
+    res=client.action(tool,dict(args or {}),request_id=req_id,wait=0)
+    if isinstance(res,dict):
+        res.setdefault('request_id',req_id)
+    deadline=clock()+max(0.1,float(timeout))
+    while isinstance(res,dict) and res.get('state')=='running':
+        if clock()>=deadline:
+            return {'state':'timeout','tool':tool,'request_id':req_id,'reason_code':'ACTION_TIMEOUT','next_action':'poll_existing_request_id','last_receipt':res}
+        sleep(max(0.05,min(float(poll_interval),max(0.05,deadline-clock()))))
+        res=client.call('receipt',{'request_id':req_id},lease=False)
+        if isinstance(res,dict):
+            res.setdefault('request_id',req_id)
+    if isinstance(res,dict) and res.get('state')=='blocked':
+        res=dict(res);res.setdefault('blocked_classification',classify_blocked_reason(res))
+    return res
+
+def wait_idle(client,timeout=15.0,poll_interval=0.25,clock=time.monotonic,sleep=time.sleep):
+    """Wait for an idle harness without issuing a probing action."""
+    deadline=clock()+max(0.1,float(timeout))
+    while True:
+        st=client.call('status',lease=False)
+        last=st if isinstance(st,dict) else {}
+        if last.get('paused') or last.get('human_paused'):
+            return {'idle':False,'reason_code':'HUMAN_PAUSED','next_action':'respect_human_pause_wait_resume','status':last}
+        if not bool(last.get('busy') or last.get('job_running') or last.get('compacting')):
+            return {'idle':True,'status':last}
+        if clock()>=deadline:
+            return {'idle':False,'reason_code':'BUSY','next_action':'wait_idle_and_retry','status':last}
+        sleep(max(0.05,min(float(poll_interval),max(0.05,deadline-clock()))))
+
+def observe_sync(client,compact=False,timeout=10.0):
+    """Run a read-only observation and parse payload only after a terminal returned receipt."""
+    tool='observe_compact' if compact else 'observe'
+    res=run_action_to_completion(client,tool,{},timeout=timeout)
+    if not isinstance(res,dict) or res.get('state')!='returned':
+        return {'ok':False,'receipt':res}
+    raw=res.get('result')
+    if isinstance(raw,dict):
+        return {'ok':True,'observation':raw,'receipt':res}
+    if isinstance(raw,str):
+        try:
+            parsed=json.loads(raw)
+            if isinstance(parsed,dict):
+                return {'ok':True,'observation':parsed,'receipt':res}
+        except ValueError:
+            pass
+    return {'ok':False,'receipt':res}
+
+def organize_and_wait(client,timeout=30.0):
+    """Compact inventory, then wait until idle before touching a container."""
+    res=run_action_to_completion(client,'organize_inventory',{},timeout=timeout)
+    if not isinstance(res,dict) or res.get('state')!='returned':
+        return {'ok':False,'receipt':res}
+    idle=wait_idle(client,timeout=timeout)
+    return {'ok':bool(idle.get('idle')),'receipt':res,'idle_check':idle}
+
 def start_keeper(connection,generation,seconds):
     # No token or lease on the command line. The child uses only the local protected connection files.
     command=[sys.executable,'-X','utf8',str(Path(__file__).resolve()),'--connection',str(connection),'maintain','--generation',generation,'--seconds',str(seconds)]

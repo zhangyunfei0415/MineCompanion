@@ -198,11 +198,11 @@ final class WorkbenchPages {
         () -> run("熔炼 " + productionItem + "|" + productionCount));
     button("准备工作台和炉", x, 136, 135, () -> run("准备工坊"));
     button(
-        "恢复记录",
+        "待核实订单与物料",
         x + 141,
         136,
         Math.min(120, w - 141),
-        () -> minecraft.setScreen(new NoticeScreen(ui, RecoveryLedger.human())));
+        () -> minecraft.setScreen(new WorkbenchRecoveryScreen(ui)));
     button("使用手中物品", x, 163, 135, () -> run("使用 *|40|main|hold"));
     button("放置指定方块", x + 141, 163, Math.min(120, w - 141), () -> run("放置 " + productionItem));
     labels.add(new Label(cut("制作=新增产物；熔炼=输入数量。普通原版/模组工作台配方，普通炉。", w), x, 194));
@@ -394,11 +394,11 @@ final class WorkbenchPages {
           }
         });
     button(
-        "生产恢复记录",
+        "待核实订单与物料",
         x,
         73,
-        116,
-        () -> minecraft.setScreen(new NoticeScreen(ui, RecoveryLedger.human())));
+        120,
+        () -> minecraft.setScreen(new WorkbenchRecoveryScreen(ui)));
     button(
         "本窗口消息",
         x + 122,

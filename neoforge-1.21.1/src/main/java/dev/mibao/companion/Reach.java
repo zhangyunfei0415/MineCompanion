@@ -4,9 +4,37 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.*;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Use the first actual outline hit and its face, rather than synthesizing a hit through a wall. */
 public final class Reach {
+  static BlockPos filledBucketDestination(BlockHitResult hit, boolean water) {
+    var mc = Minecraft.getInstance();
+    var clicked = hit.getBlockPos();
+    var state = mc.level.getBlockState(clicked);
+    var fluid = water ? net.minecraft.world.level.material.Fluids.WATER : net.minecraft.world.level.material.Fluids.LAVA;
+    if (state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlockContainer container
+        && container.canPlaceLiquid(mc.player, mc.level, clicked, state, fluid))
+      return clicked;
+    return clicked.relative(hit.getDirection());
+  }
+
+  /** Reproduce the native bucket ray from today's eye position before a use-item-only dispatch. */
+  static BlockHitResult bucketRay(Vec3 aimPoint, boolean refill) {
+    var mc = Minecraft.getInstance();
+    if (mc.level == null || mc.player == null || mc.gameMode == null) return null;
+    var eye = mc.player.getEyePosition();
+    var toward = aimPoint.subtract(eye);
+    double range = NeoItemCompat.blockReach();
+    if (toward.lengthSqr() < 1e-8 || toward.lengthSqr() > range * range) return null;
+    var hit = mc.level.clip(new ClipContext(eye, eye.add(toward.normalize().scale(range)),
+        ClipContext.Block.OUTLINE, refill ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.NONE,
+        mc.player));
+    return hit.getType() == HitResult.Type.BLOCK && !hit.isInside()
+        && mc.level.hasChunkAt(hit.getBlockPos())
+        ? hit : null;
+  }
+
   public static BlockHitResult faceFrom(BlockPos pos, Vec3 eye, Direction face) {
     return faceFrom(pos, eye, face, hit -> true);
   }
@@ -17,16 +45,9 @@ public final class Reach {
     if (!mc.level.hasChunkAt(pos)) return null;
     double range = NeoItemCompat.blockReach() - .05;
     if (eye.distanceToSqr(Vec3.atCenterOf(pos)) > (range + 1) * (range + 1)) return null;
-    var shape = mc.level.getBlockState(pos).getShape(mc.level, pos);
-    if (shape.isEmpty()) return faceFrom(pos, eye, face);
+    var shape = mc.level.getBlockState(pos).getShape(mc.level, pos, CollisionContext.of(mc.player));
+    if (shape.isEmpty()) return null;
     var bounds = shape.bounds();
-    double ex = eye.x - pos.getX(), ey = eye.y - pos.getY(), ez = eye.z - pos.getZ();
-    if (face == Direction.EAST && ex <= bounds.maxX
-        || face == Direction.WEST && ex >= bounds.minX
-        || face == Direction.UP && ey <= bounds.maxY
-        || face == Direction.DOWN && ey >= bounds.minY
-        || face == Direction.SOUTH && ez <= bounds.maxZ
-        || face == Direction.NORTH && ez >= bounds.minZ) return null;
     var aabbs = shape.toAabbs();
     java.util.List<FaceHitMath.Box> boxes = new java.util.ArrayList<>(aabbs.size());
     for (var b : aabbs) boxes.add(new FaceHitMath.Box(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ));
@@ -34,6 +55,8 @@ public final class Reach {
         new FaceHitMath.Box(
             bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
     FaceHitMath.LocalPoint lp = FaceHitMath.resolveFaceTarget(face.getName(), u, v, boxes);
+    var localEye = new FaceHitMath.LocalPoint(eye.x - pos.getX(), eye.y - pos.getY(), eye.z - pos.getZ());
+    if (!FaceHitMath.approachesFace(face.getName(), localEye, lp)) return null;
     Vec3 aimPoint = new Vec3(pos.getX() + lp.dx(), pos.getY() + lp.dy(), pos.getZ() + lp.dz());
     Vec3 delta = aimPoint.subtract(eye);
     double distToAim = delta.length();
@@ -46,6 +69,7 @@ public final class Reach {
             new ClipContext(
                 eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
     if (hit.getType() != HitResult.Type.BLOCK
+        || hit.isInside()
         || !hit.getBlockPos().equals(pos)
         || hit.getDirection() != face
         || eye.distanceTo(hit.getLocation()) > range) return null;
@@ -63,7 +87,7 @@ public final class Reach {
     if (!mc.level.hasChunkAt(pos)) return null;
     double range = NeoItemCompat.blockReach() - .05;
     if (eye.distanceToSqr(Vec3.atCenterOf(pos)) > (range + 1) * (range + 1)) return null;
-    var shape = mc.level.getBlockState(pos).getShape(mc.level, pos);
+    var shape = mc.level.getBlockState(pos).getShape(mc.level, pos, CollisionContext.of(mc.player));
     if (shape.isEmpty()) {
       var fluid = hitFrom(pos, eye);
       return fluid != null && fluid.getDirection() == face && accept.test(fluid) ? fluid : null;
@@ -111,6 +135,7 @@ public final class Reach {
                     ClipContext.Fluid.NONE,
                     mc.player));
         if (hit.getType() == HitResult.Type.BLOCK
+            && !hit.isInside()
             && hit.getBlockPos().equals(pos)
             && hit.getDirection() == face
             && eye.distanceTo(hit.getLocation()) <= range
@@ -141,15 +166,7 @@ public final class Reach {
     var mc = Minecraft.getInstance();
     if (!mc.level.hasChunkAt(target) || !mc.level.getBlockState(target).canBeReplaced())
       return null;
-    double half = mc.player.getBbWidth() / 2.0, feet = eye.y - mc.player.getEyeHeight();
-    if (new AABB(
-            eye.x - half,
-            feet,
-            eye.z - half,
-            eye.x + half,
-            feet + mc.player.getBbHeight(),
-            eye.z + half)
-        .intersects(new AABB(target))) return null;
+    if (bodyIntersects(target, eye)) return null;
     if (!mc.level.getBlockState(target).isAir()) {
       BlockHitResult replace = hitFrom(target, eye);
       if (replace != null
@@ -169,7 +186,7 @@ public final class Reach {
             : new Direction[] {onlyFace}) {
       BlockPos support = target.relative(face.getOpposite());
       if (!mc.level.hasChunkAt(support)) continue;
-      var shape = mc.level.getBlockState(support).getShape(mc.level, support);
+      var shape = mc.level.getBlockState(support).getShape(mc.level, support, CollisionContext.of(mc.player));
       if (shape.isEmpty()) continue;
       if (face.getAxis().isHorizontal()) {
         for (double vSample : new double[] {0.78, 0.22}) {
@@ -186,6 +203,12 @@ public final class Reach {
 
   public static BlockHitResult top(BlockPos pos) {
     return topFrom(pos, Minecraft.getInstance().player.getEyePosition());
+  }
+
+  static boolean bodyIntersects(BlockPos target, Vec3 candidateEye) {
+    var player = Minecraft.getInstance().player;
+    var offset = candidateEye.subtract(player.getEyePosition());
+    return player.getBoundingBox().move(offset.x, offset.y, offset.z).intersects(new AABB(target));
   }
 
   public static BlockHitResult topFrom(BlockPos pos, Vec3 eye) {
@@ -274,7 +297,7 @@ public final class Reach {
     var mc = Minecraft.getInstance();
     if (!mc.level.hasChunkAt(pos)) return null;
     var state = mc.level.getBlockState(pos);
-    var shape = state.getShape(mc.level, pos);
+    var shape = state.getShape(mc.level, pos, CollisionContext.of(mc.player));
     if (shape.isEmpty()) {
       if (!state.getFluidState().isEmpty()) {
         var fluidHit =

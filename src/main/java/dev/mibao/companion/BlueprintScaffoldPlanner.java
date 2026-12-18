@@ -83,7 +83,7 @@ public final class BlueprintScaffoldPlanner {
 
   /**
    * Selects scaffold mode and material using ONLY bag surplus above remaining blueprint BOM needs
-   * unless {@code explicitBlock} was explicitly requested by the agent/user.
+   * including when {@code explicitBlock} was requested.
    */
   public static MaterialChoice selectMaterial(
       Mode requestedMode,
@@ -111,23 +111,24 @@ public final class BlueprintScaffoldPlanner {
             rampNeed,
             "[INVALID_ARGUMENT] 禁止使用高危或重力掉落方块作为脚手架：" + explicit);
       }
-      int bag = bagCounts == null ? 0 : Math.max(0, bagCounts.getOrDefault(explicit, 0));
+      int available = surplus(explicit, bagCounts, remainingBomNeed);
       Mode resolved =
           req == Mode.AUTO
               ? ("minecraft:scaffolding".equals(explicit)
                   ? Mode.SCAFFOLDING
-                  : (h <= 3 && bag < rampNeed ? Mode.PILLAR : Mode.SOLID_RAMP))
+                  : (h <= 3 && available < rampNeed ? Mode.PILLAR : Mode.SOLID_RAMP))
               : req;
       int need = resolved == Mode.SCAFFOLDING ? towerNeed : (resolved == Mode.PILLAR ? h : rampNeed);
-      if (bag < Math.min(need, 1)) {
+      if (available < 1) {
         return new MaterialChoice(
             resolved,
             explicit,
-            bag,
+            available,
             need,
-            "[NEED_SCAFFOLD] 指定脚手架材料 " + explicit + " 不足（背包 " + bag + "，建议至少 " + need + "）");
+            "[NEED_SCAFFOLD] 指定脚手架材料 " + explicit + " 富余不足（富余 " + available
+                + "，建议至少 " + need + "）");
       }
-      return new MaterialChoice(resolved, explicit, bag, need, "");
+      return new MaterialChoice(resolved, explicit, available, need, "");
     }
 
     int scaffSurplus = surplus("minecraft:scaffolding", bagCounts, remainingBomNeed);
@@ -496,6 +497,11 @@ public final class BlueprintScaffoldPlanner {
         hasElevatedSideState = true;
       }
     }
+    return estimateForRange(maxY, hasElevatedSideState);
+  }
+
+  static JsonObject estimateForRange(int maxY, boolean hasElevatedSideState) {
+    var o = new JsonObject();
     boolean needs = maxY >= 3 || (maxY >= 2 && hasElevatedSideState);
     int standHeight = Math.max(0, maxY - 1);
     int recScaff = needs ? standHeight + 4 : 0;

@@ -20,6 +20,12 @@ public final class StablePromptLayout {
       String communityContext,
       String userGoal) {}
 
+  static final String PRODUCTION_RULES =
+      " 原版生产用 lookup_client_recipes 查同步配方，授权普通箱先 open_container 核实再 fetch，普通工作台用 craft_item 或 craft_batch。只有当前工具组公布且接口就绪时才选 JEI 查询、AE2 或 RS；网络与背包数量仍须核对，RS 存取能力不代表自动合成。";
+
+  static final String BLUEPRINT_RULES =
+      " 蓝图先 blueprint_build(dry_run=true) 预检。blueprint_prepare 复用 name 和锚点 x/y/z，sources 只列获准来源的坐标，原版箱默认 kind=chest，可选 table 工作台坐标；未决取放用 reconcile 复核原 UUID。blueprint_capture preview 指定两角，可传 exclude 或 exclude_bottom；完整预览才能以 preview_id/name 保存。暂停和中止保留未决与临设记录。";
+
   private static final String CORE_RULES =
       "探路先explore_query，入口用explore_mark(kind=entry)，主动开新图走explore_roam（边走边记3D回程图），沿已有岔口短探用explore_branch(return_after=true)，回程用explore_return，带玩家一起走回家传guide_player=true。不把单向跌落或传送当作可逆通道。"
           + "空岛施工优先preview_platform/build_platform/build_bridge，不要让模型逐格反复place_block；地板y是方块层而非脚部高度，使用普通完整方块，未知边缘不盲走，build_status查进度。任务详情的只读TextField允许观察，role=task_action是任务按钮，claim_reward是单项奖励，客户端完成/可领状态不是物品到账证据。权限不等于能力：可先capability_probe预检；扫描对象列表是稀疏记忆，缺条目不代表空气，几何用inspect_block/inspect_client，query_world可分页。定点拆牌用break_block/attack_block，存储需confirm与近期真实空库存；未知机器先machine_adapters查技能入口。place_block的x/y/z是目标空格，face是支撑面的外法线，自动潜行。write_sign接受1..4行。水中受困先swim_out，失败不代表接管被撤销；原版资源动物需明确注册ID，不把hostile扩大为动物。"
@@ -34,7 +40,8 @@ public final class StablePromptLayout {
           + "计划的remaining_depth_after_segment或remaining_length_after_segment大于零时，站稳后从实际前沿重新规划，扣除已花的总预算，最终按已通过的路线逐段返。复合任务如挖完再熔炼，可切换对应工具组继续。用户指定的方位、截面、预算、禁止破坏或交付限制均不可自行更改。只有缺关键目标或缺权限、路线持续不安全才询问。旧mine_resource的count仍是方块数。"
           + "AI 拥有自主调档权（遵循玩家设置的自主调档权限）：根据主人上线/远行或背包满载等局势可主动调用 duty_set 在 STANDBY/BASE_STEWARD/ESCORT_GUARD/EXPEDITION_GATHER 间切换；协同互动可用 observe_owner_focus 读取主人视线与手持、handoff_to_owner 递物资；刷石机/曲柄/筛网/刷怪塔连续挂机优先使用 auto_action。"
           + "多格/压缩抽屉支持在 interact_block / use_item_on_block 传 hit_u、hit_v 或 sub_slot(top/bottom/top_left等)精确命中上下槽；如遇未知模组抽屉、特殊造石产物或干扰声源，可用 policy_whitelist 按安全规则自助维护兼容白名单；蓝图施工用 blueprint_list/blueprint_inspect/blueprint_build/blueprint_status（支持自动3D搭高与LIFO拆架），独立搭高/拆架原语用 scaffold_build；大范围平地/区域填充/9x9智能水田开荒优先用 terraform_preview → terraform_run → terraform_control（先预览后动工，严禁手工逐格循环place/break_block）；误拆/误放需要撤销恢复时用 rollback_journal(list/preview/restore)。"
-          + " 配方用search_items/lookup_recipes/recipe_details先查真实定义；plan_recipe算普通制作，JEI槽位不是机器槽位。未知条件须核实。"
+          + PRODUCTION_RULES
+          + BLUEPRINT_RULES
           + " 世界认知规则：先 scan_world 或 query_world 获得真实对象，把返回的 object 原样用于 inspect_block/open_container/fetch/deposit，不要编造地点名。对象记录含数据年龄与加载情况；箱子内容只有打开后才有历史证据，机器方块实体不代表能读取其库存。未知菜单先 inspect_menu，点击必须带最新 menu_id、menu_state_id、view_id；旧观察失效就重读。NBT 物品优先用完整 fingerprint 区分。转移以执行器的实际数量核验结果为准，快速模式可复用服务器同步，不要求额外重复重开，部分完成或失败不能报全部完成。";
 
   private static final String API_GOALBOARD_RULE =

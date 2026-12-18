@@ -137,6 +137,25 @@ public final class CommandJob extends Actions.Job {
     return new CommandJob(plan, done);
   }
 
+  private void recordRecentCommandWrite() {
+    if (plan.bounds() == null
+        || !java.util.Set.of("setblock", "fill", "clone").contains(plan.root())) {
+      return;
+    }
+    int[] region = plan.root().equals("clone") ? cloneDestination(plan) : plan.bounds();
+    if (region == null || region.length < 6) return;
+    RecentWrites.recordBox(
+        WriteTrace.dimension(),
+        region[0],
+        region[1],
+        region[2],
+        region[3],
+        region[4],
+        region[5],
+        WriteTrace.tick(),
+        plan.expectedBlock());
+  }
+
   /** Destination box of a resolved "clone x1 y1 z1 x2 y2 z2 dx dy dz ..." plan. */
   private static int[] cloneDestination(GameCommandPolicy.Plan plan) {
     int[] b = plan.bounds();
@@ -175,6 +194,7 @@ public final class CommandJob extends Actions.Job {
       outcome = InteractionOutcome.begin();
       feedbackStart = feedbackRevision;
       mc().getConnection().sendCommand(plan.command());
+      recordRecentCommandWrite();
       sent = true;
       return;
     }
@@ -250,6 +270,7 @@ public final class CommandJob extends Actions.Job {
             .equals(plan.expectedBlock())) match++;
       }
       if (loaded && checked == match) {
+        recordRecentCommandWrite();
         finish(receipt("state_matches", "客户端当前区域方块ID符合目标，共" + checked + "格；不证明每格由本指令改变，方块属性需另查"));
         return;
       }

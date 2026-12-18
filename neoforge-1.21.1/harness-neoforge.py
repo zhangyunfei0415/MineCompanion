@@ -5,6 +5,8 @@ import hmac
 import importlib.util
 import json
 import sys
+import time
+import uuid
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -59,6 +61,137 @@ GAME_ACTION_TOOLS = frozenset(
 )
 VERIFIED_TRUSTS = frozenset({"SIGNED_PLAYER_CHAT", "SESSION_PLAYER_CHAT", "VERIFIED_PLAYER_CHAT"})
 AUTHORIZED_WORK_ROLES = frozenset({"OWNER", "ADMIN", "TRUSTED", "MEMBER"})
+
+
+def classify_blocked_reason(receipt):
+    """Map blocked/running/timeout harness receipts into safe next actions without auto-retrying."""
+    if not isinstance(receipt, dict):
+        return {"reason_code": "UNKNOWN", "next_action": "inspect_receipt"}
+    code = str(receipt.get("reason_code") or "").strip().upper()
+    text = json.dumps(receipt, ensure_ascii=False)
+    if not code:
+        for candidate in (
+            "HUMAN_PAUSED",
+            "NEEDS_APPROVAL",
+            "RECOVERY_REQUIRED",
+            "LEASE_INVALID",
+            "BUSY",
+            "ACTION_TIMEOUT",
+        ):
+            if candidate in text:
+                code = candidate
+                break
+    mapping = {
+        "BUSY": "wait_idle_and_retry",
+        "HUMAN_PAUSED": "respect_human_pause_wait_resume",
+        "NEEDS_APPROVAL": "wait_player_approval",
+        "RECOVERY_REQUIRED": "wait_health_recovery",
+        "LEASE_INVALID": "reacquire_lease",
+        "ACTION_TIMEOUT": "poll_existing_request_id",
+    }
+    return {
+        "reason_code": code or "BLOCKED",
+        "next_action": mapping.get(code, "inspect_state_and_replan"),
+    }
+
+
+def run_action_to_completion(
+    client,
+    tool,
+    args=None,
+    request_id=None,
+    poll_interval=0.25,
+    timeout=30.0,
+    clock=time.monotonic,
+    sleep=time.sleep,
+):
+    """Submit an action once and poll the same request_id until terminal state; never parse running bodies."""
+    req_id = request_id or str(uuid.uuid4())
+    payload_args = dict(args or {})
+    res = client.action(tool, payload_args, request_id=req_id, wait=0)
+    if isinstance(res, dict):
+        res.setdefault("request_id", req_id)
+    deadline = clock() + max(0.1, float(timeout))
+    while isinstance(res, dict) and res.get("state") == "running":
+        if clock() >= deadline:
+            return {
+                "state": "timeout",
+                "tool": tool,
+                "request_id": req_id,
+                "reason_code": "ACTION_TIMEOUT",
+                "next_action": "poll_existing_request_id",
+                "last_receipt": res,
+            }
+        sleep(max(0.05, min(float(poll_interval), max(0.05, deadline - clock()))))
+        res = client.call("receipt", {"request_id": req_id}, lease=False)
+        if isinstance(res, dict):
+            res.setdefault("request_id", req_id)
+    if isinstance(res, dict) and res.get("state") == "blocked":
+        info = classify_blocked_reason(res)
+        res = dict(res)
+        res.setdefault("blocked_classification", info)
+    return res
+
+
+def wait_idle(
+    client,
+    timeout=15.0,
+    poll_interval=0.25,
+    clock=time.monotonic,
+    sleep=time.sleep,
+):
+    """Wait until no active foreground/background job is busy before starting a new menu action."""
+    deadline = clock() + max(0.1, float(timeout))
+    last_status = {}
+    while True:
+        st = client.call("status", lease=False)
+        last_status = st if isinstance(st, dict) else {}
+        if last_status.get("paused") or last_status.get("human_paused"):
+            return {
+                "idle": False,
+                "reason_code": "HUMAN_PAUSED",
+                "next_action": "respect_human_pause_wait_resume",
+                "status": last_status,
+            }
+        busy = bool(last_status.get("busy") or last_status.get("job_running") or last_status.get("compacting"))
+        if not busy:
+            return {"idle": True, "status": last_status}
+        if clock() >= deadline:
+            return {
+                "idle": False,
+                "reason_code": "BUSY",
+                "next_action": "wait_idle_and_retry",
+                "status": last_status,
+            }
+        sleep(max(0.05, min(float(poll_interval), max(0.05, deadline - clock()))))
+
+
+def observe_sync(client, compact=False, timeout=10.0):
+    """Run read-only observe cleanly and parse payload only after terminal returned state."""
+    tool = "observe_compact" if compact else "observe"
+    res = run_action_to_completion(client, tool, {}, timeout=timeout)
+    if not isinstance(res, dict) or res.get("state") != "returned":
+        return {"ok": False, "receipt": res}
+    raw = res.get("result")
+    if isinstance(raw, dict):
+        return {"ok": True, "observation": raw, "receipt": res}
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return {"ok": True, "observation": parsed, "receipt": res}
+        except ValueError:
+            pass
+    return {"ok": False, "receipt": res}
+
+
+def organize_and_wait(client, timeout=30.0):
+    """Run inventory compaction and deterministically wait until idle before container interactions."""
+    res = run_action_to_completion(client, "organize_inventory", {}, timeout=timeout)
+    if not isinstance(res, dict) or res.get("state") != "returned":
+        return {"ok": False, "receipt": res}
+    idle = wait_idle(client, timeout=timeout)
+    return {"ok": bool(idle.get("idle")), "receipt": res, "idle_check": idle}
 
 
 def client_module():

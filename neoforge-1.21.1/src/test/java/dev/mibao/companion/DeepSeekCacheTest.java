@@ -270,6 +270,22 @@ class DeepSeekCacheTest {
   }
 
   @Test
+  void miningPlannerRemainsDiscoverableOutsideTheCommonPrefix() {
+    JsonArray all = ToolSchemas.all();
+    Set<String> mods = allDependencies(all);
+    assertEquals("gathering", ToolMenu.suggestedProfileForTool("plan_mining"));
+    for (String task : List.of("挖 64 个铁矿", "plan_mining", "Mine iron ore", "把箱子里的铁搬进仓库")) {
+      JsonArray menu = ToolMenu.select(all, "", task, "", mods, true);
+      boolean found = false;
+      for (JsonElement el : menu) {
+        String name = el.getAsJsonObject().getAsJsonObject("function").get("name").getAsString();
+        if (name.equals("plan_mining")) found = true;
+      }
+      assertEquals(!task.contains("仓库"), found, task);
+    }
+  }
+
+  @Test
   void toolOrderIsDeterministicAcrossRepeatedSelection() {
     JsonArray all = ToolSchemas.all();
     Set<String> mods = allDependencies(all);

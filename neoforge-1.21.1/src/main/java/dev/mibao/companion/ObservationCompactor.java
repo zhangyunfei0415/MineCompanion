@@ -225,9 +225,10 @@ public final class ObservationCompactor {
     String profile = activeProfile == null ? "" : activeProfile.trim().toLowerCase(Locale.ROOT);
     switch (profile) {
       case "production" -> {
+        priority.add("lookup_client_recipes");
         priority.add("lookup_recipes");
         priority.add("craft_item");
-        priority.add("ae_craft_plan");
+        priority.add("blueprint_prepare");
       }
       case "gathering" -> {
         priority.add("plan_mining");
@@ -237,6 +238,7 @@ public final class ObservationCompactor {
       case "construction" -> {
         priority.add("terraform_preview");
         priority.add("blueprint_inspect");
+        priority.add("blueprint_prepare");
         priority.add("place_block");
       }
       case "farming" -> {
@@ -247,6 +249,7 @@ public final class ObservationCompactor {
         priority.add("run_order");
         priority.add("fetch");
         priority.add("deposit");
+        priority.add("lookup_client_recipes");
       }
       case "follow" -> {
         priority.add("follow_status");

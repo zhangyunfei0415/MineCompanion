@@ -47,7 +47,47 @@ final class AeWorkflowBridge {
     out.addProperty("observed_at", System.currentTimeMillis());
     out.addProperty("source", "current AE2 public client menu / synchronized client plan");
     out.addProperty("rule", "草稿、编码物品、提交订单、实际产出是不同阶段；此观察不证明生产完成");
+    JsonObject summary = buildPlanSummary(observed);
+    if (summary != null) out.add("plan_summary", summary);
     return out;
+  }
+
+  static JsonObject buildPlanSummary(JsonObject state) {
+    if (state == null
+        || !state.has("kind")
+        || !state.get("kind").isJsonPrimitive()
+        || !"CraftConfirmMenu".equals(state.get("kind").getAsString())) {
+      return null;
+    }
+    var summary = new JsonObject();
+    boolean calculating = state.has("calculating") && state.get("calculating").getAsBoolean();
+    summary.addProperty("calculating", calculating);
+    summary.addProperty("no_cpu", state.has("no_cpu") && state.get("no_cpu").getAsBoolean());
+    summary.addProperty("cpu_bytes", state.has("cpu_bytes") ? state.get("cpu_bytes").getAsLong() : 0L);
+    summary.addProperty("simulation", state.has("simulation") && state.get("simulation").getAsBoolean());
+    summary.addProperty(
+        "used_bytes", state.has("used_bytes") ? state.get("used_bytes").getAsLong() : 0L);
+    int entryCount = 0;
+    int missingCount = 0;
+    long totalMissing = 0L;
+    if (state.has("plan") && state.get("plan").isJsonArray()) {
+      var arr = state.getAsJsonArray("plan");
+      entryCount = arr.size();
+      for (var el : arr) {
+        if (!el.isJsonObject()) continue;
+        var row = el.getAsJsonObject();
+        long missing = row.has("missing") ? row.get("missing").getAsLong() : 0L;
+        if (missing > 0L) {
+          missingCount++;
+          totalMissing += missing;
+        }
+      }
+    }
+    summary.addProperty("plan_entry_count", entryCount);
+    summary.addProperty("missing_entry_count", missingCount);
+    summary.addProperty("total_missing", totalMissing);
+    summary.addProperty("has_missing", missingCount > 0);
+    return summary;
   }
 
   static JsonObject require(long view) {
@@ -131,7 +171,7 @@ final class AeWorkflowBridge {
             out.add("plan", entries);
           }
           Object error = menu.getClass().getField("submitError").get(menu);
-          Object result = call(error, "result");
+          Object result = error == null ? null : call(error, "result");
           out.addProperty(
               "submit_error", result == null ? "" : String.valueOf(call(result, "errorCode")));
         }

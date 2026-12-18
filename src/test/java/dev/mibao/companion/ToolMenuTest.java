@@ -157,7 +157,7 @@ class ToolMenuTest {
   void p1CompactMenuSizesAndNumericCatalogBaselineRemainBounded() {
     JsonArray full = ToolSchemas.all();
     var fullMetrics = ToolMenu.measure("all", full);
-    assertEquals(220, fullMetrics.toolCount());
+    assertEquals(225, fullMetrics.toolCount());
     for (String sampleTask :
         List.of("制作并交付八块铁锭", "把农田整平", "先搭平台再农作", "种植和收割", "搬运铁锭")) {
       String prof = ToolMenu.profile("metric_" + sampleTask.hashCode(), sampleTask);
@@ -172,5 +172,34 @@ class ToolMenuTest {
     assertTrue(aeHint.contains("ae2"));
     String farmHint = ToolMenu.entryHintForTool("farm_cycle", Set.of());
     assertTrue(farmHint.contains("select_tool_profile") && farmHint.contains("farming"));
+  }
+
+  @Test
+  void vanillaProductionAndLogisticsAlwaysOfferRecipesAndOrdinaryChests() {
+    var production = names(ToolMenu.select(ToolSchemas.all(), "制作机械零件", Set.of()));
+    var logistics = names(ToolMenu.select(ToolSchemas.all(), "搬运普通箱材料", Set.of()));
+    for (var tools : List.of(production, logistics)) {
+      assertTrue(tools.containsAll(Set.of("lookup_client_recipes", "open_container", "fetch")));
+      assertFalse(tools.stream().anyMatch(n -> n.startsWith("rs_") || n.startsWith("ae_")));
+      assertFalse(tools.contains("lookup_recipes"));
+    }
+    assertTrue(production.containsAll(Set.of("craft_batch", "craft_item", "blueprint_prepare")));
+    assertTrue(ObservationCompactor.legalNextActions(production, "production", "")
+        .contains("lookup_client_recipes"));
+  }
+
+  @Test
+  void constructionKeepsCaptureAndPreparationAndNetworkAdaptersStayIndependent() {
+    var construction = names(ToolMenu.select(ToolSchemas.all(), "把现场扫描并制作一份蓝图", Set.of()));
+    assertTrue(construction.containsAll(Set.of("blueprint_capture", "blueprint_prepare", "blueprint_build")));
+    for (String task : List.of("制作零件", "搬运物资")) {
+      var rs = names(ToolMenu.select(ToolSchemas.all(), task, Set.of("refinedstorage")));
+      assertTrue(rs.containsAll(Set.of("rs_inventory", "rs_fetch", "rs_deposit")));
+      assertFalse(rs.contains("ae_inventory"));
+      assertFalse(rs.contains("jei_transfer_recipe"));
+      var ae = names(ToolMenu.select(ToolSchemas.all(), task, Set.of("ae2")));
+      assertTrue(ae.containsAll(Set.of("ae_inventory", "ae_fetch", "ae_deposit")));
+      assertFalse(ae.contains("rs_inventory"));
+    }
   }
 }

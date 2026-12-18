@@ -324,9 +324,18 @@ public final class Navigator {
     return startForPlacement(goal, null);
   }
 
+  /** Targeting the exposed half still needs a free volume for the completed block. */
+  boolean startForSlabMerge(BlockPos goal, Direction face) {
+    return startForPlacement(goal, null, face);
+  }
+
   public boolean startForPlacement(BlockPos goal, Direction face) {
+    return startForPlacement(goal, face, null);
+  }
+
+  private boolean startForPlacement(BlockPos goal, Direction face, Direction mergeFace) {
     placementFace = face;
-    requiredFace = null;
+    requiredFace = mergeFace;
     waterRecoveries = 0;
     pickupBox = null;
     exact = false;
@@ -350,6 +359,12 @@ public final class Navigator {
 
   private boolean visible(BlockPos goal, Vec3 eye) {
     if (placement && !placementStance.test(eye)) return false;
+    if (placement && mc().player != null) {
+      var player = mc().player;
+      Vec3 feet = eye.add(0, -player.getEyeHeight(), 0);
+      if (player.getBoundingBox().move(feet.subtract(player.position()))
+          .intersects(new net.minecraft.world.phys.AABB(goal))) return false;
+    }
     if (allowScaffoldingColumnMine
         && requiredFace == null
         && !placement
@@ -410,8 +425,41 @@ public final class Navigator {
     return shape.isEmpty() ? 1.0 : shape.max(net.minecraft.core.Direction.Axis.Y);
   }
 
+  private static final Map<String, Integer> STANCE_FAILURES =
+      Collections.synchronizedMap(
+          new LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+              return size() > 64;
+            }
+          });
+
+  private static int stanceFailuresFor(BlockPos goal, BlockPos stance) {
+    if (mc().level == null || goal == null || stance == null) return 0;
+    String key =
+        mc().level.dimension().location() + "|" + goal.asLong() + "|" + stance.asLong();
+    return STANCE_FAILURES.getOrDefault(key, 0);
+  }
+
+  private static void recordStanceFailure(BlockPos goal, BlockPos stance) {
+    if (mc().level == null || goal == null || stance == null) return;
+    String key =
+        mc().level.dimension().location() + "|" + goal.asLong() + "|" + stance.asLong();
+    STANCE_FAILURES.merge(key, 1, Integer::sum);
+  }
+
+  private boolean targetVisible(BlockPos goal, Vec3 eye) {
+    return visible(goal, eye)
+        || (!placement && requiredFace == null && !topFace && sideHitUsed && visibleByFace(goal, eye));
+  }
+
   private boolean begin(BlockPos goal, boolean use) {
     stop();
+    BaritoneNavigation.clearAerialAbort();
+    if (CrosshairContext.isSubspaceCoordinate(goal.getX(), goal.getY(), goal.getZ())) {
+      error = CrosshairContext.guardMessage("导航", goal.getX(), goal.getY(), goal.getZ());
+      return false;
+    }
     goals = Set.of();
     search = null;
     error = "";
@@ -470,7 +518,8 @@ public final class Navigator {
       return true;
     }
     BlockPos start = standingCell();
-    if (interaction && !exactStance && grounded() && visible(goal, mc().player.getEyePosition())) {
+    if (interaction && !exactStance && grounded() && !stanceDirectHazard(start)
+        && targetVisible(goal, mc().player.getEyePosition())) {
       goals = Set.of(start);
       last = mc().player.position();
       return true;
@@ -527,14 +576,14 @@ public final class Navigator {
       }
       if (pickupReached() && stand(start)) options.add(start);
     } else if (interaction) {
-      if (stand(start) && visible(goal, player.getEyePosition())) options.add(start);
+      if (stand(start) && !stanceDirectHazard(start) && targetVisible(goal, player.getEyePosition())) options.add(start);
       if (options.isEmpty()) {
         int[] window = StanceGeometry.verticalRange(minInteractionDy, maxInteractionDy, shapeHeight(goal));
         for (int dx = -maxRadius; dx <= maxRadius; dx++)
           for (int dz = -maxRadius; dz <= maxRadius; dz++)
             for (int dy = window[0]; dy <= window[1]; dy++)
               scanCandidate(goal, goal.offset(dx, dy, dz), options);
-        if (options.isEmpty()) {
+        if (options.isEmpty() && !placement && requiredFace == null) {
           // A tall machine can be reachable from a cell that sees one of its faces but not the
           // centre of the block above the floor, so try a face hit before giving up.
           sideHitCandidates = 0;
@@ -601,6 +650,13 @@ public final class Navigator {
         }
       }
     }
+    if (interaction && pickupBox == null && !options.isEmpty()) {
+      options = safeInteractionStances(goal, start, options);
+      if (options.isEmpty()) {
+        error = "没有安全交互站位，候选邻近危险或无法确认支撑与视线";
+        return false;
+      }
+    }
     goals = Set.copyOf(options);
     if (goals.isEmpty()) {
       String why =
@@ -625,10 +681,64 @@ public final class Navigator {
     return true;
   }
 
+  /**
+   * Uses the shared FieldSafetyPolicy to keep dry, reachable, non-hazard-adjacent interaction
+   * stances when alternatives exist. Other navigator reachability checks still apply afterwards.
+   */
+  private Set<BlockPos> safeInteractionStances(
+      BlockPos goal, BlockPos start, Set<BlockPos> options) {
+    var level = mc().level;
+    if (level == null || mc().player == null) return Set.of();
+    var candidates = new ArrayList<FieldSafetyPolicy.StanceCandidate>();
+    var byPos = new LinkedHashMap<FieldSafetyPolicy.Pos3, BlockPos>();
+    boolean anyNonAdjacent = false;
+    for (var at : options) {
+      if (at == null || !level.hasChunkAt(at)) continue;
+      if (stanceDirectHazard(at)) continue;
+      var eye = foot(at).add(0, mc().player.getEyeHeight(), 0);
+      boolean dry =
+          level.getBlockState(at).getFluidState().isEmpty()
+              && level.getBlockState(at.above()).getFluidState().isEmpty();
+      boolean adjHazard = adjacentHazard(at);
+      boolean reachable = stand(at) && targetVisible(goal, eye);
+      int failures = stanceFailuresFor(goal, at);
+      if (reachable && !adjHazard && failures < 2) anyNonAdjacent = true;
+      int dist = (int) Math.min(Integer.MAX_VALUE, at.distSqr(start));
+      var pos = new FieldSafetyPolicy.Pos3(at.getX(), at.getY(), at.getZ());
+      candidates.add(
+          new FieldSafetyPolicy.StanceCandidate(pos, dry, adjHazard, reachable, dist, failures));
+      byPos.put(pos, at);
+    }
+    final boolean filterAdj = anyNonAdjacent;
+    candidates.sort(
+        Comparator.comparing((FieldSafetyPolicy.StanceCandidate c) -> c.hazardAdjacent() ? 1 : 0)
+            .thenComparing(c -> c.dry() ? 0 : 1)
+            .thenComparingInt(FieldSafetyPolicy.StanceCandidate::consecutiveFailures)
+            .thenComparingInt(FieldSafetyPolicy.StanceCandidate::distanceSq));
+    var safe = new LinkedHashSet<BlockPos>();
+    for (var c : candidates) {
+      if (!c.reachable() || c.consecutiveFailures() >= 2) continue;
+      if (filterAdj && c.hazardAdjacent()) continue;
+      var original = byPos.get(c.pos());
+      if (original != null) safe.add(original);
+    }
+    if (safe.isEmpty()) {
+      for (var c : candidates) {
+        if (!c.reachable()) continue;
+        if (filterAdj && c.hazardAdjacent()) continue;
+        var original = byPos.get(c.pos());
+        if (original != null) safe.add(original);
+      }
+    }
+    return safe;
+  }
+
   public int tick() {
     var p = mc().player;
     if (p == null) return -1;
     ownsInput = true;
+    String aerialAbort = BaritoneNavigation.consumeAerialAbort();
+    if (!aerialAbort.isEmpty()) return fail(aerialAbort);
     if (baritone && external.consumeCancelled()) {
       // Baritone was cancelled by pause/takeover/self-defense: re-plan instead of NO_PATH.
       baritone = false;
@@ -661,7 +771,8 @@ public final class Navigator {
         pickupBox != null
             ? pickupReached()
             : interaction
-                ? visible(target, p.getEyePosition()) && (!exactStance || atExactStance())
+                ? !stanceDirectHazard(standingCell()) && targetVisible(target, p.getEyePosition())
+                    && (!exactStance || atExactStance())
                 : ArrivalGate.near(
                     p.getX(),
                     p.getY(),
@@ -794,14 +905,19 @@ public final class Navigator {
     }
     if (stuck > 100 && !baritone) return fail("路线受阻或尚未到达目标高度，请检查地形");
     if (baritone) {
+      if (BaritoneNavigation.isAerialAbortActive()) {
+        return fail(BaritoneNavigation.consumeAerialAbort());
+      }
       if ((stuck > 100 || (ticks > 40 && !external.active()))
           && !baritoneFallbackUsed
           && mc().level.hasChunkAt(target)
           && p.blockPosition().distSqr(target) <= 96 * 96) {
         return fallbackToLocal(requestedTarget != null ? requestedTarget : target) ? 0 : -1;
       }
-      if (stuck > 200 || (ticks > 100 && !external.active()))
+      if (stuck > 200 || (ticks > 100 && !external.active())) {
+        recordStanceFailure(target, standingCell());
         return fail("[NO_PATH] Baritone 已停止或连续十秒没有位移；请观察路径与目标");
+      }
       return 0;
     }
     boolean groundedForWaypoint =
@@ -1179,11 +1295,51 @@ public final class Navigator {
     PlayerControls.release();
   }
 
+  private static boolean stanceDirectHazard(BlockPos pos) {
+    return pos == null
+        || lethalHazard(pos)
+        || lethalHazard(pos.above())
+        || lethalHazard(pos.below());
+  }
+
+  private static boolean adjacentHazard(BlockPos pos) {
+    if (pos == null) return true;
+    for (var direction : Direction.Plane.HORIZONTAL) {
+      if (lethalHazard(pos.relative(direction))) return true;
+    }
+    return false;
+  }
+
+  private static boolean hazardNearStance(BlockPos pos) {
+    return stanceDirectHazard(pos);
+  }
+
+  private static boolean isCampfireLit(net.minecraft.world.level.block.state.BlockState s) {
+    return (s.is(Blocks.CAMPFIRE) || s.is(Blocks.SOUL_CAMPFIRE))
+        && (!s.hasProperty(net.minecraft.world.level.block.CampfireBlock.LIT)
+            || s.getValue(net.minecraft.world.level.block.CampfireBlock.LIT));
+  }
+
+  private static boolean isHarmfulFluid(net.minecraft.world.level.material.FluidState fluid) {
+    if (fluid == null || fluid.isEmpty()) return false;
+    if (fluid.is(net.minecraft.tags.FluidTags.WATER)) return false;
+    if (fluid.is(net.minecraft.tags.FluidTags.LAVA)) return true;
+    var key = net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid.getType());
+    String path = key == null ? "" : key.getPath().toLowerCase(java.util.Locale.ROOT);
+    return path.contains("lava")
+        || path.contains("molten")
+        || path.contains("acid")
+        || path.contains("magma")
+        || path.contains("blaze")
+        || path.contains("poison")
+        || path.contains("sludge")
+        || path.contains("sewage");
+  }
+
   static boolean lethalHazard(BlockPos p) {
-    if (!mc().level.hasChunkAt(p)) return true;
+    if (mc().level == null || !mc().level.hasChunkAt(p)) return true;
     var s = mc().level.getBlockState(p);
-    var fluid = s.getFluidState();
-    boolean badFluid = !fluid.isEmpty() && !fluid.is(net.minecraft.tags.FluidTags.WATER);
+    boolean badFluid = isHarmfulFluid(s.getFluidState());
     return badFluid
         || s.is(Blocks.FIRE)
         || s.is(Blocks.SOUL_FIRE)
@@ -1191,19 +1347,17 @@ public final class Navigator {
         || s.is(Blocks.POWDER_SNOW)
         || s.is(Blocks.MAGMA_BLOCK)
         || s.is(Blocks.CACTUS)
-        || s.is(Blocks.CAMPFIRE)
-        || s.is(Blocks.SOUL_CAMPFIRE);
+        || isCampfireLit(s);
   }
 
   static boolean isLavaOrFire(BlockPos p) {
     if (mc().level == null || !mc().level.hasChunkAt(p)) return true;
     var s = mc().level.getBlockState(p);
-    return s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)
+    return isHarmfulFluid(s.getFluidState())
         || s.is(Blocks.FIRE)
         || s.is(Blocks.SOUL_FIRE)
         || s.is(Blocks.MAGMA_BLOCK)
-        || s.is(Blocks.CAMPFIRE)
-        || s.is(Blocks.SOUL_CAMPFIRE);
+        || isCampfireLit(s);
   }
 
   /** Rejects cramped cells bordering lava or fire during unstick / roam detours. */

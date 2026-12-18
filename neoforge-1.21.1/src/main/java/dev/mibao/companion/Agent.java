@@ -22,16 +22,97 @@ public final class Agent {
   public static volatile long epoch;
   public static String state = "休息", task = "", pendingTool = "", pendingArgs = "";
   private static Runnable approval;
+  private static Actions.Job pendingApprovalParent;
   private static Object approvedTask;
   private static long approvedEpoch = -1;
+  private static String approvedStationSpecHash = "";
+  private static String approvedStationContext = "";
+  private static String approvedStationScope = "";
+  private static long approvedStationEpoch = -1;
   private static PreDispatchGate.Env liveGateEnv;
+
+  /** Clears a task-wide approval after a permission/preset change; pending rechecks also fail. */
+  public static void revokeTaskApproval() {
+    approvedTask = null;
+    approvedEpoch = -1;
+    approvedStationSpecHash = "";
+    approvedStationContext = "";
+    approvedStationScope = "";
+    approvedStationEpoch = -1;
+  }
 
   public static void approveTask() {
     if ((session != null || routine != null) && !pendingTool.isBlank()) {
       approvedTask = session != null ? session : routine;
       approvedEpoch = epoch;
     }
+    if ("material_prep".equals(pendingTool) && !pendingArgs.isBlank()) {
+      try {
+        recordStationApproval(JsonParser.parseString(pendingArgs).getAsJsonObject());
+      } catch (RuntimeException ignored) {
+      }
+    }
     approve(true);
+  }
+
+  static void recordStationApproval(JsonObject rawArgs) {
+    if (rawArgs == null) return;
+    JsonObject effective = rawArgs;
+    String act = MaterialPrepArgs.action(rawArgs);
+    if ("resume".equals(act) && Store.data != null && Store.data.materialPrepTasks != null) {
+      String key = str(rawArgs, "task_id", str(rawArgs, "plan_id", ""));
+      var saved = Store.data.materialPrepTasks.get(key);
+      if (saved != null && saved.has("spec") && saved.get("spec").isJsonObject()) {
+        effective = saved.getAsJsonObject("spec");
+      }
+    } else if ("start".equals(act) && !rawArgs.has("items") && !rawArgs.has("blueprint")) {
+      String planId = str(rawArgs, "plan_id", "");
+      JsonObject planned = MaterialPrepJob.cachedSpec(planId);
+      if (planned != null) effective = planned;
+    }
+    approvedStationSpecHash = stationTicketHash(effective);
+    approvedStationContext = contextSignature(Store.config);
+    approvedStationScope = Store.scope();
+    approvedStationEpoch = epoch;
+  }
+
+  private static String stationTicketHash(JsonObject spec) {
+    JsonObject normalized = new JsonObject();
+    if (spec != null) {
+      for (String key : List.of(
+          "items",
+          "blueprint",
+          "quantity_mode",
+          "sources",
+          "staging",
+          "stations",
+          "destination",
+          "allow_craft",
+          "allow_world_changes",
+          "exclude_items",
+          "machine_process",
+          "machine_skill")) {
+        if (spec.has(key) && !spec.get(key).isJsonNull()) {
+          normalized.add(key, spec.get(key));
+        }
+      }
+    }
+    return CanonicalJson.sha256Hex(CanonicalJson.serialize(normalized));
+  }
+
+  private static String contextSignature(Store.Config c) {
+    return ApprovalPresetPolicy.contextSignature(
+        c.permission,
+        c.approvalPreset,
+        c.fullGameControl,
+        c.allowContainers,
+        c.allowGui,
+        c.allowDrop,
+        c.allowEntityUse,
+        c.allowMine,
+        c.allowPlace,
+        c.allowHunt,
+        c.allowInput);
   }
 
   private static final ExecutorService IO =
@@ -90,6 +171,9 @@ public final class Agent {
   private static String activeCallId = "";
 
   static void clearPrivateSessionState() {
+    activeCallId = "";
+    CraftBatchJob.prefer(null, null);
+    MaterialPrepJob.clearSessionState();
     ToolMenu.clearTaskOverride(logicalSessionId);
     reasoningVault.clear();
     stageTools.reset();
@@ -119,6 +203,8 @@ public final class Agent {
     calls.clear();
     clearPendingApproval();
     busy = false;
+    CraftBatchJob.prefer(null, null);
+    MaterialPrepJob.clearSessionState();
     ToolMenu.clearTaskOverride(logicalSessionId);
     stageTools.reset();
     reasoningVault.clearSession(logicalSessionId);
@@ -228,7 +314,7 @@ public final class Agent {
     request = null;
     StreamProgress.cancel("人工暂停");
     abandonPendingCalls("人工暂停，本步骤未执行；继续后先重新观察");
-    clearPendingApproval();
+    clearPendingApproval(true);
     epoch++;
     dispatchPipeline.advanceEpoch(epoch);
     busy = false;
@@ -260,7 +346,7 @@ public final class Agent {
     cancelActiveJobs();
     if (request != null) request.cancel(true);
     request = null;
-    clearPendingApproval();
+    clearPendingApproval(true);
     calls.clear();
     skillSteps.clear();
     runningSkill = "";
@@ -290,7 +376,9 @@ public final class Agent {
     cancelActiveJobs();
     if (request != null) request.cancel(true);
     request = null;
+    clearPendingApproval(true);
     busy = false;
+    activeCallId = "";
     Actions.cancel();
     PlayerControls.release();
     state = paused ? "作业已取消 · 保持暂停" : "作业已取消 · 等待新任务";
@@ -407,7 +495,7 @@ public final class Agent {
         PauseControl.source = PauseControl.Source.SYSTEM;
       if (request != null) request.cancel(true);
       request = null;
-      clearPendingApproval();
+      clearPendingApproval(true);
       calls.clear();
       skillSteps.clear();
       queuedTasks.clear();
@@ -464,12 +552,25 @@ public final class Agent {
   }
 
   private static void clearPendingApproval() {
+    clearPendingApproval(false);
+  }
+
+  private static void clearPendingApproval(boolean notifyWaitingParent) {
+    Actions.Job waiting = notifyWaitingParent ? pendingApprovalParent : null;
     approval = null;
     rejection = null;
     pendingTool = "";
     pendingArgs = "";
-    approvedTask = null;
-    approvedEpoch = -1;
+    pendingApprovalParent = null;
+    if (notifyWaitingParent) revokeTaskApproval();
+    if (waiting != null) MaterialPrepJob.onCancel(waiting);
+  }
+
+  static void clearPendingApprovalFor(Actions.Job parent) {
+    if (parent == null || pendingApprovalParent == null) return;
+    if (parent == pendingApprovalParent || parent.owns(pendingApprovalParent)) {
+      clearPendingApproval(false);
+    }
   }
 
   /**
@@ -611,6 +712,7 @@ public final class Agent {
     rejection = null;
     pendingTool = "";
     pendingArgs = "";
+    pendingApprovalParent = null;
     if (a == null) return;
     if (yes) a.run();
     else {
@@ -684,7 +786,8 @@ public final class Agent {
     if (!controlWorldValid()) return;
     if (!enabled || paused || mc().player == null || mc().player.isDeadOrDying()) return;
     if (HealthRecovery.restricted()) return;
-    if (approval != null || busy || Actions.job != null || Panel.managing(mc().screen)) return;
+    if (approval != null || busy || Actions.job != null || !activeCallId.isBlank()
+        || Panel.managing(mc().screen)) return;
     if (production != null) {
       var active = production;
       try {
@@ -1033,13 +1136,11 @@ public final class Agent {
         return true;
       }
       if (text.equals("恢复记录")) {
-        execute(
-            "recovery_status",
-            new JsonObject(),
-            r -> {
-              Companion.notifyUser(r);
-              complete();
-            });
+        var snap =
+            RecoveryReview.inspect(
+                Store.scope(), Store.data == null ? null : Store.data.checkpoints);
+        Companion.notifyUser(RecoveryReview.humanSummary(snap));
+        complete();
         return true;
       }
       if (text.equals("整理背包") || text.equals("库存记忆")) {
@@ -2032,7 +2133,7 @@ public final class Agent {
                   ToolResultLedger.shared(),
                   Store.scope(),
                   logicalSessionId,
-                  activeProfile.deepSeekChat() || Store.config.compactObservation);
+                  activeProfile.deepSeekChat() || Store.config.compactObservation, effectiveArgs);
           JsonObject m = message("tool", payload);
           m.addProperty("tool_call_id", callId);
           history.add(m);
@@ -2059,7 +2160,7 @@ public final class Agent {
                     ToolResultLedger.shared(),
                     Store.scope(),
                     logicalSessionId,
-                    activeProfile.deepSeekChat() || Store.config.compactObservation);
+                    activeProfile.deepSeekChat() || Store.config.compactObservation, effectiveArgs);
             String receiptRef = "";
             if (historyContent.startsWith("{")) {
               try {
@@ -2085,7 +2186,7 @@ public final class Agent {
               // tool_call_id breaks the next request with HTTP 400.
               Companion.log("[SETTLE_UNBOOKED] " + name + " callId=" + callId + " 回执仍写回");
             }
-            if (settled && CapabilityCatalog.mutates(name)) {
+            if (settled && CapabilityCatalog.mutates(name, effectiveArgs)) {
               lastChangedEvidence = name + ":" + Rules.clean(LogisticsRecord.displaySummary(result), 140);
             }
             JsonObject m = message("tool", settled ? historyContent
@@ -2160,30 +2261,90 @@ public final class Agent {
 
   static void execute(
       String tool, JsonObject args, java.util.function.Consumer<String> callback, Runnable preflight) {
+    executeBound(tool, args, callback, preflight, null);
+  }
+
+  static void executeChild(Actions.Job parent, String tool, JsonObject args,
+      java.util.function.Consumer<String> callback) {
+    executeBound(tool, args, callback, null, parent);
+  }
+
+  private static void executeBound(String tool, JsonObject args,
+      java.util.function.Consumer<String> callback, Runnable preflight, Actions.Job parent) {
     final java.util.function.Consumer<String> done = ActionTrace.wrap(tool, args, callback);
-    if (LocalDialogue.editing && Rules.WRITE.contains(tool)) {
+    if (LocalDialogue.editing && BlueprintOperations.writes(tool, args)) {
       done.accept("[LOCAL_TEXT_ACTIVE] Refusing writes while the player is typing");
       return;
     }
-    if (Rules.WRITE.contains(tool)) DecisionService.invalidate();
     JsonObject safeArgs = args == null ? new JsonObject() : args;
+    if (tool != null && tool.startsWith("blueprint_")) {
+      if (BlueprintOperations.validate(tool, safeArgs).isEmpty()
+          && BlueprintOperations.writes(tool, safeArgs)) DecisionService.invalidate();
+    } else if (Rules.WRITE.contains(tool)) DecisionService.invalidate();
     PreDispatchGate.Verdict verdict = PreDispatchGate.check(tool, safeArgs, liveGateEnv());
     if (verdict.kind() == PreDispatchGate.Kind.REFUSED) {
       done.accept(verdict.message());
       return;
     }
+    String unavailable = blueprintUnavailable(tool, safeArgs);
+    if (!unavailable.isEmpty()) {
+      done.accept(unavailable);
+      return;
+    }
     if (verdict.kind() == PreDispatchGate.Kind.NEEDS_APPROVAL) {
       pendingTool = tool;
       pendingArgs = safeArgs.toString();
+      pendingApprovalParent = parent;
       long t = epoch;
+      String approvalSignature = contextSignature(Store.config);
+      String approvalDimension =
+          mc().level == null ? "" : mc().level.dimension().location().toString();
+      var approvalBinding =
+          ApprovalBindingPolicy.bind(
+              Store.scope(),
+              approvalDimension,
+              t,
+              tool,
+              safeArgs,
+              System.currentTimeMillis());
       approval =
           () -> {
-            if (t == epoch) perform(tool, safeArgs, done, preflight);
+            String bindingError =
+                ApprovalBindingPolicy.check(
+                    approvalBinding,
+                    Store.scope(),
+                    mc().level == null ? "" : mc().level.dimension().location().toString(),
+                    epoch,
+                    tool,
+                    safeArgs,
+                    System.currentTimeMillis());
+            if (!bindingError.isEmpty()) {
+              done.accept("失败：[" + bindingError + "] 审批绑定已失效，请重新发起");
+              return;
+            }
+            if (!approvalSignature.equals(contextSignature(Store.config))) {
+              done.accept("失败：[APPROVAL_CHANGED] 审批条件已变化，请重新发起");
+              return;
+            }
+            if (parent != null && !parent.acceptsDeferredDispatch()) {
+              MaterialPrepJob.onCancel(parent);
+              done.accept("失败：[APPROVAL_OWNER_CHANGED] 原作业已暂停、终止或被替换，未派发子操作");
+              return;
+            }
+            var recheck = PreDispatchGate.check(tool, safeArgs, liveGateEnv());
+            if (recheck.kind() == PreDispatchGate.Kind.REFUSED) done.accept(recheck.message());
+            else {
+              if ("material_prep".equals(tool)) recordStationApproval(safeArgs);
+              perform(tool, safeArgs, done, preflight);
+              if (parent != null) parent.bindChild();
+            }
           };
       rejection =
-          () -> {
-            if (t == epoch) done.accept("失败：操作审批被拒绝");
-          };
+          () ->
+              done.accept(
+                  t == epoch
+                      ? "失败：操作审批被拒绝"
+                      : "失败：[APPROVAL_EPOCH_CHANGED] 原审批请求已失效");
       state = "等待面板审批：" + tool;
       Companion.notifyUser(
           "待审批："
@@ -2193,8 +2354,22 @@ public final class Agent {
               + " → 权限 → 批准一次。");
       return;
     }
-    ProgressBoard.action(tool);
+    if (!tool.startsWith("blueprint_") || BlueprintOperations.writes(tool, safeArgs))
+      ProgressBoard.action(tool);
     perform(tool, safeArgs, done, preflight);
+  }
+
+  private static String blueprintUnavailable(String tool, JsonObject a) {
+    if (!tool.startsWith("blueprint_")) return "";
+    var op = BlueprintOperations.classify(tool, a);
+    if (op.whileBusy()) return "";
+    if (paused || Cooperation.yielding() || !enabled || !controlWorldValid())
+      return "失败：[BUSY] 接管已暂停或世界已切换，请先确认控制状态。";
+    if (routine != null || transport != null || production != null || resource != null
+        || restock != null || pendingTool != null && !pendingTool.isEmpty()
+        || Actions.job != null && (!op.writesWorld() || !DutyScheduler.ownsCurrentJob()))
+      return "失败：[BUSY] 已有作业运行，不能覆盖。";
+    return "";
   }
 
   /**
@@ -2236,6 +2411,24 @@ public final class Agent {
     return "";
   }
 
+  static boolean allowsStationWrite(JsonObject spec) {
+    return allowsStationWrite(spec, liveGateEnv());
+  }
+
+  static boolean allowsStationWrite(JsonObject spec, PreDispatchGate.Env gateEnv) {
+    if (spec == null || gateEnv == null) return false;
+    var check = spec.deepCopy();
+    check.addProperty("action", "start");
+    var verdict = PreDispatchGate.check("material_prep", check, gateEnv);
+    if (verdict.kind() == PreDispatchGate.Kind.PASS) return true;
+    if (verdict.kind() == PreDispatchGate.Kind.REFUSED) return false;
+    return !approvedStationSpecHash.isEmpty()
+        && approvedStationEpoch == epoch
+        && Store.scope().equals(approvedStationScope)
+        && contextSignature(Store.config).equals(approvedStationContext)
+        && approvedStationSpecHash.equals(stationTicketHash(spec));
+  }
+
   private static PreDispatchGate.Env liveGateEnv() {
     if (liveGateEnv == null) {
       liveGateEnv =
@@ -2243,6 +2436,16 @@ public final class Agent {
             @Override
             public boolean enabled() {
               return Agent.enabled;
+            }
+
+            @Override
+            public boolean inputFocusPermitted() {
+              return Companion.inputFocusPermitted();
+            }
+
+            @Override
+            public boolean respondingToThreat() {
+              return SoundReflex.deferringWrites();
             }
 
             @Override
@@ -2276,6 +2479,12 @@ public final class Agent {
             }
 
             @Override
+            public boolean resumeRemoves(JsonObject args) {
+              return BlueprintBuildJob.needsRemoval(
+                  args.has("keep_scaffold") ? args.get("keep_scaffold").getAsBoolean() : null);
+            }
+
+            @Override
             public boolean askApproved() {
               return approvedTask != null
                   && (approvedTask == session || approvedTask == routine)
@@ -2288,23 +2497,31 @@ public final class Agent {
 
   private static void perform(
       String tool, JsonObject a, java.util.function.Consumer<String> done, Runnable preflight) {
-    if (LocalDialogue.editing && Rules.WRITE.contains(tool)) {
+    boolean writes = BlueprintOperations.writes(tool, a);
+    if (LocalDialogue.editing && writes) {
       done.accept("[LOCAL_TEXT_ACTIVE] Refusing writes while the player is typing");
       return;
     }
     try {
-      if (HealthRecovery.restricted() && !HealthRecovery.allowed(tool)) {
+      var op = BlueprintOperations.classify(tool, a);
+      String unavailable = blueprintUnavailable(tool, a);
+      if (!unavailable.isEmpty()) {
+        done.accept(unavailable);
+        return;
+      }
+      if (HealthRecovery.restricted() && !HealthRecovery.allowed(tool)
+          && op != BlueprintOperations.Kind.STOP && op != BlueprintOperations.Kind.READ) {
         done.accept("失败：[RECOVERY_REQUIRED] 生命恢复中，旧作业已停止；先观察、进食或等待恢复，不重复危险动作。");
         return;
       }
       if (preflight != null) preflight.run();
-      if ((Rules.WRITE.contains(tool)
+      if ((writes && op != BlueprintOperations.Kind.SAVE
               || Set.of("go_to", "duty_set", "follow_start", "explore_branch", "explore_roam", "explore_return")
                   .contains(tool))
           && DutyScheduler.ownsCurrentJob()) {
         DutyScheduler.yieldCurrentJob("任务指令抢占：" + tool);
       }
-      if (Rules.WRITE.contains(tool)
+      if (writes && op != BlueprintOperations.Kind.SAVE
           && !tool.equals("follow_start")
           && !tool.equals("follow_enter_portal")
           && !tool.equals("duty_set"))
@@ -2330,7 +2547,6 @@ public final class Agent {
               "harvest_honey",
               "collect_mined",
               "place_block",
-              "blueprint_build",
               "terraform_run",
               "scaffold_build",
               "rollback_journal",
@@ -2364,7 +2580,8 @@ public final class Agent {
           "scaffold_build".equals(tool)
               && Set.of("status", "abort")
                   .contains(str(a, "action", "status").strip().toLowerCase(Locale.ROOT));
-      if (requiresClearWorldUi && !scaffoldBypassPrecheck) {
+      if ((requiresClearWorldUi || op.writesWorld() && op != BlueprintOperations.Kind.RECONCILE)
+          && !scaffoldBypassPrecheck) {
         var cursorVerdict = CursorEvidence.current(mc().player.containerMenu.getCarried());
         if (!cursorVerdict.mayProceed())
           throw new IllegalArgumentException(CursorAuthority.refusal(cursorVerdict));
@@ -2698,6 +2915,24 @@ public final class Agent {
           }
         }
         case "blueprint_list" -> done.accept(BlueprintLibrary.listJson().toString());
+        case "blueprint_capture" -> Actions.job = BlueprintCapture.start(a, done);
+        case "blueprint_prepare" -> {
+          if (op != BlueprintOperations.Kind.RECONCILE) TaskReadiness.requireWorld(false);
+          try {
+            Actions.job = new BlueprintPrepareJob(a, done);
+          } catch (java.io.IOException ioe) {
+            throw new IllegalArgumentException("[BLUEPRINT_IO] 无法读取备料蓝图：" + ioe.getMessage());
+          }
+        }
+        case "material_prep" -> {
+          if (MaterialPrepArgs.isReadOnly(a)) {
+            done.accept(MaterialPrepJob.handleReadOnly(a));
+          } else {
+            if (!MaterialPrepArgs.isStop(a)) TaskReadiness.requireWorld(false);
+            var prepJob = MaterialPrepJob.startOrControl(a, done);
+            if (prepJob != null) Actions.job = prepJob;
+          }
+        }
         case "blueprint_inspect" -> {
           try {
             done.accept(
@@ -2711,7 +2946,7 @@ public final class Agent {
           }
         }
         case "blueprint_build" -> {
-          TaskReadiness.requireWorld(false);
+          if (op != BlueprintOperations.Kind.PREVIEW) TaskReadiness.requireWorld(false);
           try {
             int maxBlocks = number(a, "max_blocks", 0);
             if (a.has("resume") && a.get("resume").getAsBoolean()) {
@@ -2731,12 +2966,14 @@ public final class Agent {
               String scBlock = str(a, "scaffold_block", "");
               boolean keepScaff = a.has("keep_scaffold") && a.get("keep_scaffold").getAsBoolean();
               if (a.has("dry_run") && a.get("dry_run").getAsBoolean()) {
-                done.accept(BlueprintBuildJob.dryRunReport(name, ax, ay, az, rot, mir, yMin, yMax));
+                BlueprintBuildJob.previewAsync(name, ax, ay, az, rot, mir, yMin, yMax, done);
               } else {
                 Actions.job =
                     new BlueprintBuildJob(
                         name, ax, ay, az, rot, mir, yMin, yMax, maxBlocks, scMode, scBlock,
-                        keepScaff, done);
+                        keepScaff, true, str(a, "expected_sha256", ""), done).finishing(
+                            BlueprintOperations.flag(a, "align_create"),
+                            BlueprintOperations.flag(a, "fill_water"));
               }
             }
           } catch (java.io.IOException ioe) {
@@ -2746,7 +2983,8 @@ public final class Agent {
         case "blueprint_status" -> {
           String act = str(a, "action", "status").strip().toLowerCase(Locale.ROOT);
           switch (act) {
-            case "status" -> done.accept(BlueprintBuildJob.statusJson().toString());
+            case "status" -> done.accept(BlueprintBuildJob.statusJson(
+                number(a, "offset", 0), number(a, "limit", 16)).toString());
             case "resume" -> {
               TaskReadiness.requireWorld(false);
               try {
@@ -3036,7 +3274,7 @@ public final class Agent {
                   dbl(a, "hit_u"),
                   dbl(a, "hit_v"),
                   str(a, "sub_slot", ""),
-                  WriteTrace.written(useTarget, done));
+                  WriteTrace.written(useTarget, done)).cauldronOnly(a.has("cauldron_only") && a.get("cauldron_only").getAsBoolean());
         }
         case "plant_crops", "fertilize_crops" ->
             Actions.job =
@@ -3122,15 +3360,21 @@ public final class Agent {
                   .orElseThrow(() -> new IllegalArgumentException("配方不存在"));
           if (!(holder.value() instanceof net.minecraft.world.item.crafting.CraftingRecipe craft))
             throw new IllegalArgumentException("不是合成配方");
+          int repeats = SkillCatalog.bounded(a, "repeats", 1, 1, 64);
           Actions.job =
               new CraftBatchJob(
-                  new net.minecraft.world.item.crafting.RecipeHolder<>(holder.id(), craft), done);
+                  new net.minecraft.world.item.crafting.RecipeHolder<>(holder.id(), craft),
+                  new CraftBatchJob.BatchContext(holder.id().toString(), null, repeats, true),
+                  done,
+                  null);
+          BlueprintPrepareJob.attachCraft(Actions.job);
         }
         case "smelt_batch" -> {
           String input = SkillCatalog.required(a, "item");
           var recipe = CookingStation.current().recipe(input);
           Actions.job =
               new SmeltJob(input, SkillCatalog.bounded(a, "count", 1, 1, 64), recipe, done);
+          BlueprintPrepareJob.attachSmelt(Actions.job);
         }
         case "input_capabilities" -> {
           JsonObject o = PlayerControls.context();
@@ -3217,11 +3461,16 @@ public final class Agent {
         case "write_sign" ->
             done.accept(SignEditor.write(a.has("lines") ? a.getAsJsonArray("lines") : null));
         case "gui_distribute" -> {
-          var targets = new ArrayList<Integer>();
-          for (var e : a.getAsJsonArray("slots")) targets.add(e.getAsBigDecimal().intValueExact());
+          var request = GuiGestureJob.parse(a);
+          request.validateCurrent();
           Actions.job =
               new GuiGestureJob(
-                  number(a, "source", -1), targets, Rules.requiredLong(a, "gui_view"), done);
+                  request.source(),
+                  request.targets(),
+                  request.mode(),
+                  request.perSlot(),
+                  request.view(),
+                  done);
         }
         case "inspect_screen" -> done.accept(ScreenInput.inspect().toString());
         case "quest_book_open" -> {
@@ -3595,6 +3844,8 @@ public final class Agent {
                         Rules.bounded(number(a, "limit", 16), 1, 256))
                     .toString());
         case "inspect_block" -> InspectBlock.run(a, done);
+        case "inspect_crosshair" -> done.accept(CrosshairUseJob.inspect().toString());
+        case "use_crosshair" -> Actions.job = new CrosshairUseJob(a, done);
         case "column_probe" -> done.accept(ColumnProbe.inspect(a).toString());
         case "light_survey", "find_blocks" -> {
           RegionQueries.request(a, tool.equals("light_survey"), done);
@@ -3630,13 +3881,15 @@ public final class Agent {
                     : Actions.rememberPlace(str(a, "name", "未命名")));
         case "go_to" ->
             Actions.move(Actions.target(a), a.has("exact") && a.get("exact").getAsBoolean(), done);
-        case "deposit", "fetch" ->
+        case "deposit", "fetch" -> {
             Actions.transfer(
                 Actions.target(a),
                 str(a, "item", "*"),
                 transferCount(a),
                 tool.equals("deposit"),
                 done);
+            if (tool.equals("fetch")) BlueprintPrepareJob.attachFetch(Actions.job);
+        }
 
         case "use_block" -> Actions.interact(Actions.target(a), false, done);
         case "select_slot" -> {
@@ -3685,9 +3938,13 @@ public final class Agent {
                       () -> new IllegalArgumentException("[CRAFT_RECIPE_UNKNOWN] 客户端没有配方"));
           if (!(holder.value() instanceof net.minecraft.world.item.crafting.CraftingRecipe recipe))
             throw new IllegalArgumentException("不是普通工作台配方");
+          int repeats = SkillCatalog.bounded(a, "repeats", 1, 1, 64);
           Actions.job =
               new CraftBatchJob(
-                  new net.minecraft.world.item.crafting.RecipeHolder<>(holder.id(), recipe), done);
+                  new net.minecraft.world.item.crafting.RecipeHolder<>(holder.id(), recipe),
+                  new CraftBatchJob.BatchContext(holder.id().toString(), null, repeats, true),
+                  done,
+                  null);
         }
 
         case "remember" -> {

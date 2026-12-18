@@ -33,6 +33,18 @@ public final class GuiContext {
       throw new IllegalArgumentException("仅支持当前物品GUI且最多512槽；其他界面或虚拟仓储需专用适配");
   }
 
+  static List<AbstractWidget> snapshotWidgets(Screen targetScreen) {
+    if (targetScreen == null) return List.of();
+    ContainerEventHandler parent = targetScreen;
+    var prev = new LinkedHashMap<>(widgets);
+    widgets.clear();
+    collect(parent, 0);
+    var out = List.copyOf(widgets.values());
+    widgets.clear();
+    widgets.putAll(prev);
+    return out;
+  }
+
   private static void collect(ContainerEventHandler parent, int depth) {
     if (depth > 4 || widgets.size() >= 128) return;
     for (var child : parent.children()) {
@@ -176,6 +188,17 @@ public final class GuiContext {
       } catch (RuntimeException | LinkageError e) {
         out.addProperty("ae_network_unavailable", Rules.clean(e.getMessage(), 180));
       }
+    if (Store.config.wirelessTerminalAdapt) {
+      try {
+        var caps = WirelessTerminalAdapter.inspectOpenMenu();
+        out.add("container_capabilities", caps.toJson());
+        var binding = WirelessTerminalAdapter.currentBinding();
+        if (binding.isWirelessMenu()) {
+          out.add("wireless_binding", WirelessTerminalAdapter.summaryJson());
+        }
+      } catch (RuntimeException | LinkageError ignored) {
+      }
+    }
     if (mc().player.containerMenu
         instanceof net.minecraft.world.inventory.AbstractFurnaceMenu furnace) {
       JsonObject state = new JsonObject();

@@ -30,8 +30,12 @@ public final class BlueprintLibrary {
   }
 
   public static List<Entry> discover() {
+    return discover(searchDirectories());
+  }
+
+  private static List<Entry> discover(List<Path> directories) {
     Map<String, Entry> found = new LinkedHashMap<>();
-    for (Path dir : searchDirectories()) {
+    for (Path dir : directories) {
       if (!Files.isDirectory(dir)) continue;
       try (var walk = Files.walk(dir, 3)) {
         walk.filter(Files::isRegularFile)
@@ -53,9 +57,12 @@ public final class BlueprintLibrary {
   }
 
   public static String fileSha256(Path path) throws IOException {
+    return sha256(Files.readAllBytes(path));
+  }
+
+  private static String sha256(byte[] bytes) {
     try {
       var md = java.security.MessageDigest.getInstance("SHA-256");
-      byte[] bytes = Files.readAllBytes(path);
       byte[] digest = md.digest(bytes);
       var sb = new StringBuilder(digest.length * 2);
       for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02X", b));
@@ -72,12 +79,17 @@ public final class BlueprintLibrary {
 
   public static LoadedBlueprint loadWithMeta(String rawName, int rotationDeg, String mirror)
       throws IOException {
+    return loadFromDirectories(searchDirectories(), rawName, rotationDeg, mirror);
+  }
+
+  static LoadedBlueprint loadFromDirectories(List<Path> directories, String rawName, int rotationDeg,
+      String mirror) throws IOException {
     if (rawName == null || rawName.isBlank())
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 请指定蓝图文件名 name");
     String clean = rawName.strip().replace('\\', '/');
     if (clean.contains("..") || clean.startsWith("/"))
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 非法蓝图路径：" + rawName);
-    List<Entry> all = discover();
+    List<Entry> all = discover(directories);
     Entry matched = null;
     for (Entry e : all) {
       if (e.name().equalsIgnoreCase(clean)
@@ -98,8 +110,9 @@ public final class BlueprintLibrary {
     }
     if (matched == null)
       throw new IllegalArgumentException("[NOT_FOUND] 未找到蓝图：" + rawName + "（先用 blueprint_list 查看）");
-    BlueprintFormat.BlueprintSpec spec = BlueprintFormat.load(matched.path());
-    return new LoadedBlueprint(matched, spec.transform(rotationDeg, mirror), fileSha256(matched.path()));
+    byte[] bytes = Files.readAllBytes(matched.path());
+    BlueprintFormat.BlueprintSpec spec = BlueprintFormat.parse(matched.path().getFileName().toString(), bytes);
+    return new LoadedBlueprint(matched, spec.transform(rotationDeg, mirror), sha256(bytes));
   }
 
   public static JsonObject listJson() {
@@ -152,6 +165,7 @@ public final class BlueprintLibrary {
     out.addProperty("size_y", spec.sizeY);
     out.addProperty("size_z", spec.sizeZ);
     out.addProperty("non_air_blocks", spec.voxels.size());
+    out.add("unverified_transforms", Store.GSON.toJsonTree(spec.unverifiedTransforms));
 
     int totalMissing = 0;
     var materials = new JsonArray();
@@ -160,6 +174,24 @@ public final class BlueprintLibrary {
       materials.add(r.toJson());
     }
     out.addProperty("total_missing_items", totalMissing);
+    out.addProperty("total_missing_scope", "placeable_items_after_bag_and_historical_base_snapshots");
+    out.addProperty("base_inventory_current", false);
+    out.addProperty("placeable_item_count", bom.stream().mapToInt(BlueprintPlanner.BomRow::need).sum());
+    int sources = 0, falling = 0, unknown = 0;
+    boolean adjustable = false;
+    for (var voxel : spec.voxels) {
+      var state = voxel.properties() == null ? Map.<String, String>of() : voxel.properties();
+      if (BlueprintFinishPolicy.WATER.equals(voxel.blockId()) && BlueprintFinishPolicy.waterSource(state))
+        sources++;
+      else if (BlueprintFinishPolicy.WATER.equals(voxel.blockId()) && BlueprintFinishPolicy.falling(state))
+        falling++;
+      else if (BlueprintPlanner.isUnsupportedDirect(voxel.blockId(), state)) unknown++;
+      if (!BlueprintFinishPolicy.property(voxel.blockId(), state).isEmpty()) adjustable = true;
+    }
+    out.addProperty("water_sources_in_design", sources);
+    out.addProperty("falling_water_in_design", falling);
+    out.addProperty("other_indirect_targets", unknown);
+    if (adjustable) out.addProperty("optional_alignment_tool", "create:wrench");
     out.add("materials", materials);
     out.add("scaffold_estimate", BlueprintScaffoldPlanner.estimateForBlueprint(spec));
     out.addProperty(

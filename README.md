@@ -18,12 +18,12 @@ MineCompanion is an AI companion for Minecraft that connects language models and
 
 ## 版本兼容
 
-| Minecraft | 加载器 | 版本 | 源码分支 | 导航 |
-|---|---|---|---|---|
-| 1.20.1 | Forge 47.4.x · Java 17 | 0.9.2 | [main](https://github.com/zhangyunfei0415/MineCompanion/tree/main) | Baritone |
-| 1.21.1 | NeoForge 21.1.266 · Java 21 | 0.9.2 | [neoforge-1.21.1](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1) | Baritone / NeoNavigator，见发布说明 |
+| Minecraft | 加载器 | 当前最新预览版 | 稳定/历史版本 | 源码分支 | 导航 |
+|---|---|---|---|---|---|
+| 1.20.1 | Forge 47.4.x · Java 17 | [0.9.3rc4 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4) | [0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) / [0.9.0](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) | [main](https://github.com/zhangyunfei0415/MineCompanion/tree/main) | Baritone |
+| 1.21.1 | NeoForge 21.1.266 · Java 21 | [0.9.3rc4 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4) | [0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) | [neoforge-1.21.1](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1) | Baritone（`0.9.3rc4` 仅 Baritone；NeoNavigator 见 `0.9.2`） |
 
-[0.9.2 预发布下载](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2)提供上表三种运行包。请按游戏版本与加载器选择，每个实例只装一个运行包。
+[0.9.3rc4 Pre-release 下载](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)提供双平台 Baritone 运行包（完整版仍保留 [v0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为公开 Latest）。请按游戏版本与加载器选择，每个实例只装一个运行包。
 
 ## 快速安装
 

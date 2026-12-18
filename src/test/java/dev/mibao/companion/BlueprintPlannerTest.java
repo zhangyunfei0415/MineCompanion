@@ -7,6 +7,126 @@ import org.junit.jupiter.api.Test;
 
 class BlueprintPlannerTest {
   @Test
+  void onlyAnAbortedProjectCanReleaseUnresolvedWritesAndOptInScaffolds() {
+    var cp = new com.google.gson.JsonObject();
+    var rows = new com.google.gson.JsonArray();
+    rows.add(new com.google.gson.JsonObject());
+    cp.addProperty("state", "running");
+    cp.add("scaffold_stack", rows);
+    cp.add("unresolved_writes", rows);
+    cp.addProperty("scaffolds_remaining", 1);
+    assertThrows(IllegalArgumentException.class, () -> BlueprintPlanner.releaseAbortedBlockers(cp, false));
+    cp.addProperty("state", "aborted");
+    var preserve = BlueprintPlanner.releaseAbortedBlockers(cp, false);
+    assertFalse(preserve.has("unresolved_writes"));
+    assertTrue(preserve.has("scaffold_stack"));
+    var relinquish = BlueprintPlanner.releaseAbortedBlockers(cp, true);
+    assertEquals("aborted", relinquish.get("state").getAsString());
+    assertEquals(0, relinquish.get("scaffolds_remaining").getAsInt());
+    assertFalse(relinquish.has("scaffold_stack"));
+    assertTrue(cp.has("unresolved_writes"));
+    assertTrue(cp.has("scaffold_stack"));
+  }
+
+  @Test
+  void terminalDifferencesPageIsBoundedReadOnlyAndStablePastTheEnd() {
+    var rows = new com.google.gson.JsonArray();
+    for (int i = 0; i < 103; i++) {
+      var row = new com.google.gson.JsonObject();
+      row.addProperty("step_index", i);
+      rows.add(row);
+    }
+    var first = new com.google.gson.JsonObject();
+    BlueprintPlanner.addDifferencePage(first, rows, -1, 1000);
+    assertEquals(103, first.get("differences_total").getAsInt());
+    assertEquals(100, first.get("differences_next_offset").getAsInt());
+    first.getAsJsonArray("structure_differences").get(0).getAsJsonObject().addProperty("step_index", -1);
+    assertEquals(0, rows.get(0).getAsJsonObject().get("step_index").getAsInt());
+    var tail = new com.google.gson.JsonObject();
+    BlueprintPlanner.addDifferencePage(tail, rows, 100, 10);
+    assertEquals(3, tail.getAsJsonArray("structure_differences").size());
+    assertFalse(tail.has("differences_next_offset"));
+    BlueprintPlanner.addDifferencePage(tail, rows, Integer.MAX_VALUE, 10);
+    assertTrue(tail.getAsJsonArray("structure_differences").isEmpty());
+  }
+
+  @Test
+  void preservesSingleSlabHalfAndWaterStateInVanillaOnlyPlans() {
+    String slab = "minecraft:oak_slab";
+    var spec = new BlueprintFormat.BlueprintSpec("vanilla", "nbt", 3, 1, 1, List.of(
+        new BlueprintFormat.Voxel(0, 0, 0, slab, Map.of("type", "top", "waterlogged", "false")),
+        new BlueprintFormat.Voxel(1, 0, 0, slab, Map.of("type", "bottom", "waterlogged", "false")),
+        new BlueprintFormat.Voxel(2, 0, 0, "minecraft:furnace",
+            Map.of("facing", "north", "lit", "false"))), Map.of());
+    var targets = BlueprintPlanner.allTargets(spec, 0, 64, 0, 0, 0);
+    assertEquals(3, targets.size());
+    assertEquals(Map.of(slab, 2, "minecraft:furnace", 1), BlueprintPlanner.billOfMaterials(spec));
+    var top = targets.stream().filter(t -> t.wx() == 0).findFirst().orElseThrow();
+    var bottom = targets.stream().filter(t -> t.wx() == 1).findFirst().orElseThrow();
+    assertEquals("top", top.placementState().get("type").getAsString());
+    assertEquals("bottom", bottom.placementState().get("type").getAsString());
+    assertTrue(BlueprintPlanner.forbidsUpFace(top));
+    assertFalse(BlueprintPlanner.forbidsUpFace(bottom));
+    assertEquals(BlueprintPlanner.MatchStatus.STATE_MISMATCH,
+        BlueprintPlanner.classifyBlock(slab, bottom.targetState(), false, top));
+    assertEquals(BlueprintPlanner.MatchStatus.STATE_MISMATCH,
+        BlueprintPlanner.classifyBlock(slab, Map.of("type", "top", "waterlogged", "true"), false, top));
+  }
+
+  @Test
+  void permitsNoResendFromAnUnknownOrMerelyPredictedFirstWrite() {
+    var half = BlueprintPlanner.MatchStatus.MERGE_SLAB;
+    var matched = BlueprintPlanner.MatchStatus.MATCHED;
+    assertFalse(BlueprintPlanner.canSettleWrite("first_slab", half, true, false));
+    assertFalse(BlueprintPlanner.canSettleWrite("first_slab", half, false, true));
+    assertFalse(BlueprintPlanner.canSettleWrite("block", half, true, true));
+    assertFalse(BlueprintPlanner.canSettleWrite("block", BlueprintPlanner.MatchStatus.MISSING, false, true));
+    assertFalse(BlueprintPlanner.canSettleWrite("scaffold", matched, true, true));
+    assertTrue(BlueprintPlanner.canSettleWrite("first_slab", half, true, true));
+    assertTrue(BlueprintPlanner.canSettleWrite("block", matched, false, true));
+  }
+
+  @Test
+  void countsBothSlabWritesAndPreservesTheFinalStateAcrossResume() {
+    String slab = "minecraft:cobblestone_slab";
+    var spec = new BlueprintFormat.BlueprintSpec("slab", "nbt", 1, 1, 1,
+        List.of(new BlueprintFormat.Voxel(0, 0, 0, slab,
+            Map.of("type", "double", "waterlogged", "false"))), Map.of(slab, 1));
+    var target = BlueprintPlanner.allTargets(spec, 6, 8, 10, 0, 0).get(0);
+    assertEquals(2, BlueprintPlanner.billOfMaterials(spec).get(slab));
+    assertEquals(2, BlueprintPlanner.materialRemaining(target,
+        BlueprintPlanner.classifyBlock("minecraft:air", Map.of(), true, target)));
+    for (String type : List.of("bottom", "top")) {
+      var half = BlueprintPlanner.classifyBlock(slab,
+          Map.of("type", type, "waterlogged", "false"), false, target);
+      assertEquals(BlueprintPlanner.MatchStatus.MERGE_SLAB, half);
+      assertEquals(1, BlueprintPlanner.materialRemaining(target, half));
+    }
+    var matched = BlueprintPlanner.classifyBlock(slab, target.targetState(), false, target);
+    assertEquals(BlueprintPlanner.MatchStatus.MATCHED, matched);
+    assertEquals(0, BlueprintPlanner.materialRemaining(target, matched));
+    assertEquals(BlueprintPlanner.MatchStatus.STATE_MISMATCH, BlueprintPlanner.classifyBlock(
+        slab, Map.of("type", "double", "waterlogged", "true"), false, target));
+    assertEquals(BlueprintPlanner.MatchStatus.STATE_MISMATCH, BlueprintPlanner.classifyBlock(
+        slab, Map.of("type", "bottom", "waterlogged", "true"), false, target));
+    assertEquals(BlueprintPlanner.MatchStatus.BLOCKED_EXISTING, BlueprintPlanner.classifyBlock(
+        "minecraft:oak_slab", Map.of("type", "bottom"), false, target));
+  }
+
+  @Test
+  void keepsNonDirectFluidAsATargetAndRefusesCompletionWithAHole() {
+    var spec = new BlueprintFormat.BlueprintSpec("water", "nbt", 2, 1, 1, List.of(
+        new BlueprintFormat.Voxel(0, 0, 0, "minecraft:water", Map.of("level", "0")),
+        new BlueprintFormat.Voxel(1, 0, 0, "minecraft:stone", Map.of())), Map.of());
+    assertEquals(2, BlueprintPlanner.allTargets(spec, 0, 0, 0, 0, 0).size());
+    assertEquals(Map.of("minecraft:stone", 1), BlueprintPlanner.billOfMaterials(spec));
+    assertEquals("partial", BlueprintPlanner.completionState(2, 1, true, false));
+    assertEquals("partial", BlueprintPlanner.completionState(2, 2, true, true));
+    assertEquals("range_complete", BlueprintPlanner.completionState(2, 2, false, false));
+    assertEquals("complete", BlueprintPlanner.completionState(2, 2, true, false));
+  }
+
+  @Test
   void mapsAttachedItemsStripsRuntimeStatesAndOrdersBottomUp() {
     var voxels =
         List.of(

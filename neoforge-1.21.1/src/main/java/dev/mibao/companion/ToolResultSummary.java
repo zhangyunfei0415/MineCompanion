@@ -36,6 +36,13 @@ public final class ToolResultSummary {
       String worldScope,
       String taskSessionId,
       boolean deepSeekChat) {
+    return formatToolResultForHistory(tool, callId, rawResult, ledger, worldScope, taskSessionId,
+        deepSeekChat, null);
+  }
+
+  static String formatToolResultForHistory(
+      String tool, String callId, String rawResult, ToolResultLedger ledger, String worldScope,
+      String taskSessionId, boolean deepSeekChat, JsonObject args) {
     String cleanTool = tool == null ? "" : tool;
     String raw = rawResult == null ? "" : rawResult;
     if (RECEIPT_QUERY_TOOLS.contains(cleanTool) && isStructuredReceiptResponse(raw)) {
@@ -45,8 +52,8 @@ public final class ToolResultSummary {
       return boundedValidReceiptJson(raw);
     }
     String receiptRef =
-        ledger == null ? "" : ledger.record(worldScope, taskSessionId, cleanTool, callId, raw);
-    return deepSeekChat ? compact(cleanTool, callId, raw, receiptRef) : raw;
+        ledger == null ? "" : ledger.record(worldScope, taskSessionId, cleanTool, callId, raw, args);
+    return deepSeekChat ? compact(cleanTool, callId, raw, receiptRef, args) : raw;
   }
 
   static String boundedValidReceiptJson(String raw) {
@@ -201,6 +208,11 @@ public final class ToolResultSummary {
 
   public static String compact(
       String tool, String callId, String rawResult, String receiptRef) {
+    return compact(tool, callId, rawResult, receiptRef, null);
+  }
+
+  private static String compact(
+      String tool, String callId, String rawResult, String receiptRef, JsonObject args) {
     String cleanTool = tool == null ? "" : tool;
     String cleanCallId = callId == null ? "" : callId;
     String raw = rawResult == null ? "" : rawResult;
@@ -210,15 +222,9 @@ public final class ToolResultSummary {
     String outcome = str(outcomeObj, "outcome");
     if (outcome.isBlank()) outcome = "unknown";
     String reasonCode = str(outcomeObj, "reason_code");
-    boolean mayMutate = CapabilityCatalog.mutates(cleanTool);
-
-    JsonObject parsed = null;
-    if (raw.startsWith("{")) {
-      try {
-        parsed = JsonParser.parseString(raw).getAsJsonObject();
-      } catch (Exception ignored) {
-      }
-    }
+    boolean mayMutate = args == null ? CapabilityCatalog.mutates(cleanTool)
+        : CapabilityCatalog.mutates(cleanTool, args);
+    JsonObject parsed = ToolResultLedger.parseToolReceipt(cleanTool, raw);
     ToolResultLedger.ParsedMetrics metrics = ToolResultLedger.extractMetrics(raw, parsed);
     boolean verifiedMutated =
         ToolResultLedger.isVerifiedMutated(mayMutate, outcome, parsed, metrics.actual());
@@ -338,6 +344,9 @@ public final class ToolResultSummary {
           "query_world",
           "scan_world",
           "blueprint_inspect",
+          "blueprint_capture",
+          "blueprint_build",
+          "blueprint_prepare",
           "blueprint_list",
           "blueprint_status",
           "ae_craft_plan",
@@ -350,10 +359,18 @@ public final class ToolResultSummary {
 
   /** Boolean fields whose {@code false} value is an actionable warning, never noise. */
   private static final Set<String> FALSE_IS_MEANINGFUL =
-      Set.of("loaded_now", "loaded", "present", "inventory_known", "absence_means_air");
+      Set.of("loaded_now", "loaded", "present", "inventory_known", "absence_means_air",
+          "complete", "can_save", "round_trip_verified", "business_success", "active_now");
 
   private static final List<String> DETAIL_SCALARS =
       List.of(
+          "preview_id", "complete", "can_save", "unknown", "excluded", "round_trip_verified",
+          "structure_verification", "functional_verification", "power_verification",
+          "production_verification", "differences_total", "confirmed_placements",
+          "steps_in_range", "needs_placement", "water_sources_to_supply", "falling_water_to_verify",
+          "correctable", "blocked_existing",
+          "skipped_unsupported", "unloaded", "state_mismatch", "craft_batches_confirmed",
+          "smelt_output_confirmed", "fuel_budget_remaining", "blueprint_sha256",
           "gui_view",
           "ae_view",
           "menu_kind",
@@ -414,7 +431,25 @@ public final class ToolResultSummary {
     if (parsed == null || tool == null || !DETAIL_TOOLS.contains(tool) || budget <= 0) return "";
     try {
       StringBuilder b = new StringBuilder();
+      if (tool.startsWith("blueprint_")) {
+        for (String key : List.of("state", "status", "business_success", "active_now", "next_offset")) {
+          if (parsed.has(key) && parsed.get(key).isJsonPrimitive())
+            appendDetail(b, key, parsed.get(key).getAsString(), 40);
+        }
+        for (String key : List.of("pending", "network_pending", "unresolved_writes")) {
+          JsonElement entry = parsed.get(key);
+          if (entry != null && entry.isJsonArray() && !entry.getAsJsonArray().isEmpty())
+            entry = entry.getAsJsonArray().get(0);
+          if (entry == null || !entry.isJsonObject()) continue;
+          for (String field : List.of("operation", "operation_id", "request_id", "step", "kind")) {
+            JsonElement value = entry.getAsJsonObject().get(field);
+            if (value != null && value.isJsonPrimitive())
+              appendDetail(b, key + "." + field, value.getAsString(), 48);
+          }
+        }
+      }
       for (String key : DETAIL_SCALARS) {
+        if (tool.startsWith("blueprint_") && (key.equals("status") || key.equals("next_offset"))) continue;
         if (b.length() >= budget - 12) return clamp(b, budget);
         if (!parsed.has(key) || !parsed.get(key).isJsonPrimitive()) continue;
         JsonPrimitive prim = parsed.get(key).getAsJsonPrimitive();
@@ -423,7 +458,17 @@ public final class ToolResultSummary {
         if (prim.isBoolean() && "false".equals(value) && !FALSE_IS_MEANINGFUL.contains(key)) {
           continue;
         }
-        appendDetail(b, key, value, key.endsWith("_summary") ? 160 : 60);
+        appendDetail(b, key, value, key.endsWith("_summary") ? 160 : 64);
+      }
+      if (tool.startsWith("blueprint_")) {
+        for (String name : List.of("held_gap", "source_confirmed", "unresolved_plan", "remaining_materials")) {
+          if (!parsed.has(name) || !parsed.get(name).isJsonObject()) continue;
+          for (var row : parsed.getAsJsonObject(name).entrySet()) {
+            if (b.length() >= budget - 12) return clamp(b, budget);
+            if (row.getValue().isJsonPrimitive())
+              appendDetail(b, name + "." + row.getKey(), row.getValue().getAsString(), 32);
+          }
+        }
       }
       appendSlots(b, parsed, budget);
       appendMaterials(b, parsed, budget);

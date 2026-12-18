@@ -79,11 +79,16 @@ public final class GameCommandPolicy {
         && !profile.customCommands)
       throw new IllegalArgumentException(
           "[COMMAND_NOT_ALLOWED] 本服未允许该指令：" + root + "；可由玩家添加别名或开启自定义单行指令");
-    if ((name.equals("summon") || name.equals("give"))
-        && s.indexOf('{') >= 0
-        && !profile.customCommands)
-      throw new IllegalArgumentException(
-          "[COMMAND_NBT_DENIED] summon/give携带NBT需要本世界自定义指令开关");
+    if ((name.equals("summon") || name.equals("give")) && s.indexOf('{') >= 0) {
+      boolean selfCreativeItem =
+          "give".equals(name)
+              && profile.creativeItemComponents
+              && p.length >= 3
+              && "@s".equals(p[1]);
+      if (!profile.customCommands && !selfCreativeItem)
+        throw new IllegalArgumentException(
+            "[COMMAND_NBT_DENIED] summon/give携带NBT需要本世界自定义指令或创造自用物品NBT开关");
+    }
     int[] bounds = null;
     String block = "", mode = "";
     long volume = 0;
@@ -93,6 +98,7 @@ public final class GameCommandPolicy {
       if (p.length != 5 || !p[1].equals("@s"))
         throw new IllegalArgumentException("[COMMAND_BOUNDS] 坐标传送使用tp @s x y z");
       double[] base = {x, y, z};
+      double[] targets = new double[3];
       for (int i = 0; i < 3; i++) {
         String value = p[i + 2];
         double target;
@@ -106,9 +112,18 @@ public final class GameCommandPolicy {
         } catch (NumberFormatException e) {
           throw new IllegalArgumentException("[COMMAND_BOUNDS] 传送坐标需要数字或~数字");
         }
-        if (!Double.isFinite(target) || Math.abs(target - base[i]) > radius)
+        if (!Double.isFinite(target))
           throw new IllegalArgumentException("[COMMAND_BOUNDS] 传送目标超出配置范围");
-        p[i + 2] = Double.toString(target);
+        targets[i] = target;
+      }
+      if (CrosshairContext.isSubspaceCoordinate(targets[0], targets[1], targets[2])) {
+        throw new IllegalArgumentException(
+            CrosshairContext.guardMessage("传送指令", targets[0], targets[1], targets[2]));
+      }
+      for (int i = 0; i < 3; i++) {
+        if (Math.abs(targets[i] - base[i]) > radius)
+          throw new IllegalArgumentException("[COMMAND_BOUNDS] 传送目标超出配置范围");
+        p[i + 2] = Double.toString(targets[i]);
       }
       return new Plan(CommandWords.replace(s, words, p), name, null, "", "", true, 0);
     }
@@ -124,6 +139,10 @@ public final class GameCommandPolicy {
         b = a.clone();
         if (name.equals("fill") || name.equals("clone"))
           for (int i = 0; i < 3; i++) b[i] = coordinate(p[4 + i], at[i]);
+        if (CrosshairContext.isSubspaceBox(a[0], a[1], a[2], b[0], b[1], b[2])) {
+          throw new IllegalArgumentException(
+              CrosshairContext.guardMessage("指令(" + name + ")", a[0], a[1], a[2]));
+        }
         for (int i = 0; i < 3; i++) {
           if (Math.abs((long) a[i] - at[i]) > radius || Math.abs((long) b[i] - at[i]) > radius)
             throw new IllegalArgumentException("目标超出半径" + radius);
@@ -134,10 +153,21 @@ public final class GameCommandPolicy {
           throw new IllegalArgumentException("区域" + volume + "格，超过本世界上限" + cap);
         bounds = new int[] {a[0], a[1], a[2], b[0], b[1], b[2]};
         if (name.equals("clone")) {
+          int[] dest = new int[3];
+          long[] destEnd = new long[3];
           for (int i = 0; i < 3; i++) {
             int d = coordinate(p[7 + i], at[i]);
-            long end = (long) d + Math.abs((long) a[i] - b[i]);
-            if (Math.abs((long) d - at[i]) > radius || Math.abs(end - at[i]) > radius)
+            dest[i] = d;
+            destEnd[i] = (long) d + Math.abs((long) a[i] - b[i]);
+          }
+          if (CrosshairContext.isSubspaceBox(
+              dest[0], dest[1], dest[2], (int) destEnd[0], (int) destEnd[1], (int) destEnd[2])) {
+            throw new IllegalArgumentException(
+                CrosshairContext.guardMessage("复制指令目标", dest[0], dest[1], dest[2]));
+          }
+          for (int i = 0; i < 3; i++) {
+            if (Math.abs((long) dest[i] - at[i]) > radius
+                || Math.abs(destEnd[i] - at[i]) > radius)
               throw new IllegalArgumentException("复制目标超出范围");
           }
         }
@@ -145,15 +175,17 @@ public final class GameCommandPolicy {
           String spec = p[name.equals("fill") ? 7 : 4];
           if (!spec.matches("[a-z0-9_.:-]+(?:\\[[a-z0-9_=,.-]+\\])?(?:\\{.*\\})?"))
             throw new IllegalArgumentException("方块须为ID、可选[state]和可选NBT");
-          if (spec.contains("{") && !profile.customCommands)
-            throw new IllegalArgumentException("方块NBT需要本世界自定义指令开关");
+          if (spec.contains("{") && !(profile.customCommands || profile.creativeBlockNbt))
+            throw new IllegalArgumentException("方块NBT需要本世界自定义指令或创造方块NBT授权");
           block = spec.split("[\\[{]", 2)[0];
           if (!block.contains(":")) block = "minecraft:" + block;
         }
       } catch (IndexOutOfBoundsException | NumberFormatException e) {
         throw new IllegalArgumentException("[COMMAND_BOUNDS] 坐标需要绝对整数或~整数，参数不完整");
       } catch (IllegalArgumentException e) {
-        throw new IllegalArgumentException("[COMMAND_BOUNDS] " + e.getMessage());
+        String msg = e.getMessage();
+        throw new IllegalArgumentException(
+            msg != null && msg.startsWith("[") ? msg : "[COMMAND_BOUNDS] " + msg);
       }
     }
     if (name.equals("gamemode")) {

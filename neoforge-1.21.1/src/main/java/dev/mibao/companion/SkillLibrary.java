@@ -147,12 +147,11 @@ public final class SkillLibrary {
   }
 
   private static String key(SkillPackage p) {
-    return "library:"
-        + p.id
-        + ":"
-        + EnvironmentKey.current()
-        + ":"
-        + EnvironmentKey.of(List.of(p.definition.toString()));
+    return KnowledgeScopePolicy.libraryKey(
+        p.id,
+        EnvironmentKey.current(),
+        EnvironmentKey.of(List.of(p.definition.toString())),
+        RecipeBridge.generation());
   }
 
   public static void run(String id, JsonObject params, Consumer<String> done) {

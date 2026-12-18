@@ -9,8 +9,8 @@ if (!(navEngine in ['baritone', 'neonav'])) {
 }
 
 group = 'dev.mibao.companion'
-version = '0.9.2'
-def buildId = "neoforge-1.21.1-0.9.2-${navEngine}-01"
+version = '0.9.3rc4'
+def buildId = "neoforge-1.21.1-0.9.3rc4-${navEngine}-03"
 def buildValues = [modVersion: project.version.toString(), buildId: buildId, navEngine: navEngine]
 base.archivesName = "logistics-companion-neoforge-1.21.1-${navEngine}"
 

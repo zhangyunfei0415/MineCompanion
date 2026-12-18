@@ -15,8 +15,11 @@ import net.minecraft.client.Minecraft;
 final class WorkbenchBlueprintView {
   private final WorkbenchScreen ui;
   private String selectedBlueprint = "";
+  private String reviewedFile = "", reviewedHash = "";
   private int rotation;
   private String mirror = "none";
+  private BlueprintBuildJob.AbortedReview abortedReview;
+  private int reviewPage;
 
   WorkbenchBlueprintView(WorkbenchScreen ui) {
     this.ui = ui;
@@ -28,14 +31,16 @@ final class WorkbenchBlueprintView {
     var cp = BlueprintBuildJob.statusJson();
     String cpState = cp.has("state") ? cp.get("state").getAsString() : "none";
     boolean running = cp.has("active_now") && cp.get("active_now").getAsBoolean();
+    boolean aborted = cpState.equals("aborted");
+    int unresolved = cp.has("unresolved_writes_total") ? cp.get("unresolved_writes_total").getAsInt() : 0;
 
     // 1. Active / Checkpoint Status Card
     String badgeText =
         running
             ? "施工中"
             : cpState.equals("complete")
-                ? "已完工"
-                : cpState.equals("none") ? "待命" : "断点：" + cpState;
+                ? "结构已验，功能未测"
+                : aborted ? "已中止" : cpState.equals("none") ? "待命" : "断点：" + cpState;
     int badgeColor =
         running
             ? t.success()
@@ -65,7 +70,8 @@ final class WorkbenchBlueprintView {
             int failed = cp.has("failed") ? cp.get("failed").getAsInt() : 0;
             int scPlaced = cp.has("scaffolds_placed") ? cp.get("scaffolds_placed").getAsInt() : 0;
             int scRemoved = cp.has("scaffolds_removed") ? cp.get("scaffolds_removed").getAsInt() : 0;
-            int scRem = cp.has("scaffolds_remaining") ? cp.get("scaffolds_remaining").getAsInt() : 0;
+            int scRem = cp.has("scaffold_stack_total") ? cp.get("scaffold_stack_total").getAsInt()
+                : cp.has("scaffolds_remaining") ? cp.get("scaffolds_remaining").getAsInt() : 0;
             ui.text(
                 "蓝图 · "
                     + bpName
@@ -96,20 +102,12 @@ final class WorkbenchBlueprintView {
                         : ""));
             if (running) {
               ui.row(
-                  "暂停施工并保存断点",
-                  () -> {
-                    BlueprintBuildJob.pauseActive();
-                    ui.setStatus("已暂停当前蓝图施工并保存断点");
-                    ui.rebuild();
-                  },
-                  "中止并清除断点",
-                  () -> {
-                    BlueprintBuildJob.abortActive();
-                    ui.setStatus("已中止并清除当前世界蓝图断点");
-                    ui.rebuild();
-                  });
+                  "暂停施工并保留断点",
+                  () -> runStatusAction("pause"),
+                  "中止施工并保留记录",
+                  () -> runStatusAction("abort"));
             } else {
-              if (!cpState.equals("complete")) {
+              if (!cpState.equals("complete") && !aborted) {
                 ui.row(
                     "断点续建此蓝图",
                     () -> {
@@ -117,12 +115,8 @@ final class WorkbenchBlueprintView {
                       if (!Agent.enabled) Agent.start();
                       Agent.execute("blueprint_status", actionObj("resume"), Companion::notifyUser);
                     },
-                    "清除旧断点记录",
-                    () -> {
-                      BlueprintBuildJob.clearWorldCheckpoint();
-                      ui.setStatus("已清除旧蓝图断点记录");
-                      ui.rebuild();
-                    });
+                    "中止此断点施工",
+                    () -> runStatusAction("abort"));
               }
               if (scRem > 0) {
                 ui.button(
@@ -134,9 +128,17 @@ final class WorkbenchBlueprintView {
                           "blueprint_status", actionObj("cleanup_scaffold"), Companion::notifyUser);
                     });
               }
+              if (aborted && unresolved > 0) {
+                ui.button("核对 " + unresolved + " 项未决写入", () -> beginAbortedReview(false));
+              }
+              if (aborted && scRem > 0) {
+                ui.button("核对并由玩家接手剩余临设", () -> beginAbortedReview(true));
+              }
             }
           }
         });
+
+    if (abortedReview != null && aborted && !running) renderAbortedReview(t);
 
     // 2. Discover List or Selected Detail + BOM + Anchor Form
     if (selectedBlueprint.isBlank()) {
@@ -338,40 +340,99 @@ final class WorkbenchBlueprintView {
           ui.row(
               "预检占用与缺料 (Dry Run)",
               () -> {
-                ui.saveDrafts();
-                if (mc.level == null) throw new IllegalArgumentException("请先进入游戏世界");
-                int ax = parseInt("bp/x", "锚点 X");
-                int ay = parseInt("bp/y", "锚点 Y");
-                int az = parseInt("bp/z", "锚点 Z");
-                int yMin = parseInt("bp/ymin", "y_min");
-                int yMax = parseInt("bp/ymax", "y_max");
-                try {
-                  String report =
-                      BlueprintBuildJob.dryRunReport(
-                          selectedBlueprint, ax, ay, az, rotation, mirror, yMin, yMax);
-                  ui.openNotice(report);
-                } catch (IOException e) {
-                  throw new IllegalArgumentException(e.getMessage());
-                }
+                var args = buildArgs(mc);
+                args.addProperty("dry_run", true);
+                String error = BlueprintOperations.validate("blueprint_build", args);
+                if (!error.isEmpty()) throw new IllegalArgumentException(error);
+                BlueprintPreview.begin(selectedBlueprint, args.get("x").getAsInt(),
+                    args.get("y").getAsInt(), args.get("z").getAsInt(), rotation, mirror,
+                    args.get("y_min").getAsInt(), args.get("y_max").getAsInt(), ui, report -> {
+                      if (report.startsWith("{")) {
+                        var result = com.google.gson.JsonParser.parseString(report).getAsJsonObject();
+                        reviewedFile = args.get("name").getAsString();
+                        reviewedHash = Agent.str(result, "blueprint_sha256", "");
+                      }
+                      ui.openNotice(report);
+                    });
               },
               "开始分层蓝图施工",
               () -> {
-                ui.saveDrafts();
-                if (mc.level == null) throw new IllegalArgumentException("请先进入游戏世界");
-                var args = new JsonObject();
-                args.addProperty("name", selectedBlueprint);
-                args.addProperty("x", parseInt("bp/x", "锚点 X"));
-                args.addProperty("y", parseInt("bp/y", "锚点 Y"));
-                args.addProperty("z", parseInt("bp/z", "锚点 Z"));
-                args.addProperty("rotation", rotation);
-                args.addProperty("mirror", mirror);
-                args.addProperty("y_min", parseInt("bp/ymin", "y_min"));
-                args.addProperty("y_max", parseInt("bp/ymax", "y_max"));
+                var args = buildArgs(mc);
+                if (selectedBlueprint.equals(reviewedFile) && !reviewedHash.isBlank())
+                  args.addProperty("expected_sha256", reviewedHash);
                 ui.onClose();
                 if (!Agent.enabled) Agent.start();
                 Agent.execute("blueprint_build", args, Companion::notifyUser);
               });
         });
+  }
+
+  private void beginAbortedReview(boolean releaseScaffolds) {
+    abortedReview = BlueprintBuildJob.inspectAbortedReview(releaseScaffolds);
+    reviewPage = 0;
+    if (abortedReview == null) ui.setStatus("请先停止当前作业，再核对已中止的工程。");
+    ui.rebuild();
+  }
+
+  private void renderAbortedReview(UiTheme theme) {
+    var review = abortedReview;
+    var observations = review.observations();
+    final int pageSize = 6;
+    int start = reviewPage * pageSize;
+    ui.card("中止工程现场复核", observations.size() + " 项", theme.warning(), () -> {
+      ui.mutedText(review.releaseScaffolds()
+          ? "请在工地确认所有遗留项已由你接手。确认仅归档责任并解除占用，伙伴不拆任何方块。"
+          : "请确认在途操作已经核对且没有迟到写入。确认后归档未决记录，原有临设登记保留。");
+      for (int i = start; i < Math.min(start + pageSize, observations.size()); i++) {
+        var row = observations.get(i).getAsJsonObject();
+        String coord = row.get("wx").getAsInt() + ", " + row.get("wy").getAsInt() + ", "
+            + row.get("wz").getAsInt();
+        String kind = row.has("kind") ? row.get("kind").getAsString() : "临设";
+        String state = row.has("observed_block") ? row.get("observed_block").getAsString()
+            + " " + row.get("observed_state") : "位置未加载";
+        ui.mutedText(coord + " · " + kind + " · " + state);
+      }
+      if (start > 0) ui.button("上一组位置", () -> { reviewPage--; ui.rebuild(); });
+      if (start + pageSize < observations.size()) {
+        ui.button("下一组位置", () -> { reviewPage++; ui.rebuild(); });
+      }
+      if (start + pageSize >= observations.size()) {
+        ui.button(review.releaseScaffolds() ? "我已核对，接手遗留并解除工程占用"
+            : "我已核对，解除未决占用", () -> {
+          String reply = BlueprintBuildJob.confirmAbortedReview(review);
+          abortedReview = null;
+          ui.setStatus(reply);
+          ui.rebuild();
+        });
+      }
+      ui.button("取消复核", () -> { abortedReview = null; ui.rebuild(); });
+    });
+  }
+
+  private JsonObject buildArgs(Minecraft mc) {
+    ui.saveDrafts();
+    if (mc.level == null) throw new IllegalArgumentException("请先进入游戏世界");
+    var args = new JsonObject();
+    args.addProperty("name", selectedBlueprint);
+    args.addProperty("x", parseInt("bp/x", "锚点 X"));
+    args.addProperty("y", parseInt("bp/y", "锚点 Y"));
+    args.addProperty("z", parseInt("bp/z", "锚点 Z"));
+    args.addProperty("rotation", rotation);
+    args.addProperty("mirror", mirror);
+    args.addProperty("y_min", parseInt("bp/ymin", "y_min"));
+    args.addProperty("y_max", parseInt("bp/ymax", "y_max"));
+    return args;
+  }
+
+  private void runStatusAction(String action) {
+    Agent.execute("blueprint_status", actionObj(action), result -> {
+      if (Minecraft.getInstance().screen == ui) {
+        ui.setStatus(result);
+        ui.rebuild();
+      } else {
+        Companion.notifyUser(result);
+      }
+    });
   }
 
   private void prefillAnchorIfBlank(Minecraft mc) {

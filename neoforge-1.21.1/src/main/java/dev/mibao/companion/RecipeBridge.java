@@ -27,6 +27,8 @@ public final class RecipeBridge {
   }
 
   private static Provider provider;
+  private static final java.util.concurrent.atomic.AtomicLong GENERATION =
+      new java.util.concurrent.atomic.AtomicLong();
 
   public static void available(Provider p) {
     provider =
@@ -76,14 +78,21 @@ public final class RecipeBridge {
 
   public static void unavailable() {
     provider = null;
+    GENERATION.incrementAndGet();
+  }
+
+  /** Monotonic recipe/environment generation used to isolate verified recipe samples. */
+  public static long generation() {
+    return GENERATION.get();
   }
 
   public static void changed() {
+    GENERATION.incrementAndGet();
     if (provider != null)
       try {
         provider.invalidate();
       } catch (RuntimeException e) {
-        unavailable();
+        provider = null;
       }
   }
 

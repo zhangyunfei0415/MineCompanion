@@ -68,4 +68,20 @@ class RecentWritesTest {
     assertEquals(1, RecentWrites.size());
     assertNull(RecentWrites.entry("minecraft:overworld", 0, 64, 0));
   }
+
+  @Test
+  void boxWritesCoverInteriorCoordinatesAndMergeWithPointWrites() {
+    RecentWrites.recordBox("minecraft:overworld", 10, 64, 10, 12, 65, 12, 100L, "minecraft:glass");
+    assertEquals(1, RecentWrites.boxCount());
+    assertEquals(0L, RecentWrites.age("minecraft:overworld", 11, 65, 11, 100L));
+    assertEquals(4, RecentWrites.waitTicks("minecraft:overworld", 11, 65, 11, 100L, 4));
+    RecentWrites.record("minecraft:overworld", 11, 65, 11, 103L, "minecraft:redstone_block");
+    assertEquals("minecraft:redstone_block", RecentWrites.entry("minecraft:overworld", 11, 65, 11).expected());
+    for (int i = 0; i < RecentWrites.MAX_BOXES + 4; i++) {
+      RecentWrites.recordBox("minecraft:overworld", i * 10, 64, 0, i * 10 + 1, 64, 1, 200L + i, "minecraft:stone");
+    }
+    assertTrue(RecentWrites.boxCount() <= RecentWrites.MAX_BOXES);
+    RecentWrites.clear();
+    assertEquals(0, RecentWrites.boxCount());
+  }
 }

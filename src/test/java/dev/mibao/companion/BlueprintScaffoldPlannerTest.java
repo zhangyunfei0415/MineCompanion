@@ -7,6 +7,20 @@ import org.junit.jupiter.api.Test;
 
 class BlueprintScaffoldPlannerTest {
   @Test
+  void explicitScaffoldMaterialMustRespectPermanentStructureReservation() {
+    var reservedDirt = Map.of("minecraft:dirt", 1);
+    var blocked = BlueprintScaffoldPlanner.selectMaterial(
+        BlueprintScaffoldPlanner.Mode.PILLAR, "minecraft:dirt", reservedDirt, reservedDirt, 1, 1);
+    assertEquals(0, blocked.availableSurplus());
+    assertTrue(blocked.error().startsWith("[NEED_SCAFFOLD]"));
+    var allowed = BlueprintScaffoldPlanner.selectMaterial(
+        BlueprintScaffoldPlanner.Mode.PILLAR, "minecraft:dirt", Map.of("minecraft:dirt", 2),
+        reservedDirt, 1, 1);
+    assertEquals(1, allowed.availableSurplus());
+    assertEquals("", allowed.error());
+  }
+
+  @Test
   void selectMaterialPrefersScaffoldingAndNeverStealsBlueprintBomItems() {
     var bom = Map.of("minecraft:cobblestone", 20, "minecraft:oak_planks", 10);
 

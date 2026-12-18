@@ -37,6 +37,7 @@ public final class ControlPolicy {
             "unstick",
             "look_at",
             "use_hand",
+            "use_crosshair",
             "fish",
             "illuminate_area",
             "press_control",

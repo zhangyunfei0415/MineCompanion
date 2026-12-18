@@ -254,10 +254,18 @@ public final class Companion {
       EnvironmentWatch.reset();
       SoundReflex.reset();
       Agent.stop("已连接。请在 " + PANEL.getTranslatedKeyMessage().getString() + " 面板明确开启 AI。");
-      if (Store.data.checkpoints != null
-          && Store.data.checkpoints.values().stream()
-              .anyMatch(r -> !Agent.str(r, "phase", "").equals("complete")))
-        notifyUser("上次世界作业留有检查点，请在生产工坊查看恢复记录并重新观察；不会自动重复取货/投料。");
+      if (Store.data != null && Store.data.checkpoints != null && !Store.data.checkpoints.isEmpty()) {
+        int auto =
+            RecoveryReview.autoReconcile(
+                Store.data.checkpoints, Store::saveWorld, java.time.Instant.now());
+        var snap = RecoveryReview.inspect(Store.scope(), Store.data.checkpoints);
+        if (auto > 0 || !snap.actionable().isEmpty() || !snap.anomalies().isEmpty())
+          notifyUser(
+              "自动核验结清 "
+                  + auto
+                  + " 项；"
+                  + RecoveryReview.humanSummary(snap));
+      }
     }
     if (!now && connected) {
       Agent.stop("游戏断开，休息");
@@ -289,6 +297,9 @@ public final class Companion {
       ChatBuffer.clear();
       QuestBookBridge.reset();
       RecentWrites.clear();
+      AeWorkflowJob.clearIntents();
+      BlueprintPreview.reset();
+      BlueprintCapture.reset();
       RestockTask.latest = null;
       WatchMode.clearPhysicalLedger();
       SoundSense.detach();
@@ -323,6 +334,17 @@ public final class Companion {
         guarded("WatchPowerSaver", WatchPowerSaver::tick);
       if (ticks % 600 == 0) Store.saveSoon();
       if (ticks % 100 == 0) guarded("Store", Store::flushPending);
+      if (ticks % 100 == 0 && Actions.job == null) {
+        guarded(
+            "RecoveryAuto",
+            () -> {
+              if (Store.data != null && Store.data.checkpoints != null)
+                RecoveryReview.autoReconcile(
+                    Store.data.checkpoints, Store::saveWorld, java.time.Instant.now(),
+                    MaterialTransferOperation::observePending);
+              MaterialPrepJob.reconcileTransfers();
+            });
+      }
   }
 
   @SubscribeEvent

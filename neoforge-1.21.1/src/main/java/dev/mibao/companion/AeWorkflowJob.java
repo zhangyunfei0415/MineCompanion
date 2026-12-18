@@ -1,25 +1,175 @@
 package dev.mibao.companion;
 
 import com.google.gson.*;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 
 /** Dispatch one AE native client action. Never retries an encode or an order submission. */
 final class AeWorkflowJob extends Actions.Job {
+  record BoundIntent(
+      String scope,
+      String dimension,
+      String taskId,
+      int amountMenuId,
+      int confirmMenuId,
+      JsonObject requestedItem,
+      long requestedCount,
+      long capturedAtMs) {}
+
+  record ConfirmOutcome(
+      boolean dispatched,
+      boolean sentOnce,
+      String status,
+      String reasonCode,
+      String detail,
+      String blockedBy,
+      String nextAction,
+      JsonObject requested,
+      JsonObject orderRecord,
+      AeOrderGuard.Decision decision) {}
+
+  private static final Map<AbstractContainerMenu, BoundIntent> requestedByMenu = new WeakHashMap<>();
   private final JsonObject input;
   private final String operation;
   private JsonObject before;
   private AbstractContainerMenu menu;
   private boolean sent;
   private ItemStack blankBefore, encodedBefore;
+  private JsonObject requestedProduct, pendingOrder;
+  private int amountMenuId = -1;
+  private long requestedCount;
+  private boolean errorCleared;
+  private ConfirmOutcome confirmOutcome;
 
   AeWorkflowJob(String operation, JsonObject input, Consumer<String> done) {
     super(done);
     this.operation = operation;
     this.input = input.deepCopy();
+  }
+
+  static void clearIntents() {
+    requestedByMenu.clear();
+  }
+
+  static ConfirmOutcome executeConfirm(
+      AeOrderGuard.RequestedTarget target,
+      JsonObject before,
+      Map<String, JsonObject> ledger,
+      String operationId,
+      Predicate<JsonObject> persistBeforeWrite,
+      Runnable startJobAction) {
+    if (before != null
+        && before.has("submit_error")
+        && before.get("submit_error").isJsonPrimitive()
+        && !before.get("submit_error").getAsString().isBlank()) {
+      String prevErr = before.get("submit_error").getAsString();
+      var req = requestedSummary(target);
+      return new ConfirmOutcome(
+          false,
+          false,
+          "pending",
+          "AE_PREVIOUS_SUBMIT_ERROR",
+          "确认页留有上次 AE 提交错误（" + prevErr + "），已拦截重复下单；请关闭并重新从数量页发起计划",
+          "",
+          "关闭当前确认页并从数量页重新发起合成计划",
+          req,
+          null,
+          null);
+    }
+
+    var decision = AeOrderGuard.evaluate(target, before, ledger);
+    var reqSummary = requestedSummary(target);
+    if (!decision.allowed()) {
+      String detail =
+          decision.conflictShortId().isBlank()
+              ? decision.nextAction()
+              : "已有待核实或无法证明独立的 AE 订单（原单 "
+                  + decision.conflictShortId()
+                  + "），未提交新订单；"
+                  + decision.nextAction();
+      return new ConfirmOutcome(
+          false,
+          false,
+          "pending",
+          decision.reasonCode(),
+          detail,
+          decision.conflictShortId(),
+          decision.nextAction(),
+          reqSummary,
+          decision.conflictRecord() == null ? null : decision.conflictRecord().deepCopy(),
+          decision);
+    }
+
+    var order = new JsonObject();
+    order.addProperty("operation", operationId);
+    var products = new JsonArray();
+    products.add(decision.targetFingerprint());
+    order.add("products", products);
+    var intermediates = new JsonArray();
+    for (String c : decision.knownCandidates()) {
+      if (!c.equals(decision.targetFingerprint())) intermediates.add(c);
+    }
+    if (!intermediates.isEmpty()) order.add("plan_intermediates", intermediates);
+    if (!decision.unknownNonItemKinds().isEmpty()) {
+      order.add("non_item_steps", toJsonArray(decision.unknownNonItemKinds()));
+    }
+    if (!decision.sharedIntermediates().isEmpty()) {
+      order.add("shared_intermediates", toJsonArray(decision.sharedIntermediates()));
+    }
+    order.addProperty("target_source", decision.targetSource());
+    order.addProperty("bound_to_confirm_menu", decision.boundToConfirmMenu());
+    if (reqSummary != null) order.add("requested_item", reqSummary.deepCopy());
+
+    boolean persisted;
+    try {
+      persisted = persistBeforeWrite.test(order);
+    } catch (RuntimeException failure) {
+      persisted = false;
+    }
+    if (!persisted) {
+      return new ConfirmOutcome(
+          false,
+          false,
+          "failed",
+          "PERSISTENCE_FAILED",
+          "原操作记录无法持久保存，未派发本次 AE 下单（startJob 未调用）",
+          "",
+          "检查本实例控制锁与世界文件写入权限后再重新确认",
+          reqSummary,
+          null,
+          decision);
+    }
+
+    startJobAction.run();
+    return new ConfirmOutcome(
+        true,
+        true,
+        "dispatched",
+        "",
+        "AE · confirm 已发送一次，等待结果",
+        "",
+        "",
+        reqSummary,
+        order,
+        decision);
+  }
+
+  private static JsonObject requestedSummary(AeOrderGuard.RequestedTarget target) {
+    if (target == null || target.fingerprint().isBlank()) return null;
+    var req = new JsonObject();
+    req.addProperty("fingerprint", target.fingerprint());
+    if (target.requestedCount() > 0) req.addProperty("requested", target.requestedCount());
+    return req;
+  }
+
+  private static JsonArray toJsonArray(List<String> list) {
+    var arr = new JsonArray();
+    for (String s : list) arr.add(s);
+    return arr;
   }
 
   @Override
@@ -67,6 +217,10 @@ final class AeWorkflowJob extends Actions.Job {
           case "plan" -> {
             requireKind(kind, "CraftAmountMenu");
             int count = SkillCatalog.bounded(input, "count", 1, 1, 65536);
+            amountMenuId = menu.containerId;
+            requestedCount = count;
+            requestedProduct = before.getAsJsonObject("requested_item").deepCopy();
+            requestedProduct.addProperty("requested", count);
             menu.getClass()
                 .getMethod("confirm", int.class, boolean.class, boolean.class)
                 .invoke(menu, count, false, false);
@@ -79,10 +233,91 @@ final class AeWorkflowJob extends Actions.Job {
               throw new IllegalArgumentException("[AE_MISSING_MATERIALS] 当前计划为缺料模拟，未提交");
             if (before.get("no_cpu").getAsBoolean())
               throw new IllegalArgumentException("[AE_NO_CPU] 没有可用合成CPU，未提交");
-            AeWorkflowBridge.call(menu, "startJob");
+            var start = menu.getClass().getMethod("startJob");
+            BoundIntent intent = requestedByMenu.get(menu);
+            boolean bound =
+                intent != null
+                    && intent.scope().equals(Store.scope())
+                    && intent.dimension().equals(dimension)
+                    && Objects.equals(intent.taskId(), Agent.task)
+                    && intent.confirmMenuId() == menu.containerId;
+            AeOrderGuard.RequestedTarget target =
+                AeOrderGuard.boundTarget(
+                    intent == null ? null : intent.requestedItem(),
+                    "craft_amount_menu",
+                    Store.scope(),
+                    dimension,
+                    Agent.task,
+                    intent == null ? -1 : intent.amountMenuId(),
+                    menu.containerId,
+                    bound);
+            confirmOutcome =
+                executeConfirm(
+                    target,
+                    before,
+                    Store.data.checkpoints,
+                    UUID.randomUUID().toString(),
+                    order -> {
+                      pendingOrder = order;
+                      try {
+                        RecoveryLedger.putBeforeWrite(
+                            orderKey(), "submitted_unconfirmed", order, dimension);
+                        return true;
+                      } catch (IllegalStateException saveFail) {
+                        pendingOrder = null;
+                        return false;
+                      }
+                    },
+                    () -> {
+                      sent = true;
+                      try {
+                        start.invoke(menu);
+                      } catch (java.lang.reflect.InvocationTargetException ite) {
+                        throw new WrappedInvokeException(ite);
+                      } catch (ReflectiveOperationException | LinkageError roe) {
+                        throw new WrappedReflectException(roe);
+                      }
+                    });
+            pendingOrder = confirmOutcome.orderRecord();
+            if (!confirmOutcome.dispatched()) {
+              finish(receipt(confirmOutcome.status(), confirmOutcome.detail(), before).toString());
+              return;
+            }
+            if (mc.player.containerMenu == menu) {
+              try {
+                var immediate = AeWorkflowBridge.current();
+                errorCleared =
+                    immediate.has("submit_error")
+                        && immediate.get("submit_error").getAsString().isBlank();
+              } catch (RuntimeException ignored) {
+                // Keep sent = true and rely on ticks/observations without re-dispatching.
+              }
+            }
           }
           default -> throw new IllegalArgumentException("[INVALID_ARGUMENT] 未知AE操作");
         }
+      } catch (WrappedInvokeException e) {
+        sent = true;
+        AeWorkflowBridge.consume();
+        GuiContext.invalidate();
+        finish(
+            receipt(
+                    "unverified",
+                    "AE原生动作抛出异常，派发结果未知；先观察，不重发："
+                        + e.cause.getTargetException().getClass().getSimpleName(),
+                    null)
+                .toString());
+        return;
+      } catch (WrappedReflectException e) {
+        if (!sent) {
+          throw new IllegalArgumentException(
+              "[AE_API_UNSUPPORTED] AE客户端动作不可用：" + e.cause.getClass().getSimpleName());
+        }
+        AeWorkflowBridge.consume();
+        GuiContext.invalidate();
+        finish(
+            receipt("unverified", "已发送一次后读取接口异常，结果未知；先观察，不重发", null).toString());
+        return;
       } catch (java.lang.reflect.InvocationTargetException e) {
         sent = true;
         AeWorkflowBridge.consume();
@@ -109,6 +344,19 @@ final class AeWorkflowJob extends Actions.Job {
     if (mc.player.containerMenu != menu) {
       if (operation.equals("plan")
           && AeWorkflowBridge.kind(mc.player.containerMenu).equals("CraftConfirmMenu")) {
+        if (requestedProduct != null) {
+          requestedByMenu.putIfAbsent(
+              mc.player.containerMenu,
+              new BoundIntent(
+                  Store.scope(),
+                  dimension,
+                  Agent.task,
+                  amountMenuId,
+                  mc.player.containerMenu.containerId,
+                  requestedProduct.deepCopy(),
+                  requestedCount,
+                  System.currentTimeMillis()));
+        }
         var snap = AeWorkflowBridge.current();
         boolean calculating = snap.has("calculating") && snap.get("calculating").getAsBoolean();
         if (calculating && ticks < 200) return;
@@ -173,16 +421,24 @@ final class AeWorkflowJob extends Actions.Job {
     } else if (operation.equals("clear") && ghostEmpty(after)) {
       finish(receipt("verified", "客户端虚拟输入/输出草稿已清空；未取出或删除真实样板", after).toString());
       return;
-    } else if (operation.equals("confirm")
-        && after.has("submit_error")
-        && !after.get("submit_error").getAsString().isBlank()) {
-      finish(
-          receipt("rejected", "AE拒绝提交：" + after.get("submit_error").getAsString(), after)
-              .toString());
-      return;
+    } else if (operation.equals("confirm") && after.has("submit_error")) {
+      String error = after.get("submit_error").getAsString();
+      if (error.isBlank()) {
+        errorCleared = true;
+      } else if (errorCleared && pendingOrder != null) {
+        pendingOrder.addProperty("rejection", error);
+        Store.data.checkpoints.remove(dimension + "|" + orderKey());
+        RecoveryLedger.put("ae_order_last_rejection", "rejected", false, pendingOrder, dimension);
+        finish(receipt("rejected", "AE拒绝提交：" + error, after).toString());
+        return;
+      }
     }
     if (ticks >= (operation.equals("plan") ? 200 : 60))
       finish(receipt("unverified", "已发送一次，尚无足够结果证据；查当前AE状态，不自动重放", after).toString());
+  }
+
+  private String orderKey() {
+    return AeOrderGuard.KEY + pendingOrder.get("operation").getAsString();
   }
 
   private static boolean ghostEmpty(JsonObject state) {
@@ -214,11 +470,33 @@ final class AeWorkflowJob extends Actions.Job {
     out.addProperty("status", state);
     out.addProperty("business_success", state.equals("verified"));
     out.addProperty("sent_once", sent);
+    if (confirmOutcome != null) {
+      if (!confirmOutcome.reasonCode().isBlank())
+        out.addProperty("reason_code", confirmOutcome.reasonCode());
+      if (confirmOutcome.requested() != null)
+        out.add("requested", confirmOutcome.requested().deepCopy());
+      if (!confirmOutcome.blockedBy().isBlank())
+        out.addProperty("blocked_by", confirmOutcome.blockedBy());
+      if (!confirmOutcome.nextAction().isBlank())
+        out.addProperty("next_action", confirmOutcome.nextAction());
+      if (confirmOutcome.decision() != null) {
+        if (!confirmOutcome.decision().sharedIntermediates().isEmpty())
+          out.add(
+              "shared_intermediates",
+              toJsonArray(confirmOutcome.decision().sharedIntermediates()));
+        if (!confirmOutcome.decision().unknownNonItemKinds().isEmpty())
+          out.add(
+              "non_item_steps",
+              toJsonArray(confirmOutcome.decision().unknownNonItemKinds()));
+        out.add("guard", confirmOutcome.decision().toJson());
+      }
+    }
     if (after != null && after.has("ae_view")) out.add("ae_view", after.get("ae_view").deepCopy());
     if (after != null && after.has("plan_summary"))
       out.add("plan_summary", after.get("plan_summary").deepCopy());
     out.addProperty("detail", detail);
     out.addProperty("production_complete", false);
+    if (pendingOrder != null) out.add("order", pendingOrder.deepCopy());
     if (after != null) {
       var trimmed = after.deepCopy();
       if (trimmed.has("plan")
@@ -235,5 +513,21 @@ final class AeWorkflowJob extends Actions.Job {
   @Override
   String interrupted() {
     return receipt("interrupted_unknown_result", "AE动作已停止；已发出的编码/订单不能自动重发", null).toString();
+  }
+
+  private static final class WrappedInvokeException extends RuntimeException {
+    final java.lang.reflect.InvocationTargetException cause;
+
+    WrappedInvokeException(java.lang.reflect.InvocationTargetException cause) {
+      this.cause = cause;
+    }
+  }
+
+  private static final class WrappedReflectException extends RuntimeException {
+    final Throwable cause;
+
+    WrappedReflectException(Throwable cause) {
+      this.cause = cause;
+    }
   }
 }

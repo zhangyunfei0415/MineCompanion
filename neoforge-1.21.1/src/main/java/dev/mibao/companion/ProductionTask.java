@@ -44,6 +44,66 @@ public final class ProductionTask {
     return this;
   }
 
+  static int applyCraftOutcome(
+      Deque<RecipeHolder<CraftingRecipe>> queue,
+      String expectedRecipeId,
+      String targetItemId,
+      CraftBatchJob.CraftOutcome outcome,
+      java.util.function.IntConsumer addBatches,
+      java.util.function.IntConsumer addVerifiedOutput) {
+    if (queue == null || outcome == null || outcome.confirmedBatches() <= 0) return 0;
+    int popped = 0;
+    int targetBatches = outcome.confirmedBatches();
+    while (popped < targetBatches && !queue.isEmpty()) {
+      var head = queue.peekFirst();
+      if (expectedRecipeId != null && !head.id().toString().equals(expectedRecipeId)) break;
+      queue.removeFirst();
+      popped++;
+    }
+    if (popped > 0) {
+      addBatches.accept(popped);
+      int produced = outcome.producedCountFor(targetItemId);
+      if (produced > 0) addVerifiedOutput.accept(produced);
+    }
+    return popped;
+  }
+
+  static int coalesceHeadCount(
+      Deque<RecipeHolder<CraftingRecipe>> queue,
+      boolean multiBatchEnabled,
+      int maxRepeats) {
+    if (queue == null || queue.isEmpty()) return 0;
+    if (!multiBatchEnabled || maxRepeats <= 1) return 1;
+    var first = queue.peekFirst();
+    String targetId = first.id().toString();
+    int n = 0;
+    for (var r : queue) {
+      if (!r.id().toString().equals(targetId) || n >= maxRepeats) break;
+      n++;
+    }
+    return Math.max(1, n);
+  }
+
+  private CraftBatchJob.CraftOutcome lastCraftOutcome;
+  private boolean lastCraftSettled;
+
+  private void settleCraftOutcome(String expectedRecipeId, CraftBatchJob.CraftOutcome outcome) {
+    if (lastCraftSettled || outcome == null) return;
+    lastCraftSettled = true;
+    int applied =
+        applyCraftOutcome(
+            queue,
+            expectedRecipeId,
+            item,
+            outcome,
+            n -> batches += n,
+            n -> verifiedOutput += n);
+    if (applied > 0) {
+      card.current = batches;
+      card.progress = "已确认制作 " + batches + " / " + card.target + " 批";
+    }
+  }
+
   private SupplyWait materialWait;
   private Map<String, Integer> failedStock;
   private long nextMaterialCheck;
@@ -548,21 +608,53 @@ public final class ProductionTask {
                 + " 批在当前普通背包下已无法全部完成（材料变体不足），本批未摆料；请补充材料后重新下令");
         return;
       }
-      CraftBatchJob.prefer(r.id().toString(), picks);
+      int repeats = coalesceHeadCount(queue, Store.config.multiBatchCrafting, 64);
+      final long expectedChild = childSequence + 1;
+      CraftBatchJob.preferBatch(
+          r.id().toString(),
+          picks,
+          repeats,
+          outcome -> {
+            if (finished || !pending || expectedChild != childSequence || !context.current()) return;
+            lastCraftOutcome = outcome;
+            lastCraftSettled = false;
+            settleCraftOutcome(r.id().toString(), outcome);
+          });
+      lastCraftOutcome = null;
+      lastCraftSettled = false;
       JsonObject a = new JsonObject();
       a.addProperty("recipe", r.id().toString());
+      if (repeats > 1) a.addProperty("repeats", repeats);
       child(
           "craft_batch",
           a,
           () -> {
-            queue.removeFirst();
-            var output = r.value().getResultItem(mc().level.registryAccess());
-            if (CraftBatchJob.outputAllowed(output)
-                && BuiltInRegistries.ITEM.getKey(output.getItem()).toString().equals(item))
-              verifiedOutput += output.getCount();
-            batches++;
-            card.current = batches;
-            card.progress = "已确认制作 " + batches + " / " + card.target + " 批";
+            if (!lastCraftSettled) {
+              var out =
+                  lastCraftOutcome != null
+                      ? lastCraftOutcome
+                      : new CraftBatchJob.CraftOutcome(
+                          true,
+                          "VERIFIED",
+                          "",
+                          1,
+                          1,
+                          Map.of(),
+                          Map.of(
+                              BuiltInRegistries.ITEM
+                                  .getKey(r.value().getResultItem(mc().level.registryAccess()).getItem())
+                                  .toString(),
+                              CraftBatchJob.outputAllowed(
+                                      r.value().getResultItem(mc().level.registryAccess()))
+                                  ? r.value().getResultItem(mc().level.registryAccess()).getCount()
+                                  : 0),
+                          Map.of(),
+                          true,
+                          true,
+                          0,
+                          0);
+              settleCraftOutcome(r.id().toString(), out);
+            }
           });
       return;
     }

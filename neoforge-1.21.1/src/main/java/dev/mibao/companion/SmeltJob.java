@@ -3,6 +3,7 @@ package dev.mibao.companion;
 import com.google.gson.*;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.*;
@@ -32,6 +33,13 @@ public final class SmeltJob extends Actions.Job {
   private JsonObject fuelEvidence = new JsonObject();
   private int inputBefore = -1, confirmedTaken;
   private MaterialSnapshot lastSynchronized;
+  private net.minecraft.core.BlockPos blueprintFurnace;
+  private String blueprintFuel;
+  private int blueprintFuelLimit;
+  private boolean existingBlueprintHeat;
+  private int previouslyConfirmedFuel;
+  private IntConsumer beforeBlueprintWrite;
+  private Consumer<JsonObject> blueprintEvidence;
 
   private record MaterialSnapshot(
       int inventory, int cursor, int furnace, int producedInFurnace, int confirmedTaken,
@@ -64,6 +72,23 @@ public final class SmeltJob extends Actions.Job {
     MenuRefresh.request();
   }
 
+  boolean blueprintBatch(String item, int amount, net.minecraft.core.BlockPos furnace,
+      String expectedOutput, int expectedOutputCount, String fuel, int maxFuel, boolean ownedHeat,
+      int confirmedFuel, IntConsumer beforeWrite,
+      Consumer<JsonObject> evidence) {
+    if (!input.equals(item) || count != amount || phase != 0
+        || !plain(output, expectedOutput) || count * output.getCount() != expectedOutputCount)
+      return false;
+    blueprintFurnace = furnace;
+    blueprintFuel = fuel;
+    blueprintFuelLimit = maxFuel;
+    existingBlueprintHeat = ownedHeat;
+    previouslyConfirmedFuel = confirmedFuel;
+    beforeBlueprintWrite = beforeWrite;
+    blueprintEvidence = evidence;
+    return true;
+  }
+
   private static boolean plain(ItemStack s, String id) {
     return !s.isEmpty()
         && !NeoItemCompat.hasTag(s)
@@ -85,8 +110,13 @@ public final class SmeltJob extends Actions.Job {
       return;
     }
     if (phase == 0) {
+      BlueprintPrepareJob.requireSmeltClear(dimension, MenuContext.source(), input);
       if (m.getClass() != station.menu()) {
         finish("失败：[WRONG_FURNACE] 当前炉型与任务不符");
+        return;
+      }
+      if (blueprintFurnace != null && !MenuContext.matches(blueprintFurnace)) {
+        finish("失败：[WRONG_FURNACE] 没有打开授权的备料熔炉");
         return;
       }
       menu = m;
@@ -141,10 +171,17 @@ public final class SmeltJob extends Actions.Job {
         if (s.container == mc().player.getInventory()) {
           if (plain(s.getItem(), input)) have += s.getItem().getCount();
         }
-      if (Agent.routine instanceof LogisticsTask) {
+      if (blueprintFurnace == null && Agent.routine instanceof LogisticsTask) {
         have = LogisticsRuntime.usable(input, have);
       }
       var existing = m.getSlot(1).getItem();
+      if (blueprintFurnace != null
+          && !BlueprintSmeltBudget.usableFurnaceFuel(existingBlueprintHeat,
+              ((AbstractFurnaceMenu) m).isLit(), existing.getCount(), plain(existing, blueprintFuel),
+              previouslyConfirmedFuel)) {
+        finish("失败：[FURNACE_IN_USE] 备料要求空闲且没有预存燃料的熔炉");
+        return;
+      }
       inputBefore = countItem(input);
       captureMaterialSnapshot();
       int oldFuel = existing.getCount();
@@ -163,7 +200,17 @@ public final class SmeltJob extends Actions.Job {
       String existingId =
           oldFuel > 0 ? BuiltInRegistries.ITEM.getKey(existing.getItem()).toString() : "";
       if (oldFuel > 0) durations.put(existingId, burnTime(existing));
-      if (Agent.routine instanceof LogisticsTask)
+      if (blueprintFurnace != null) {
+        have = LogisticsRuntime.usable(input, have);
+        available.keySet().retainAll(Set.of(blueprintFuel));
+        durations.keySet().retainAll(Set.of(blueprintFuel));
+        available.replaceAll((id, n) -> Math.min(blueprintFuelLimit, LogisticsRuntime.usable(id, n)));
+        if (!durations.containsKey(blueprintFuel)) {
+          finish("失败：[MISSING_FUEL] 缺少授权的普通燃料 " + blueprintFuel);
+          return;
+        }
+      }
+      if (blueprintFurnace == null && Agent.routine instanceof LogisticsTask)
         available.replaceAll((id, n) -> LogisticsRuntime.usable(id, n));
       var plan =
           SmeltFuelPlan.choose(
@@ -182,6 +229,11 @@ public final class SmeltJob extends Actions.Job {
                   cookingTicks, existingId, oldFuel, available, fitting, input, count);
       }
       fuelId = plan.fuel();
+      if (blueprintFurnace != null && (!blueprintFuel.equals(fuelId)
+          || plan.toAdd() > blueprintFuelLimit)) {
+        finish("失败：[FUEL_BUDGET] 当前配方或燃料变化，超出授权燃料预算");
+        return;
+      }
       fuel = plan.required();
       addedFuel = plan.toAdd();
       fuelLimit = Math.max(fuel, oldFuel);
@@ -458,7 +510,9 @@ public final class SmeltJob extends Actions.Job {
 
   @Override
   void finish(String text) {
-    super.finish(receipt(text).toString());
+    var result = receipt(text);
+    if (blueprintEvidence != null) blueprintEvidence.accept(result);
+    super.finish(result.toString());
   }
 
   JsonObject recoveryEvidence() {
@@ -501,6 +555,13 @@ public final class SmeltJob extends Actions.Job {
   }
 
   private void issue(int slot, int button, ClickType type) {
+    if (beforeBlueprintWrite != null) {
+      var hook = beforeBlueprintWrite;
+      beforeBlueprintWrite = null;
+      if (!MenuContext.matches(blueprintFurnace))
+        throw new IllegalArgumentException("备料熔炉位置已变化，未投料");
+      hook.accept(addedFuel);
+    }
     Actions.click(slot, button, type);
     var m = mc().player.containerMenu;
     clickExpected = CraftBatchJob.inventory();
@@ -512,6 +573,8 @@ public final class SmeltJob extends Actions.Job {
 
   @Override
   String interrupted() {
-    return receipt("部分完成：熔炼停止，输入槽/鼠标/背包归属见evidence；炉内可继续加工，旧投料不得重放").toString();
+    var result = receipt("部分完成：熔炼停止，输入槽/鼠标/背包归属见evidence；炉内可继续加工，旧投料不得重放");
+    if (blueprintEvidence != null) blueprintEvidence.accept(result);
+    return result.toString();
   }
 }

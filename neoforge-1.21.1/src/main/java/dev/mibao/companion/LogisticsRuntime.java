@@ -276,6 +276,7 @@ public final class LogisticsRuntime {
       o.add("bag", Store.GSON.toJsonTree(Store.data.bag));
       o.add("favorites", Store.GSON.toJsonTree(Store.data.favoriteOrders));
     }
+    o.add("prep_telemetry", PrepTelemetry.shared().toJson());
     return o;
   }
 

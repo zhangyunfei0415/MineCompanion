@@ -134,6 +134,18 @@ public final class FaceHitMath {
    * frontmost sub-box covering that tangential point (e.g. StorageDrawers recessed front face inside
    * its outer trim frame).
    */
+  public static boolean approachesFace(String faceName, LocalPoint eye, LocalPoint surface) {
+    return switch (normalizeFace(faceName)) {
+      case "east" -> eye.dx() > surface.dx();
+      case "west" -> eye.dx() < surface.dx();
+      case "up" -> eye.dy() > surface.dy();
+      case "down" -> eye.dy() < surface.dy();
+      case "south" -> eye.dz() > surface.dz();
+      case "north" -> eye.dz() < surface.dz();
+      default -> false;
+    };
+  }
+
   public static LocalPoint resolveFaceTarget(String faceName, double u, double v, List<Box> boxes) {
     if (boxes == null || boxes.isEmpty()) return toLocal(faceName, u, v, 0, 0, 0, 1, 1, 1);
     Box bounds = union(boxes);

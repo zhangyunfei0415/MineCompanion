@@ -39,11 +39,15 @@ final class ContainerJob extends Actions.Job {
   private final Deque<Click> clicks = new ArrayDeque<>();
   private Map<String, Integer> beforePlayer, beforeBox;
   private final Map<String, Integer> plan = new HashMap<>();
+  private final Map<String, MaterialTransferOperation> issued = new HashMap<>();
   private AbstractContainerMenu ownedMenu;
   private int batchSourceCount;
   private long firstRevision;
   private final boolean fluent = ExecutionStyle.fluent(RuntimeStrategy.executionStyle());
   private HandPreparation hand;
+  private BlockPos blueprintPartner;
+  private java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>>
+      beforeFirstBlueprintClick;
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -55,6 +59,17 @@ final class ContainerJob extends Actions.Job {
     this.filter = filter;
     wanted = count;
     this.deposit = deposit;
+  }
+
+  /** Blueprint supply only allows the explicitly observed vanilla backing inventory. */
+  boolean blueprintStepMatches(BlockPos source, String fingerprint, int count) {
+    return !deposit && pos.equals(source) && filter.equals(fingerprint) && wanted == count;
+  }
+
+  void blueprintSource(BlockPos partner,
+      java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>> beforeClick) {
+    blueprintPartner = partner;
+    beforeFirstBlueprintClick = beforeClick;
   }
 
   @Override
@@ -110,6 +125,11 @@ final class ContainerJob extends Actions.Job {
       finish("失败：目标方块已改变或区块卸载；停止操作。");
       return;
     }
+    if (blueprintPartner != null
+        && !BlueprintPrepareJob.sameStorage(pos, blueprintPartner)) {
+      finish("失败：[TRANSFER_NOT_STARTED] 授权原版容器连接已改变。");
+      return;
+    }
     if (stage == Stage.OPEN || stage == Stage.REOPEN) {
       if (mc().player.containerMenu != mc().player.inventoryMenu) {
         if (!MenuContext.matches(pos)) {
@@ -150,6 +170,12 @@ final class ContainerJob extends Actions.Job {
       return;
     }
     var menu = mc().player.containerMenu;
+    if (blueprintPartner != null
+        && (menu.getClass() != ChestMenu.class
+            || ((ChestMenu) menu).getRowCount() != (pos.equals(blueprintPartner) ? 3 : 6))) {
+      finish("失败：菜单无法证实为授权的原版容器，不点击。");
+      return;
+    }
     if (stage == Stage.CONFIRM) {
       if (MenuContext.revision() > firstRevision
           && MenuContext.synchronizedNow()
@@ -209,6 +235,7 @@ final class ContainerJob extends Actions.Job {
       firstRevision = MenuContext.revision();
       beforePlayer = counts(true);
       beforeBox = counts(false);
+      if (blueprintPartner == null && filter.contains("#sha256:") && reconcile(filter)) return;
       stage = Stage.MOVE;
       return;
     }
@@ -225,6 +252,24 @@ final class ContainerJob extends Actions.Job {
                 || !WorldSense.fingerprint(source).equals(batchVariant)) {
               finish("失败：源槽位在点击前已改变，未继续操作。");
               return;
+            }
+            var recorded = issued.get(batchVariant);
+            if (recorded == null) {
+              try {
+                MaterialTransferOperation.requireSourceClear(
+                    dimension, batchVariant, blueprintPartner != null);
+              } catch (IllegalArgumentException pending) {
+                finish(pending.getMessage());
+                return;
+              }
+              if (blueprintPartner == null) {
+                var operation = operation(batchVariant);
+                operation.begin(plan.get(batchVariant), 0, beforePlayer.getOrDefault(batchVariant, 0),
+                    beforeBox.getOrDefault(batchVariant, 0));
+                issued.put(batchVariant, operation);
+              }
+            } else {
+              recorded.extend(plan.get(batchVariant));
             }
           }
           if (!next.returning && clicks.size() > 0 && cursor.isEmpty() && planned > 0) {
@@ -260,6 +305,10 @@ final class ContainerJob extends Actions.Job {
             cursorAnomaly = true;
             beginVerify();
             return;
+          }
+          if (beforeFirstBlueprintClick != null) {
+            beforeFirstBlueprintClick.accept(beforeBox, beforePlayer);
+            beforeFirstBlueprintClick = null;
           }
           Actions.click(next.slot, next.button, ClickType.PICKUP);
         }
@@ -439,7 +488,10 @@ final class ContainerJob extends Actions.Job {
               proof.moved(),
               counts(false).values().stream().mapToInt(Integer::intValue).sum(),
               epoch);
-    if (verified) WorldSense.rememberInventory(pos);
+    if (verified) {
+      issued.values().forEach(MaterialTransferOperation::confirm);
+      WorldSense.rememberInventory(pos);
+    }
     mc().player.closeContainer();
     Store.save();
     finish(
@@ -453,6 +505,32 @@ final class ContainerJob extends Actions.Job {
             filter,
             targetKey,
             shortage));
+  }
+
+  private MaterialTransferOperation operation(String variant) {
+    return new MaterialTransferOperation(dimension, variant, "CONTAINER", pos, deposit);
+  }
+
+  private boolean reconcile(String variant) {
+    var operation = operation(variant);
+    var old = operation.pending();
+    if (old == null) return false;
+    if (!operation.canReconcile(old)) {
+      finish("部分完成：原操作 " + operation.reference()
+          + " 的原容器会话已失效或不匹配，请在工作台恢复记录核实；未再次派发");
+      return true;
+    }
+    int verified = MaterialTransferProof.verifiedTransfer(old.get("step_count").getAsInt(),
+        old.get("held_before").getAsInt(), beforePlayer.getOrDefault(variant, 0),
+        old.get("source_before").getAsLong(), beforeBox.getOrDefault(variant, 0), deposit);
+    var ref = operation.reference();
+    if (verified > 0) {
+      operation.confirm();
+      finish("已核实原操作 " + ref + " 的 " + verified + " 个物品。本次未派发新转移。");
+    } else {
+      finish("部分完成：原操作 " + ref + " 缺少双侧证据，仍待核实。");
+    }
+    return true;
   }
 
   @Override

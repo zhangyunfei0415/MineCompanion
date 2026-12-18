@@ -73,16 +73,23 @@ public final class ToolResultLedger {
 
   public synchronized String record(
       String worldScope, String taskSessionId, String tool, String callId, String rawResult) {
+    return record(worldScope, taskSessionId, tool, callId, rawResult, null);
+  }
+
+  synchronized String record(
+      String worldScope, String taskSessionId, String tool, String callId, String rawResult,
+      JsonObject args) {
     String scope = normalizeScope(worldScope);
     String session = normalizeScope(taskSessionId);
     String cleanTool = tool == null ? "" : tool;
     String cleanCallId = callId == null ? "" : callId;
     String raw = rawResult == null ? "" : rawResult;
 
-    JsonObject parsed = parseJsonObject(raw);
+    JsonObject parsed = parseToolReceipt(cleanTool, raw);
     ParsedMetrics metrics = extractMetrics(raw, parsed);
     String outcome = extractOutcome(raw);
-    boolean mayMutate = CapabilityCatalog.mutates(cleanTool);
+    boolean mayMutate = args == null ? CapabilityCatalog.mutates(cleanTool)
+        : CapabilityCatalog.mutates(cleanTool, args);
     boolean verifiedMutated = isVerifiedMutated(mayMutate, outcome, parsed, metrics.actual());
     String ref = "rcpt_" + (++seq);
 
@@ -445,6 +452,18 @@ public final class ToolResultLedger {
     } catch (Exception e) {
       return "unknown";
     }
+  }
+
+  // Existing clients expect a localized prefix on construction results. Only this specific
+  // tool's own checkpoint envelope may carry structured evidence after that prefix.
+  static JsonObject parseToolReceipt(String tool, String raw) {
+    if (raw == null || raw.startsWith("{")) return parseJsonObject(raw);
+    if (!"blueprint_build".equals(tool) && !"blueprint_status".equals(tool)) return null;
+    int index = raw.lastIndexOf("{\"checkpoint_schema\":2,");
+    if (index < 0) return null;
+    var parsed = parseJsonObject(raw.substring(index));
+    return parsed != null && parsed.has("structure_verification") && parsed.has("state")
+        && parsed.has("blueprint_sha256") ? parsed : null;
   }
 
   private static JsonObject parseJsonObject(String raw) {

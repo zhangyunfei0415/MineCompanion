@@ -104,6 +104,19 @@ class ActionBatchAndIntentRouteTest {
   }
 
   @Test
+  void engineeringAndRecipeRequestsUseAnnouncedNativeTools() {
+    var tools = Set.of("blueprint_prepare", "blueprint_capture", "blueprint_build",
+        "restock", "lookup_client_recipes", "craft_item", "ae_craft_plan");
+    assertEquals("blueprint_prepare",
+        IntentRouter.route("请为蓝图准备材料并补满缺料", tools).tool());
+    assertEquals("blueprint_capture",
+        IntentRouter.route("capture blueprint as a schematic", tools).tool());
+    assertEquals("lookup_client_recipes", IntentRouter.route("查询配方", tools).tool());
+    assertFalse(IntentRouter.route("蓝图备料", Set.of()).matched());
+    assertFalse(IntentRouter.route("自动合成", tools).tool().equals("ae_craft_plan"));
+  }
+
+  @Test
   void aRouterNeverNamesAToolTheMenuDoesNotAnnounce() {
     var onlyStatus = Set.of("observe_compact", "task_status", "finish");
     var route = IntentRouter.route("把两箱铁锭交付到主基地", onlyStatus);

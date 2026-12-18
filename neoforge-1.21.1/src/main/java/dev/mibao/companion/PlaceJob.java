@@ -20,6 +20,48 @@ public final class PlaceJob extends Actions.Job {
   private Direction face;
   private com.google.gson.JsonObject desired = new com.google.gson.JsonObject();
   private PlacementIntent intent;
+  private boolean mergeSlab, dispatched;
+  private String horizontalCorrection = "";
+
+  PlaceJob allowHorizontalCorrection(String adjustable) {
+    if (!"facing".equals(adjustable) && !"axis".equals(adjustable))
+      throw new IllegalArgumentException("Unsupported provisional property");
+    horizontalCorrection = adjustable;
+    return this;
+  }
+  private Direction slabFace;
+  private java.util.function.BooleanSupplier dispatchGuard = () -> true;
+
+  PlaceJob beforeDispatch(java.util.function.BooleanSupplier guard) {
+    dispatchGuard = java.util.Objects.requireNonNull(guard);
+    return this;
+  }
+
+  boolean wasDispatched() {
+    return dispatched;
+  }
+
+  /** Deliberate second use on a half-block, never a replaceable neighbor. */
+  PlaceJob mergeSlab() {
+    mergeSlab = true;
+    desired.addProperty("type", "double");
+    return this;
+  }
+
+  private Direction mergeFace(BlockPos p) {
+    var current = mc().level.getBlockState(p);
+    if (!(block instanceof SlabBlock) || !current.is(block) || !current.getFluidState().isEmpty())
+      return null;
+    return switch (current.getValue(SlabBlock.TYPE)) {
+      case BOTTOM -> Direction.UP;
+      case TOP -> Direction.DOWN;
+      case DOUBLE -> null;
+    };
+  }
+
+  private boolean approach() {
+    return mergeSlab ? nav.startForSlabMerge(pos, slabFace) : nav.startForPlacement(pos, face);
+  }
 
   public PlaceJob state(com.google.gson.JsonObject value) {
     desired = value.deepCopy();
@@ -84,7 +126,9 @@ public final class PlaceJob extends Actions.Job {
 
   private String siteProblem(BlockPos p) {
     if (!mc().level.hasChunkAt(p)) return "目标区块未加载";
-    if (!mc().level.getBlockState(p).canBeReplaced())
+    if (mergeSlab && (slabFace == null || !p.equals(pos) || mergeFace(p) != slabFace))
+      return "[PLACE_CHANGED] 原单层半砖已变化或不能合并";
+    if (!mergeSlab && !mc().level.getBlockState(p).canBeReplaced())
       return "[TARGET_OCCUPIED] 目标格不可替换："
           + BuiltInRegistries.BLOCK.getKey(mc().level.getBlockState(p).getBlock());
     if (!mc().level.getFluidState(p).isEmpty()) return "目标格存在流体";
@@ -97,6 +141,7 @@ public final class PlaceJob extends Actions.Job {
                     && e.isAlive()
                     && !(e instanceof net.minecraft.world.entity.item.ItemEntity))
         .isEmpty()) return "目标格被玩家/实体占用";
+    if (mergeSlab) return "";
     for (Direction d : face == null ? Direction.values() : new Direction[] {face.getOpposite()}) {
       var support = p.relative(d);
       if (mc().level.hasChunkAt(support)
@@ -161,6 +206,11 @@ public final class PlaceJob extends Actions.Job {
       }
       var stack = mc().player.getMainHandItem();
       block = ((BlockItem) stack.getItem()).getBlock();
+      if (mergeSlab && (pos == null || !mc().level.hasChunkAt(pos)
+          || (slabFace = mergeFace(pos)) == null)) {
+        finish("失败：[PLACE_CHANGED] 同格合并需要已加载的同种干燥单层半砖。");
+        return;
+      }
       intent = new PlacementIntent(desired, block);
       fingerprint = WorldSense.fingerprint(stack);
       PlayerEvidence.begin();
@@ -220,7 +270,7 @@ public final class PlaceJob extends Actions.Job {
                       eye.x, eye.z, pos.getX() + .5, pos.getZ() + .5, look, 0.2),
           (eye, hit) ->
               intent.hitAllowed(hit) && intent.hitDirectionAllowed(eye, hit, block));
-      if (!nav.startForPlacement(pos, face)) {
+      if (!approach()) {
         finish(unreachable());
         return;
       }
@@ -244,7 +294,7 @@ public final class PlaceJob extends Actions.Job {
       if (aimAnchor != null && mc().player.position().distanceToSqr(aimAnchor) > 0.09) {
         releaseSneak();
         aim.reset();
-        if (!nav.startForPlacement(pos, face)) {
+        if (!approach()) {
           finish(unreachable());
           return;
         }
@@ -321,6 +371,10 @@ public final class PlaceJob extends Actions.Job {
         }
         return;
       }
+      if (mc().player.getBoundingBox().intersects(new AABB(pos))) {
+        finish("失败：[STANCE_OVERLAP] 玩家占用目标方块，请先换到邻近安全站位。");
+        return;
+      }
       var rawCtx = new BlockPlaceContext(mc().player, InteractionHand.MAIN_HAND, stack, hit);
       var context =
           (stack.getItem() instanceof BlockItem bi) ? bi.updatePlacementContext(rawCtx) : rawCtx;
@@ -331,7 +385,10 @@ public final class PlaceJob extends Actions.Job {
       PlayerEvidence.forget(pos);
       beforePlaceState = mc().level.getBlockState(pos);
       var predicted = block.getStateForPlacement(context);
-      if (predicted == null || !intent.matches(predicted)) {
+      if (predicted == null || !intent.matches(predicted)
+          || !horizontalCorrection.isEmpty() && !horizontalCorrection.equals(
+              BlueprintFinishPolicy.property(BuiltInRegistries.BLOCK.getKey(block).toString(),
+                  BlueprintBuildJob.extractProperties(predicted)))) {
         finish(
             "失败：[PLACEMENT_STATE_UNAVAILABLE] 当前正常站位/支撑面不能得到期望状态="
                 + desired
@@ -346,6 +403,11 @@ public final class PlaceJob extends Actions.Job {
             new ServerboundMovePlayerPacket.Rot(
                 player.getYRot(), player.getXRot(), player.onGround()));
       }
+      if (!dispatchGuard.getAsBoolean()) {
+        finish("失败：[CHECKPOINT_WRITE_FAILED] 现场或工程断点未通过派发前复核，未放置。");
+        return;
+      }
+      dispatched = true;
       mc().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
       player.swing(InteractionHand.MAIN_HAND);
       releaseSneak();
@@ -546,6 +608,7 @@ public final class PlaceJob extends Actions.Job {
 
   private BlockHitResult resolvePlacementHit() {
     Vec3 eye = mc().player.getEyePosition();
+    if (mergeSlab) return mergeFace(pos) == slabFace ? Reach.faceFrom(pos, eye, slabFace) : null;
     if (scaffoldingStackAnchor != null) {
       if (!mc().level.hasChunkAt(scaffoldingStackAnchor)
           || !mc().level.getBlockState(scaffoldingStackAnchor).is(block)) {
@@ -618,7 +681,7 @@ public final class PlaceJob extends Actions.Job {
     releaseSneak();
     aim.reset();
     nav.exactStance(true);
-    if (!nav.startForPlacement(pos, face)) {
+    if (!approach()) {
       finish(unreachable());
       return true;
     }

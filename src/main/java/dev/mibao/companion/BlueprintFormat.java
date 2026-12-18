@@ -13,6 +13,7 @@ import java.util.zip.*;
  */
 public final class BlueprintFormat {
   public record Voxel(int x, int y, int z, String blockId, Map<String, String> properties) {}
+  private record VoxelPos(int x, int y, int z) {}
 
   public static final class BlueprintSpec {
     public final String name;
@@ -20,6 +21,7 @@ public final class BlueprintFormat {
     public final int sizeX, sizeY, sizeZ;
     public final List<Voxel> voxels;
     public final Map<String, Integer> blockCounts;
+    public final Set<String> unverifiedTransforms;
 
     public BlueprintSpec(
         String name,
@@ -29,6 +31,11 @@ public final class BlueprintFormat {
         int sizeZ,
         List<Voxel> voxels,
         Map<String, Integer> blockCounts) {
+      this(name, format, sizeX, sizeY, sizeZ, voxels, blockCounts, Set.of());
+    }
+
+    private BlueprintSpec(String name, String format, int sizeX, int sizeY, int sizeZ,
+        List<Voxel> voxels, Map<String, Integer> blockCounts, Set<String> unverifiedTransforms) {
       this.name = name;
       this.format = format;
       this.sizeX = Math.max(1, sizeX);
@@ -36,6 +43,7 @@ public final class BlueprintFormat {
       this.sizeZ = Math.max(1, sizeZ);
       this.voxels = Collections.unmodifiableList(new ArrayList<>(voxels));
       this.blockCounts = Collections.unmodifiableMap(new LinkedHashMap<>(blockCounts));
+      this.unverifiedTransforms = Collections.unmodifiableSet(new LinkedHashSet<>(unverifiedTransforms));
     }
 
     public BlueprintSpec transform(int rotationDeg, String mirrorMode) {
@@ -45,6 +53,7 @@ public final class BlueprintFormat {
       int w = sizeX, d = sizeZ;
       List<Voxel> out = new ArrayList<>(voxels.size());
       Map<String, Integer> counts = new LinkedHashMap<>();
+      Set<String> warnings = new LinkedHashSet<>(unverifiedTransforms);
       for (Voxel v : voxels) {
         int x = v.x(), z = v.z();
         if (mir.equals("left_right")) z = d - 1 - z;
@@ -69,12 +78,18 @@ public final class BlueprintFormat {
           }
         }
         Map<String, String> props = transformProperties(v.properties(), rot, mir);
+        for (String property : props.keySet()) {
+          if (Set.of("shape", "rotation", "orientation", "part").contains(property)
+              || ("type".equals(property) && v.blockId().contains("chest"))) {
+            warnings.add(v.blockId() + ":" + property);
+          }
+        }
         out.add(new Voxel(rx, v.y(), rz, v.blockId(), props));
         counts.merge(v.blockId(), 1, Integer::sum);
       }
       int outX = (rot == 90 || rot == 270) ? d : w;
       int outZ = (rot == 90 || rot == 270) ? w : d;
-      return new BlueprintSpec(name, format, outX, sizeY, outZ, out, counts);
+      return new BlueprintSpec(name, format, outX, sizeY, outZ, out, counts, warnings);
     }
   }
 
@@ -186,12 +201,16 @@ public final class BlueprintFormat {
 
     List<Voxel> voxels = new ArrayList<>();
     Map<String, Integer> counts = new LinkedHashMap<>();
-    Set<Long> seenPositions = new HashSet<>();
+    Map<VoxelPos, Voxel> seenPositions = new HashMap<>();
 
     for (RawRegion r : parsedRegions) {
       int bits = Math.max(2, 32 - Integer.numberOfLeadingZeros(Math.max(1, r.palette().size() - 1)));
       long mask = (1L << bits) - 1L;
       long[] bs = r.blockStates();
+      long volume = Math.multiplyExact(Math.multiplyExact((long) r.absX(), r.absY()), r.absZ());
+      if (volume > ((long) bs.length * Long.SIZE) / bits) {
+        throw new IllegalArgumentException("[BLUEPRINT_INVALID] 区域方块数据不完整");
+      }
       for (int y = 0; y < r.absY(); y++) {
         for (int z = 0; z < r.absZ(); z++) {
           for (int x = 0; x < r.absX(); x++) {
@@ -200,7 +219,6 @@ public final class BlueprintFormat {
             int startArrIndex = (int) (startOffset >>> 6);
             int endArrIndex = (int) (((index + 1L) * bits - 1L) >>> 6);
             int startBitOffset = (int) (startOffset & 63L);
-            if (startArrIndex >= bs.length) continue;
             long paletteIdx;
             if (startArrIndex == endArrIndex || endArrIndex >= bs.length) {
               paletteIdx = (bs[startArrIndex] >>> startBitOffset) & mask;
@@ -211,18 +229,17 @@ public final class BlueprintFormat {
                       & mask;
             }
             int pIdx = (int) paletteIdx;
-            if (pIdx < 0 || pIdx >= r.palette().size()) continue;
+            if (pIdx < 0 || pIdx >= r.palette().size()) {
+              throw new IllegalArgumentException("[BLUEPRINT_INVALID] 蓝图包含无效调色板索引");
+            }
             Map<String, Object> entry = r.palette().get(pIdx);
             String blockId = asString(entry.get("Name"), "minecraft:air");
             if (isAirBlock(blockId)) continue;
             int gx = r.minX() + x - gMinX;
             int gy = r.minY() + y - gMinY;
             int gz = r.minZ() + z - gMinZ;
-            long packedKey = (((long) gx & 0xFFFFFL) << 40) | (((long) gy & 0xFFFFFL) << 20) | ((long) gz & 0xFFFFFL);
-            if (!seenPositions.add(packedKey)) continue;
             Map<String, String> props = readProperties(asCompound(entry.get("Properties")));
-            voxels.add(new Voxel(gx, gy, gz, blockId, props));
-            counts.merge(blockId, 1, Integer::sum);
+            appendVoxel(new Voxel(gx, gy, gz, blockId, props), seenPositions, voxels, counts);
           }
         }
       }
@@ -248,18 +265,34 @@ public final class BlueprintFormat {
     List<Map<String, Object>> blocks = asCompoundList(root.get("blocks"));
     List<Voxel> voxels = new ArrayList<>();
     Map<String, Integer> counts = new LinkedHashMap<>();
+    Map<VoxelPos, Voxel> seenPositions = new HashMap<>();
     for (Map<String, Object> b : blocks) {
       List<Integer> pos = asIntList(b.get("pos"));
       int stateIdx = asInt(b.get("state"), -1);
-      if (pos.size() < 3 || stateIdx < 0 || stateIdx >= palette.size()) continue;
+      if (pos.size() != 3 || stateIdx < 0 || stateIdx >= palette.size()
+          || pos.get(0) < 0 || pos.get(0) >= sx || pos.get(1) < 0 || pos.get(1) >= sy
+          || pos.get(2) < 0 || pos.get(2) >= sz) {
+        throw new IllegalArgumentException("[BLUEPRINT_INVALID] 蓝图包含无效坐标或调色板索引");
+      }
       Map<String, Object> entry = palette.get(stateIdx);
       String blockId = asString(entry.get("Name"), "minecraft:air");
       if (isAirBlock(blockId)) continue;
       Map<String, String> props = readProperties(asCompound(entry.get("Properties")));
-      voxels.add(new Voxel(pos.get(0), pos.get(1), pos.get(2), blockId, props));
-      counts.merge(blockId, 1, Integer::sum);
+      appendVoxel(new Voxel(pos.get(0), pos.get(1), pos.get(2), blockId, props), seenPositions, voxels, counts);
     }
     return new BlueprintSpec(filename, "nbt", sx, sy, sz, voxels, counts);
+  }
+
+  private static void appendVoxel(Voxel voxel, Map<VoxelPos, Voxel> seen, List<Voxel> voxels,
+      Map<String, Integer> counts) {
+    var pos = new VoxelPos(voxel.x(), voxel.y(), voxel.z());
+    Voxel prior = seen.putIfAbsent(pos, voxel);
+    if (prior == null) {
+      voxels.add(voxel);
+      counts.merge(voxel.blockId(), 1, Integer::sum);
+    } else if (!prior.equals(voxel)) {
+      throw new IllegalArgumentException("[BLUEPRINT_OVERLAP] 重叠位置有不一致的目标 " + pos);
+    }
   }
 
   private static Map<String, String> readProperties(Map<String, Object> raw) {
@@ -277,23 +310,35 @@ public final class BlueprintFormat {
     Map<String, String> out = new LinkedHashMap<>(props);
     String facing = out.get("facing");
     if (facing != null) {
-      String f = facing;
-      if (mirror.equals("left_right")) {
-        if (f.equals("north")) f = "south";
-        else if (f.equals("south")) f = "north";
-      } else if (mirror.equals("front_back")) {
-        if (f.equals("east")) f = "west";
-        else if (f.equals("west")) f = "east";
-      }
-      f = rotateHorizontal(f, rotDeg);
-      out.put("facing", f);
+      out.put("facing", transformDirection(facing, rotDeg, mirror));
+    }
+    var sides = List.of("north", "east", "south", "west");
+    for (String side : sides) out.remove(side);
+    for (String side : sides) {
+      if (props.containsKey(side)) out.put(transformDirection(side, rotDeg, mirror), props.get(side));
     }
     String axis = out.get("axis");
     if ((rotDeg == 90 || rotDeg == 270) && axis != null) {
       if (axis.equals("x")) out.put("axis", "z");
       else if (axis.equals("z")) out.put("axis", "x");
     }
+    if (!"none".equals(mirror)) {
+      String hinge = out.get("hinge");
+      if ("left".equals(hinge)) out.put("hinge", "right");
+      else if ("right".equals(hinge)) out.put("hinge", "left");
+    }
     return Collections.unmodifiableMap(out);
+  }
+
+  private static String transformDirection(String direction, int rotation, String mirror) {
+    String facing = switch (direction) {
+      case "north" -> mirror.equals("left_right") ? "south" : direction;
+      case "south" -> mirror.equals("left_right") ? "north" : direction;
+      case "east" -> mirror.equals("front_back") ? "west" : direction;
+      case "west" -> mirror.equals("front_back") ? "east" : direction;
+      default -> direction;
+    };
+    return rotateHorizontal(facing, rotation);
   }
 
   private static String rotateHorizontal(String facing, int rotDeg) {

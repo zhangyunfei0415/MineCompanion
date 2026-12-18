@@ -185,6 +185,18 @@ public final class HarnessSession {
         && cancelRunning(inflightRequestId, currentScope, currentEpoch, reason);
   }
 
+  /** Deferred approvals must still belong to this request. Do not renew the lease here. */
+  void requirePending(String expectedLease, String currentScope, long currentEpoch,
+      String id, JsonObject originalReceipt, long now) {
+    if (!active(now) || !lease.equals(expectedLease))
+      throw new IllegalArgumentException("[LEASE_EXPIRED] 原控制租约已失效，未派发");
+    if (!scope.equals(currentScope) || receipts.get(id) != originalReceipt
+        || !"running".equals(originalReceipt.get("state").getAsString())
+        || !currentScope.equals(originalReceipt.get("scope").getAsString())
+        || currentEpoch != originalReceipt.get("epoch").getAsLong())
+      throw new IllegalArgumentException("[STALE_EPOCH] 原请求已取消或上下文变化，未派发");
+  }
+
   public void check(String lease, String scope, long now) {
     if (!this.scope.equals(scope))
       throw new IllegalArgumentException("[WORLD_CHANGED] Harness世界/维度已变，请重新观察，不重放旧动作");
@@ -207,6 +219,10 @@ public final class HarnessSession {
   }
 
   public JsonObject begin(String id, String signature, long epoch, String tool) {
+    return begin(id, signature, epoch, tool, null);
+  }
+
+  JsonObject begin(String id, String signature, long epoch, String tool, JsonObject args) {
     if (id.isBlank() || id.length() > 100 || seen.contains(id) || receipts.containsKey(id))
       throw new IllegalArgumentException("request_id须为1..100字符且不能重复");
     if (archived.contains(id))
@@ -229,7 +245,10 @@ public final class HarnessSession {
     r.addProperty("tool", tool);
     r.addProperty("state", "running");
     receipts.put(id, r);
-    remember(id, tool);
+    boolean read = READ_ONLY_TOOLS.contains(tool)
+        || (args != null && "material_prep".equals(tool) && MaterialPrepArgs.isReadOnly(args))
+        || (args != null && tool.startsWith("blueprint_") && !BlueprintOperations.recordsChange(tool, args));
+    remember(id, read);
     return r;
   }
 
@@ -239,9 +258,9 @@ public final class HarnessSession {
    * replay gets a clear error instead of a silent second execution. Receipts survive several times
    * longer than the replay window so callers can still read back what they ran.
    */
-  private void remember(String id, String tool) {
+  private void remember(String id, boolean read) {
     seen.add(id);
-    if (!READ_ONLY_TOOLS.contains(tool)) actionsTotal++;
+    if (!read) actionsTotal++;
     while (seen.size() > SEEN_LIMIT) {
       var it = seen.iterator();
       String oldest = it.next();

@@ -16,7 +16,12 @@ public final class RsTransferJob extends Actions.Job {
   private String fingerprint;
   private long stored;
   private int inventory, completed, delay;
-  private boolean sent, stowing, networkDrift;
+  private boolean sent, stowing;
+  private MaterialTransferOperation transfer;
+  private com.google.gson.JsonObject recovery;
+  private String stowNote = "";
+  private CursorStowJob cursorStow;
+  private int stowTicks;
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -46,6 +51,7 @@ public final class RsTransferJob extends Actions.Job {
         menu = mc().player.containerMenu;
         if (!mc().player.containerMenu.getCarried().isEmpty())
           throw new IllegalArgumentException("先收好鼠标物品");
+        if (item.contains("#sha256:") && reconcileExisting(item)) return;
         if (deposit) {
           if (depositSlot < 0 || depositSlot > 35)
             throw new IllegalArgumentException("inventory_slot为0..35");
@@ -58,6 +64,8 @@ public final class RsTransferJob extends Actions.Job {
           fingerprint = WorldSense.fingerprint(e.stack());
           if (e.stored() < requested) throw new IllegalArgumentException("RS库存不足");
         }
+        if (reconcileExisting(fingerprint)) return;
+        MaterialTransferOperation.requireSourceClear(dimension, fingerprint);
         inventory = actual();
         stored = RsTerminalBridge.amount(fingerprint);
         PlayerEvidence.begin();
@@ -73,6 +81,10 @@ public final class RsTransferJob extends Actions.Job {
         }
       }
       if (menu != mc().player.containerMenu) throw new IllegalArgumentException("RS菜单已变化，已发动作不重放");
+      if (recovery != null) {
+        verifyRecovery();
+        return;
+      }
       if (!sent) {
         if (deposit) {
           int index = -1;
@@ -84,6 +96,8 @@ public final class RsTransferJob extends Actions.Job {
             }
           }
           if (index < 0) throw new IllegalArgumentException("当前菜单没有该玩家槽");
+          transfer.begin(requested, completed, inventory, stored);
+          sent = true;
           mc().gameMode
               .handleInventoryMouseClick(
                   mc().player.containerMenu.containerId,
@@ -91,11 +105,24 @@ public final class RsTransferJob extends Actions.Job {
                   0,
                   ClickType.QUICK_MOVE,
                   mc().player);
-        } else
-          RsTerminalBridge.interaction(RsTerminalBridge.find(fingerprint).id(), "PICKUP_SINGLE");
-        sent = true;
+        } else {
+          var source = RsTerminalBridge.find(fingerprint).id();
+          transfer.begin(1, completed, inventory, stored);
+          sent = true;
+          RsTerminalBridge.interaction(source, "PICKUP_SINGLE");
+        }
         delay = 0;
         if (deposit) MenuRefresh.request();
+        return;
+      }
+      if (cursorStow != null) {
+        if (++stowTicks <= 80) {
+          cursorStow.tick();
+        } else {
+          cursorStow.stop();
+          cursorStow = null;
+          stowNote = "鼠标收回未取得服务器确认，保留现场";
+        }
         return;
       }
       if (!deposit
@@ -105,12 +132,14 @@ public final class RsTransferJob extends Actions.Job {
           && mc().player.containerMenu.getCarried().getCount() == 1) {
         stowing = true;
         delay = 0;
-        Actions.job =
+        stowTicks = 0;
+        cursorStow =
             new CursorStowJob(
                 result -> {
-                  Actions.job = this;
-                  if (Rules.actionFailed(result)) finish("部分完成：RS已取到鼠标；" + result);
+                  stowNote = result;
+                  cursorStow = null;
                 });
+        cursorStow.managed = true;
         return;
       }
       if (++delay > 100) {
@@ -119,19 +148,9 @@ public final class RsTransferJob extends Actions.Job {
                 + completed
                 + " / "
                 + requested
-                + "；当前动作已发送但双方数量未共同确认，停止且不重放，请ae_inventory和observe核对。";
-        var carried = mc().player.containerMenu.getCarried();
-        if (!deposit && !stowing && !carried.isEmpty() && Actions.match(carried, fingerprint)) {
-          // The cursor holds what this job fetched; stow it before ending instead of leaving it.
-          stowing = true;
-          Actions.job =
-              new CursorStowJob(
-                  result -> {
-                    Actions.job = this;
-                    finish(report + "已尝试收回本次取到鼠标的物品：" + result);
-                  });
-          return;
-        }
+                + "；双方数量未共同确认，原操作 " + transfer.reference()
+                + "。请查看rs_inventory 与 observe。"
+                + (stowNote.isBlank() ? "" : " 鼠标收回步骤：" + stowNote);
         finish(report);
         return;
       }
@@ -141,7 +160,7 @@ public final class RsTransferJob extends Actions.Job {
       long expectedNetwork = stored + (deposit ? step : -step);
       int actualNow = actual();
       int serverNow = PlayerEvidence.total(PlayerEvidence.confirmed(fingerprint));
-      long networkNow = RsTerminalBridge.amount(fingerprint);
+      long networkNow = RsTerminalBridge.proofAmount(fingerprint);
       boolean exact =
           AeTransferProof.confirmed(
               PlayerEvidence.revision > 0,
@@ -152,47 +171,89 @@ public final class RsTransferJob extends Actions.Job {
               serverNow,
               stored,
               networkNow);
-      // Other automation may move the same item meanwhile: after the stow settles, a server-confirmed
-      // +1 in the player inventory proves the fetch; the network count is only a note then.
+      // Player-side evidence establishes possession. Attribution requires both sides.
       boolean playerOnly =
           !exact
               && !deposit
               && stowing
-              && delay >= 20
+              && delay >= 80
               && mc().player.containerMenu.getCarried().isEmpty()
               && PlayerEvidence.revision > 0
               && actualNow - inventory == step
               && serverNow == actualNow;
-      if (exact || playerOnly) {
+      if (playerOnly) {
+        finish("部分完成：服务器已核对背包增加 " + step + " 个；来源仍待核实。"
+            + "已确认来源累计 " + completed + " / " + requested + "，原操作 " + transfer.reference());
+        return;
+      }
+      if (exact && mc().player.containerMenu.getCarried().isEmpty()) {
+        transfer.confirm();
         completed += step;
-        if (playerOnly) networkDrift = true;
         if (completed == requested) {
           finish(
               "成功：RS"
                   + (deposit ? "存入" : "取出")
                   + " "
                   + completed
-                  + (networkDrift
-                      ? "；期间该物品网络数量另有变动（当前 "
-                          + networkNow
-                          + "），取出以服务器背包回执核对，网络数量仅作附注。未使用创造复制。"
-                      : "；客户端网络数量与服务器背包变化共同核对。未使用创造复制。"));
+                  + "；客户端网络数量与服务器背包变化共同核对。未使用创造复制。");
           return;
         }
         inventory = expected;
-        stored = playerOnly ? networkNow : expectedNetwork;
+        stored = expectedNetwork;
         PlayerEvidence.begin();
         sent = false;
         stowing = false;
         return;
       }
     } catch (RuntimeException | LinkageError e) {
-      finish((sent ? "部分完成：动作可能已生效；" : "失败：") + e.getMessage() + "；没有自动重试。");
+      finish((sent ? "部分完成：原操作 " + transfer.reference() + " 可能已生效；" : "失败：")
+          + e.getMessage() + "；没有自动重试。");
+    }
+  }
+
+  private boolean reconcileExisting(String key) {
+    transfer = new MaterialTransferOperation(dimension, key, "RS", MenuContext.source(), deposit);
+    var old = transfer.pending();
+    if (old == null) return false;
+    if (!transfer.canReconcile(old))
+      throw new IllegalArgumentException("原操作 " + transfer.reference()
+          + " 的原终端会话已失效或不匹配，请在工作台恢复记录核实；未再次派发");
+    fingerprint = key;
+    recovery = old;
+    PlayerEvidence.begin();
+    MenuRefresh.request();
+    return true;
+  }
+
+  private void verifyRecovery() {
+    if (++delay > 100) {
+      finish("部分完成：原操作 " + transfer.reference() + " 缺少双侧证据，仍待核实。");
+      return;
+    }
+    if (delay % 4 != 0 || !mc().player.containerMenu.getCarried().isEmpty()) return;
+    int before = recovery.get("held_before").getAsInt();
+    long sourceBefore = recovery.get("source_before").getAsLong();
+    int step = recovery.get("step_count").getAsInt();
+    if (AeTransferProof.confirmed(
+        PlayerEvidence.revision > 0, deposit, step, before, actual(),
+        PlayerEvidence.total(PlayerEvidence.confirmed(fingerprint)), sourceBefore,
+        RsTerminalBridge.proofAmount(fingerprint))) {
+      var ref = transfer.reference();
+      transfer.confirm();
+      finish("已核实原操作 " + ref + " 的 " + step + " 个物品。本次未派发新转移。");
     }
   }
 
   @Override
+  void stop() {
+    if (cursorStow != null) cursorStow.stop();
+    cursorStow = null;
+    super.stop();
+  }
+
+  @Override
   String interrupted() {
-    return "RS操作已停止；已发出步骤可能生效，重新观察双方数量，不重放旧请求。";
+    return sent ? "RS操作已停止。原操作 " + transfer.reference()
+        + " 待核实，重新观察双方数量。" : "";
   }
 }

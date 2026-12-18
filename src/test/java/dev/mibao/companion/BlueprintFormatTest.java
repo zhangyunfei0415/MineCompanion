@@ -7,6 +7,25 @@ import org.junit.jupiter.api.Test;
 
 class BlueprintFormatTest {
   @Test
+  void transformRoundTripsNonSquareBoundsAndDirectionalConnections() {
+    var chain = new BlueprintFormat.Voxel(3, 1, 1, "create:chain_drive", Map.of(
+        "axis", "x", "facing", "north", "north", "true", "west", "false", "part", "end"));
+    var spec = new BlueprintFormat.BlueprintSpec("chain", "nbt", 4, 2, 2,
+        List.of(chain), Map.of(chain.blockId(), 1));
+    var rotated = spec.transform(90, "none");
+    assertEquals(2, rotated.sizeX);
+    assertEquals(4, rotated.sizeZ);
+    assertEquals(Map.of("axis", "z", "facing", "east", "east", "true", "north", "false", "part", "end"),
+        rotated.voxels.get(0).properties());
+    assertTrue(rotated.unverifiedTransforms.contains("create:chain_drive:part"));
+    for (int i = 0; i < 3; i++) rotated = rotated.transform(90, "none");
+    assertEquals(spec.voxels, rotated.voxels);
+    for (String axis : List.of("left_right", "front_back")) {
+      assertEquals(spec.voxels, spec.transform(0, axis).transform(0, axis).voxels);
+    }
+  }
+
+  @Test
   void parsesVanillaCreateStructureNbtAndRotatesCleanly() throws Exception {
     Map<String, Object> root = new LinkedHashMap<>();
     root.put("DataVersion", 3465);
@@ -101,5 +120,26 @@ class BlueprintFormatTest {
       }
     }
     return out;
+  }
+
+  @Test
+  void mirrorFlipsDoorHingeAndFlagsChestTypeWithoutFlaggingSlabType() {
+    var spec =
+        new BlueprintFormat.BlueprintSpec(
+            "hinge_chest",
+            "nbt",
+            3,
+            1,
+            3,
+            List.of(
+                new BlueprintFormat.Voxel(0, 0, 0, "minecraft:oak_door", Map.of("facing", "north", "hinge", "left")),
+                new BlueprintFormat.Voxel(1, 0, 0, "minecraft:chest", Map.of("facing", "north", "type", "left")),
+                new BlueprintFormat.Voxel(2, 0, 0, "minecraft:oak_slab", Map.of("type", "top"))),
+            Map.of("minecraft:oak_door", 1, "minecraft:chest", 1, "minecraft:oak_slab", 1));
+    var mirrored = spec.transform(0, "left_right");
+    var door = mirrored.voxels.stream().filter(v -> v.blockId().equals("minecraft:oak_door")).findFirst().orElseThrow();
+    assertEquals("right", door.properties().get("hinge"));
+    assertTrue(mirrored.unverifiedTransforms.contains("minecraft:chest:type"));
+    assertFalse(mirrored.unverifiedTransforms.contains("minecraft:oak_slab:type"));
   }
 }

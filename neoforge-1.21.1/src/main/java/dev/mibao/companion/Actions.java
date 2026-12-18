@@ -26,6 +26,15 @@ public final class Actions {
     final Consumer<String> done;
     int ticks;
     boolean managed;
+    boolean awaitingChild;
+    Job parentJob;
+    boolean owns(Job current) {
+      for (Job p = current; p != null; p = p.parentJob) if (p == this) return true;
+      return false;
+    }
+    private long childToken;
+    private String deferredChildResult;
+    private Consumer<String> deferredChildContinuation;
     final String dimension = mc().level.dimension().location().toString();
     final net.minecraft.client.multiplayer.ClientLevel world = mc().level;
     final String scope = Store.scope();
@@ -37,20 +46,77 @@ public final class Actions {
     abstract void tick();
 
     void child(String tool, JsonObject args, Consumer<String> continuation) {
-      if (job != this) return;
+      if (job != this || awaitingChild) return;
+      long token = ++childToken;
+      awaitingChild = true;
       job = null;
-      Agent.execute(
+      Agent.executeChild(
+          this,
           tool,
           args,
           result -> {
+            if (token != childToken) return;
+            awaitingChild = false;
             if (epoch != Agent.epoch
                 || !Agent.enabled
                 || mc().level != world
                 || !scope.equals(Store.scope())
                 || !acceptsChildResult()) return;
+            if (job != null && job != this) return;
+            if (Agent.paused) {
+              deferredChildResult = result;
+              deferredChildContinuation = continuation;
+              job = this;
+              return;
+            }
             job = this;
             continuation.accept(result);
           });
+      bindChild();
+    }
+
+    void childJob(Job subJob, Consumer<String> continuation) {
+      if (job != this || awaitingChild || subJob == null) return;
+      long token = ++childToken;
+      awaitingChild = true;
+      subJob.parentJob = this;
+      subJob.managed = true;
+      job = subJob;
+      subJob.doneHook =
+          result -> {
+            if (token != childToken) return;
+            awaitingChild = false;
+            if (epoch != Agent.epoch
+                || !Agent.enabled
+                || mc().level != world
+                || !scope.equals(Store.scope())
+                || !acceptsChildResult()) return;
+            if (job != null && job != this && job != subJob) return;
+            if (Agent.paused) {
+              deferredChildResult = result;
+              deferredChildContinuation = continuation;
+              job = this;
+              return;
+            }
+            job = this;
+            continuation.accept(result);
+          };
+    }
+
+    Consumer<String> doneHook;
+
+    void bindChild() {
+      if (awaitingChild && job != null && job != this && job.parentJob == null && !job.owns(this))
+        job.parentJob = this;
+    }
+
+    boolean acceptsDeferredDispatch() {
+      if (!awaitingChild || job != null || epoch != Agent.epoch || Agent.paused
+          || world != mc().level || !scope.equals(Store.scope())) return false;
+      for (Job p = this; p != null; p = p.parentJob) {
+        if (p instanceof MaterialPrepJob && !p.acceptsChildResult()) return false;
+      }
+      return true;
     }
 
     boolean acceptsChildResult() {
@@ -58,6 +124,8 @@ public final class Actions {
     }
 
     void stop() {
+      deferredChildResult = null;
+      deferredChildContinuation = null;
       Navigator.release();
       if (mc().player != null && mc().gameMode != null) mc().gameMode.stopDestroyBlock();
     }
@@ -67,10 +135,12 @@ public final class Actions {
     }
 
     void finish(String text) {
+      Consumer<String> targetDone = doneHook != null ? doneHook : done;
       if (managed) {
         stop();
+        if (job == this) job = parentJob;
         if (epoch == Agent.epoch && mc().level == world && scope.equals(Store.scope()))
-          done.accept(text);
+          targetDone.accept(text);
         return;
       }
       if (job != this) return;
@@ -79,7 +149,7 @@ public final class Actions {
         job = null;
         status = ActionSummary.describe(text);
         if (epoch == Agent.epoch && mc().level == world && scope.equals(Store.scope()))
-          done.accept(text);
+          targetDone.accept(text);
       }
     }
   }
@@ -90,6 +160,7 @@ public final class Actions {
       MiningExpedition.cancelActive();
       AgentPointer.clear();
       var interrupted = job;
+      MaterialPrepJob.onCancel(interrupted);
       if (interrupted != null) {
         String message;
         try {
@@ -150,6 +221,20 @@ public final class Actions {
       return;
     }
     Job current = job;
+    if (current.deferredChildContinuation != null) {
+      var cont = current.deferredChildContinuation;
+      String res = current.deferredChildResult;
+      current.deferredChildContinuation = null;
+      current.deferredChildResult = null;
+      try {
+        cont.accept(res);
+      } catch (Exception e) {
+        if (job == current)
+          current.finish(
+              "失败：" + e.getClass().getSimpleName() + " " + Rules.clean(e.getMessage(), 160));
+      }
+      return;
+    }
     try {
       current.tick();
     } catch (Exception e) {
@@ -294,12 +379,33 @@ public final class Actions {
               MenuContext.source().getY(),
               MenuContext.source().getZ()));
     if (mc().hitResult instanceof BlockHitResult h) {
-      o.addProperty(
-          "looking_block", mc().level.getBlockState(h.getBlockPos()).getBlock().getDescriptionId());
+      var hp = h.getBlockPos();
+      o.addProperty("looking_block", mc().level.getBlockState(hp).getBlock().getDescriptionId());
       o.add(
           "looking_position",
-          Store.GSON.toJsonTree(
-              new int[] {h.getBlockPos().getX(), h.getBlockPos().getY(), h.getBlockPos().getZ()}));
+          Store.GSON.toJsonTree(new int[] {hp.getX(), hp.getY(), hp.getZ()}));
+      String space =
+          CrosshairContext.classifyCoordinateSpace(
+              hp.getX() + 0.5,
+              hp.getY() + 0.5,
+              hp.getZ() + 0.5,
+              mc().player.getX(),
+              mc().player.getY(),
+              mc().player.getZ(),
+              16.0);
+      o.addProperty("looking_coordinate_space", space);
+      if (!CrosshairContext.allowsWorldCoordinateActions(space)) {
+        o.addProperty(
+            "looking_subspace_warning",
+            "疑似子空间/船坞局部坐标，禁止送往 go_to/game_command/blueprint；可直接用 use_crosshair 交互。");
+      }
+    } else if (mc().hitResult instanceof EntityHitResult ehr) {
+      var ent = ehr.getEntity();
+      JsonObject eo = new JsonObject();
+      eo.addProperty("id", ent.getId());
+      eo.addProperty("type", BuiltInRegistries.ENTITY_TYPE.getKey(ent.getType()).toString());
+      eo.addProperty("name", ent.getDisplayName().getString());
+      o.add("looking_entity", eo);
     }
     Perception.append(o);
     WorldSense.appendEntities(o);
@@ -353,8 +459,38 @@ public final class Actions {
     }
     v.addProperty("can_pickup", slot.mayPickup(p));
     v.addProperty("max_stack", slot.getMaxStackSize());
+    if (Store.config.wirelessTerminalAdapt && slot.container != p.getInventory()) {
+      String semId = "";
+      try {
+        Object sem =
+            p.containerMenu
+                .getClass()
+                .getMethod("getSlotSemantic", net.minecraft.world.inventory.Slot.class)
+                .invoke(p.containerMenu, slot);
+        if (sem != null) semId = String.valueOf(sem.getClass().getMethod("id").invoke(sem));
+      } catch (Throwable ignored) {
+      }
+      var st = slot.getItem();
+      var probed =
+          ContainerCapabilityProbe.classifySlot(
+              new ContainerCapabilityProbe.SlotDescriptor(
+                  i,
+                  slot.getClass().getName(),
+                  semId,
+                  false,
+                  slot.getContainerSlot(),
+                  slot.mayPickup(p),
+                  slot.mayPlace(st),
+                  st.getCount(),
+                  Math.max(1, st.getMaxStackSize())));
+      v.addProperty("slot_role_probed", probed.name().toLowerCase(Locale.ROOT));
+    }
     if (!p.containerMenu.getCarried().isEmpty())
       v.addProperty("accepts_cursor", slot.mayPlace(p.containerMenu.getCarried()));
+    if (QedStationContract.isKnownMenu(p.containerMenu.getClass().getName())
+        && slot.container != p.getInventory()) {
+      v.addProperty("machine_slot_role", QedStationContract.roleForMenuSlot(i));
+    }
     return v;
   }
 
@@ -379,7 +515,45 @@ public final class Actions {
       slots.add(describeSlot(i));
     o.add("slots", slots);
     o.addProperty("menu_sync", MenuContext.syncStatus());
+    if (QedStationContract.isKnownMenu(menu.getClass().getName())) {
+      var nonPlayer = new ArrayList<QedStationContract.SlotInfo>();
+      for (int i = 0; i < menu.slots.size(); i++) {
+        var slot = menu.slots.get(i);
+        if (slot.container != mc().player.getInventory()) {
+          nonPlayer.add(new QedStationContract.SlotInfo(i, slot.getContainerSlot()));
+        }
+      }
+      var contract = QedStationContract.inspect(nonPlayer).toJson();
+      Integer progress = reflectedInt(menu, "getProgress");
+      Integer maxProgress = reflectedInt(menu, "getMaxProgress");
+      Integer crystals = reflectedInt(menu, "getAmountNearbyCrystals");
+      if (progress == null) contract.add("progress", JsonNull.INSTANCE);
+      else contract.addProperty("progress", progress);
+      if (maxProgress == null) contract.add("max_progress", JsonNull.INSTANCE);
+      else contract.addProperty("max_progress", maxProgress);
+      if (crystals == null) contract.add("nearby_crystals", JsonNull.INSTANCE);
+      else contract.addProperty("nearby_crystals", crystals);
+      o.add("machine_contract", contract);
+    }
+    if (menu != mc().player.inventoryMenu && !(menu instanceof net.minecraft.world.inventory.ChestMenu)) {
+      var obs = GenericMachineJob.observeOpenMenu(mc(), menu, mc().screen);
+      if (obs != null) {
+        o.add("machine_observation", GenericMachineLayoutResolver.summarizeObservation(obs));
+      }
+    }
     return o;
+  }
+
+  static Integer reflectedInt(Object target, String method) {
+    try {
+      var m = target.getClass().getMethod(method);
+      if (m.getParameterCount() == 0 && m.getReturnType() == int.class) {
+        return (Integer) m.invoke(target);
+      }
+    } catch (ReflectiveOperationException | RuntimeException absentOrIncompatible) {
+      // Optional machine progress is reported as null instead of fabricated zero.
+    }
+    return null;
   }
 
   public static String rememberPlace(String name) {
@@ -459,78 +633,110 @@ public final class Actions {
     move(p, false, done);
   }
 
+  static final class MoveJob extends Job {
+    final Navigator nav = new Navigator();
+    final BlockPos goal;
+    final boolean exact;
+    private final List<Consumer<String>> extraCallbacks = new ArrayList<>();
+    private boolean started;
+
+    MoveJob(BlockPos goal, boolean exact, Consumer<String> done) {
+      super(done);
+      this.goal = goal.immutable();
+      this.exact = exact;
+    }
+
+    void attachCallback(Consumer<String> extra) {
+      if (extra != null) extraCallbacks.add(extra);
+    }
+
+    @Override
+    void tick() {
+      status = (exact ? "精确前往 " : "前往 ") + goal.toShortString();
+      if (!started) {
+        started = true;
+        if (!(exact ? nav.startExact(goal) : nav.start(goal))) {
+          finish("失败：" + nav.error());
+          return;
+        }
+      }
+      int r = nav.tick();
+      if (r == 1) {
+        BlockPos landed =
+            !exact && nav.usedFallback() && nav.resolvedTarget() != null ? nav.resolvedTarget() : goal;
+        boolean fellBack = !exact && nav.usedFallback() && !landed.equals(goal);
+        boolean aerialHover =
+            mc().player != null
+                && mc().player.getAbilities().flying
+                && !mc().player.onGround();
+        if (aerialHover) {
+          finish(
+              "成功：已飞行悬停至目标位置："
+                  + landed.toShortString()
+                  + "；"
+                  + ArrivalReceipt.landingText(
+                      mc().player.getX(),
+                      mc().player.getY(),
+                      mc().player.getZ(),
+                      landed.getX(),
+                      landed.getY(),
+                      landed.getZ(),
+                      Double.NaN)
+                  + (exact ? "（精确飞行悬停模式）" : "（飞行悬停模式）"));
+        } else {
+          finish(
+              (fellBack
+                      ? "成功：原目标格 "
+                          + goal.toShortString()
+                          + " 被占用或受阻，已自动回退至同高度最近安全格 "
+                          + landed.toShortString()
+                          + " 稳定落地；"
+                      : (exact ? "成功：已精确落地：" : "成功：已在目标高度附近稳定落地：")
+                          + goal.toShortString()
+                          + "；")
+                  + ArrivalReceipt.landingText(
+                      mc().player.getX(),
+                      mc().player.getY(),
+                      mc().player.getZ(),
+                      landed.getX(),
+                      landed.getY(),
+                      landed.getZ(),
+                      Navigator.surfaceY(landed))
+                  + (exact
+                      ? "（精确模式水平容差0.4格）"
+                      : fellBack
+                          ? "（室内障碍自动回退，未将隔层视为到达）"
+                          : "（普通移动允许水平2格接近范围）"));
+        }
+      } else if (r < 0) {
+        finish("失败：" + nav.error());
+      }
+    }
+
+    @Override
+    void stop() {
+      nav.stop();
+      super.stop();
+    }
+
+    @Override
+    void finish(String text) {
+      super.finish(text);
+      for (var extra : extraCallbacks) {
+        if (epoch == Agent.epoch && mc().level == world && scope.equals(Store.scope())) {
+          extra.accept(text);
+        }
+      }
+      extraCallbacks.clear();
+    }
+  }
+
   public static void move(BlockPos p, boolean exact, Consumer<String> done) {
-    job =
-        new Job(done) {
-          final Navigator nav = new Navigator();
-          boolean started;
-
-          void tick() {
-            status = (exact ? "精确前往 " : "前往 ") + p.toShortString();
-            if (!started) {
-              started = true;
-              if (!(exact ? nav.startExact(p) : nav.start(p))) {
-                finish("失败：" + nav.error());
-                return;
-              }
-            }
-            int r = nav.tick();
-            if (r == 1) {
-              BlockPos landed =
-                  !exact && nav.usedFallback() && nav.resolvedTarget() != null ? nav.resolvedTarget() : p;
-              boolean fellBack = !exact && nav.usedFallback() && !landed.equals(p);
-              boolean aerialHover =
-                  mc().player != null
-                      && mc().player.getAbilities().flying
-                      && !mc().player.onGround();
-              if (aerialHover) {
-                finish(
-                    "成功：已飞行悬停至目标位置："
-                        + landed.toShortString()
-                        + "；"
-                        + ArrivalReceipt.landingText(
-                            mc().player.getX(),
-                            mc().player.getY(),
-                            mc().player.getZ(),
-                            landed.getX(),
-                            landed.getY(),
-                            landed.getZ(),
-                            Double.NaN)
-                        + (exact ? "（精确飞行悬停模式）" : "（飞行悬停模式）"));
-              } else {
-                finish(
-                    (fellBack
-                            ? "成功：原目标格 "
-                                + p.toShortString()
-                                + " 被占用或受阻，已自动回退至同高度最近安全格 "
-                                + landed.toShortString()
-                                + " 稳定落地；"
-                            : (exact ? "成功：已精确落地：" : "成功：已在目标高度附近稳定落地：")
-                                + p.toShortString()
-                                + "；")
-                        + ArrivalReceipt.landingText(
-                            mc().player.getX(),
-                            mc().player.getY(),
-                            mc().player.getZ(),
-                            landed.getX(),
-                            landed.getY(),
-                            landed.getZ(),
-                            Navigator.surfaceY(landed))
-                        + (exact
-                            ? "（精确模式水平容差0.4格）"
-                            : fellBack
-                                ? "（室内障碍自动回退，未将隔层视为到达）"
-                                : "（普通移动允许水平2格接近范围）"));
-              }
-            }
-            if (r < 0) finish("失败：" + nav.error());
-          }
-
-          void stop() {
-            nav.stop();
-            super.stop();
-          }
-        };
+    if (job instanceof MoveJob active && active.goal.equals(p) && active.exact == exact) {
+      active.attachCallback(done);
+      return;
+    }
+    job = new MoveJob(p, exact, done);
   }
 
   private static final java.util.regex.Pattern WORLD_POSITION =

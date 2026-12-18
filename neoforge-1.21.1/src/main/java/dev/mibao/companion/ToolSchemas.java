@@ -48,7 +48,7 @@ public final class ToolSchemas {
     schema(out, "rest_at_bed", "正常使用已观察的床，检测实际睡眠状态；不把白天交互或多人等待算成跳夜。", "place:s,x:i,y:i,z:i");
     schema(out, "recover_death_items", "前往本世界最近死亡点附近，拾取指定物品并回读背包。要求同维度和明确物品ID，不推断掉落归属。", "item:s!,count:i");
     schema(out, "take_vanilla_output", "在已准备好的切石、织布、制图、砂轮、锻造或交易菜单中核对并取出一次预期产物，收好鼠标并回读背包。先inspect_gui，使用当前gui_view。", "item:s!,gui_view:i!");
-    schema(out, "brew_batch", "原版酿造（抗火/治疗），空酿造台、1到3个水瓶、下界疣、对应配料和燃料。可指定本世界已加载酿造台或使用当前已打开的酿造台。核对最终药水入包", "recipe:s,count:i,place:s,x:i,y:i,z:i");
+    schema(out, "brew_batch", "原版酿造（含强效三阶段），需空台/水瓶/配料/燃料；water_source=\"x,y,z\" 指定水源按缺口装瓶，核对入包", "recipe:s,count:i,place:s,x:i,y:i,z:i,water_source:s");
     schema(out, "enchant_item", "用空原版附魔台给一件随身物品附魔，按tier=1..3预检青金石及等级，核对最终NBT和入包。item为ID或指纹，多变体可用背包inventory_slot=0..35消歧。指定当前世界已加载工作站或用已开的对应菜单", "item:s!,tier:i,inventory_slot:i,place:s,x:i,y:i,z:i");
     schema(out, "anvil_item", "用空原版铁砧改名或单材料修理一件物品。operation=rename需name，repair需material完整ID或指纹，有NBT的材料须指纹。max_cost=1..39。核对等级消耗和实际入包", "item:s!,operation:s!,name:s,material:s,max_cost:i,inventory_slot:i,place:s,x:i,y:i,z:i");
     schema(out, "harvest_plants", "采收甘蔗、竹子、仙人掌、南瓜、西瓜、成熟可可、地狱疣或甜浆果。crop为方块ID；可可和地狱疣默认补种，拾取独立回报", "crop:s!,count:i,radius:i,replant:b");
@@ -326,14 +326,21 @@ public final class ToolSchemas {
         schema(
             out,
             "gui_distribute",
-            "源槽向每个明确目标槽各放一件；支持原版右拖或逐格点击，服务器核对；gui_view须最新，鼠标为空",
-            "gui_view:i!,source:i!");
+            "源槽向每个目标槽分配；mode=one_each(每格+1，默认)/even(左键拖均分)/exact(精确per_slot)；支持原版左右拖或半堆，服务器核对；gui_view须最新，鼠标为空",
+            "gui_view:i!,source:i!,mode:s");
     var slots = new JsonObject();
     slots.addProperty("type", "array");
     var element = new JsonObject();
     element.addProperty("type", "integer");
     slots.add("items", element);
     distribution.getAsJsonObject("properties").add("slots", slots);
+    var perSlotSchema = new JsonObject();
+    var perSlotTypes = new JsonArray();
+    perSlotTypes.add("integer");
+    perSlotTypes.add("array");
+    perSlotSchema.add("type", perSlotTypes);
+    perSlotSchema.addProperty("description", "仅mode=exact：每格最终目标数量（整数或与slots等长的数组）");
+    distribution.getAsJsonObject("properties").add("per_slot", perSlotSchema);
     distribution.getAsJsonArray("required").add("slots");
     schema(
         out,
@@ -523,7 +530,7 @@ public final class ToolSchemas {
         out,
         "use_item_on_block",
         "使用指定主手物品或空手作用于已加载目标：种子/骨粉/锄/桶/方块/空手右键均可。face支持any/top或up/down/north/south/east/west六向，可配 hit_u/hit_v(0..1) 或 sub_slot 精确命中面内子槽；item省略或empty_hand=空手；sneak=true先潜行再放开；max_radius=1..5",
-        "item:s,object:s,place:s,x:i,y:i,z:i,face:s,sneak:b,max_radius:i,hit_u:n,hit_v:n,sub_slot:s");
+        "item:s,object:s,place:s,x:i,y:i,z:i,face:s,sneak:b,max_radius:i,hit_u:n,hit_v:n,sub_slot:s,cauldron_only:b");
     schema(out, "plant_crops", "分帧寻找空耕地，准备对应种子并逐格播种；缺料等30秒；核对幼苗与消耗", "crop:s!,count:i,radius:i");
     schema(
         out,
@@ -572,6 +579,16 @@ public final class ToolSchemas {
     schema(out, "look_at", "将正常玩家视角转向64格内已加载坐标，便于Harness观察；不移动、不攻击、不会证明交互成功", "x:n!,y:n!,z:n!");
     schema(
         out,
+        "inspect_crosshair",
+        "查看当前准星实时命中的方块、实体或空气、坐标系（world 或 subspace_or_foreign）、命中位置及当前主/副手物品；只读不操作",
+        "");
+    schema(
+        out,
+        "use_crosshair",
+        "绑定当前世界、手持物、界面与准星目标后执行单次客户端交互（方块/实体/手持物）；不支持子空间坐标迁移，目标漂移、界面遮挡或急停时零派发且绝不连点重放",
+        "hand:s,item:s,mode:s,ticks:i,expected_type:s,expected_target:s,verify_ticks:i");
+    schema(
+        out,
         "chop_wood",
         "砍树前准备已有斧子，缺斧则用随身材料先做木/石斧；按已加载可达原木逐块采集，再收集挖除位置附近新掉落；缺料/高处不可达停止",
         "block:s,count:i,radius:i,delivery:s");
@@ -581,7 +598,11 @@ public final class ToolSchemas {
         "基础有界挖除；hold_key可指定如key.ftbultimine在挖掘时持续按住，仍受输入权限；掉落另拾取",
         "block:s!,count:i,radius:i,require_axe:b,natural_tree:b,hold_key:s");
     schema(out, "collect_mined", "仅收集当前ResourceTask已挖除位置附近新出现掉落物；权限独立核对，不假称实体消失就是入包", "");
-    schema(out, "recovery_status", "查看当前世界搬运/生产的最后检查点；uncertain表示步骤可能生效，不可自动重放；必须重新观察", "");
+    schema(
+        out,
+        "recovery_status",
+        "只读查看当前世界搬运/AE订单/备料检查点与只读历史；uncertain=true表示原单结果未知、不可自动重放，须先查AE/容器或由本机玩家按F8在「待核实订单与物料」解除（与「备份与恢复」独立）",
+        "");
     schema(
         out,
         "craft_item",
@@ -596,8 +617,8 @@ public final class ToolSchemas {
     schema(
         out,
         "craft_batch",
-        "仅在已打开的玩家/原版工作台执行一批普通原版/模组工作台配方；客户端普通点击/右拖摆料，核验服务器材料消耗及产物，合成栏须空。通常优先craft_item完成整次流程",
-        "recipe:s!");
+        "仅在已打开的玩家/原版工作台执行1..64批连续普通工作台配方；使用精准手势摆料并核验服务器材料消耗及产物，合成栏须空；repeats默认1。通常优先craft_item或material_prep",
+        "recipe:s!,repeats:i");
     schema(
         out,
         "smelt_batch",
@@ -699,11 +720,13 @@ public final class ToolSchemas {
         "query_world",
         "查询持久化对象/仓库及历史物品线索；注意loaded_now、age_ms，未知不等于没有；limit=1..256(默认16)。类别storage/wood/ore/crop/crafting/furnace/entrance/hazard/block_entity",
         "query:s,category:s,radius:i,offset:i,limit:i");
-    schema(
-        out,
-        "inspect_block",
-        "检查一个当前已加载方块的状态、标签、交互可达性；settleTicks=0..20默认2，近期被写入的坐标先等待服务器方块同步，回执带stale_hint/recent_write/pending；未加载则明确未知",
-        "object:s,place:s,x:i,y:i,z:i,settleTicks:i");
+    var inspectBlockParams =
+        schema(
+            out,
+            "inspect_block",
+            "检查当前已加载单个方块或 positions 批量坐标的状态、标签与交互可达性；settleTicks=0..20默认2，近期被写入的坐标先等待服务器方块同步，回执带observed_tick/stale_hint/recent_write/pending；未加载则明确未知",
+            "object:s,place:s,x:i,y:i,z:i,settleTicks:i");
+    attachInspectBlockPositions(inspectBlockParams);
     schema(
         out,
         "inspect_menu",
@@ -809,7 +832,7 @@ public final class ToolSchemas {
         "用最新inspect_menu的menu_id/menu_state_id/view_id点击已观察槽位（inspect_gui的gui_view同源亦可）；一次观察只允许一次点击，内容改变/编号过期即拒绝。autoStow=true时若鼠标持有物品，先自动收回空/可合并的玩家槽再点击，回执注明。type=PICKUP或QUICK_MOVE",
         "slot:i!,menu_id:i!,menu_state_id:i!,view_id:i!,button:i,type:s,autoStow:b");
     schema(out, "select_slot", "选择快捷栏，slot为0到8", "slot:i!");
-    schema(out, "craft_recipe", "执行一批客户端已知普通配方，自动摆料并取出核实产物；需正确工作台菜单", "recipe:s!");
+    schema(out, "craft_recipe", "执行1..64批客户端已知普通配方，自动精准摆料并取出核实产物；需正确工作台菜单；repeats默认1", "recipe:s!,repeats:i");
     schema(out, "remember", "保存已核实的经验、偏好、配方说明；注明不确定性", "text:s!");
     schema(out, "recall", "检索长期记忆", "query:s");
     schema(out, "say", "在侧栏给主人发消息；仅主人另行开启时同步公开聊天", "text:s!");
@@ -1041,16 +1064,36 @@ public final class ToolSchemas {
         "blueprint_inspect",
         "纯Java离线解码蓝图并核算完整BOM缺料清单（对比当前背包 + WorldMemory 已观测基地箱子存货）；rotation=0/90/180/270，mirror=none/left_right/front_back",
         "name:s!,rotation:i,mirror:s");
+    var capture = schema(out, "blueprint_capture",
+        "action=preview 用 x1/y1/z1 与 x2/y2/z2 框选可见方块，exclude 为排除 ID。换站位后只传 action=preview 与原 preview_id 续扫。仅完整预览可用 action=save、preview_id、name 保存新 NBT，不覆盖。",
+        "action:s,x1:i,y1:i,z1:i,x2:i,y2:i,z2:i,exclude_bottom:b,preview_id:s,name:s");
+    JsonObject exclude = new JsonObject();
+    exclude.addProperty("type", "array");
+    JsonObject blockId = new JsonObject();
+    blockId.addProperty("type", "string");
+    exclude.add("items", blockId);
+    capture.getAsJsonObject("properties").add("exclude", exclude);
+    var prepare = schema(out, "blueprint_prepare",
+        "按蓝图实际缺口备料，默认只用背包。用 expected_sha256 绑定预检哈希。sources 只列获准箱子或至多一个终端，kind=chest/ae2/rs。table 指工作台，熔炼需 furnace、fuel 和 max_fuel。原操作待决只用 reconcile 传原 UUID 核实。",
+        "name:s!,x:i!,y:i!,z:i!,rotation:i,mirror:s,y_min:i,y_max:i,reconcile:s,fuel:s,max_fuel:i,expected_sha256:s")
+        .getAsJsonObject("properties");
+    prepare.add("table", blueprintPosition(false));
+    prepare.add("furnace", blueprintPosition(false));
+    JsonObject sources = new JsonObject();
+    sources.addProperty("type", "array");
+    sources.addProperty("maxItems", 16);
+    sources.add("items", blueprintPosition(true));
+    prepare.add("sources", sources);
     schema(
         out,
         "blueprint_build",
-        "纯客户端分层蓝图施工：自底向上3波次拓扑委托真实PlaceJob摆放，自动依据背包余量选用scaffolding/廉价实心折返梯/临时支撑搭高并在完工后LIFO安全拆架；支持scaffold_mode=auto/scaffolding/solid_ramp/pillar/none、scaffold_block、keep_scaffold、max_blocks分段与dry_run核验",
-        "name:s!,x:i!,y:i!,z:i!,rotation:i,mirror:s,y_min:i,y_max:i,max_blocks:i,scaffold_mode:s,scaffold_block:s,keep_scaffold:b,dry_run:b,resume:b");
+        "新建需要 name 和锚点 x/y/z。dry_run=true 只读预检。正式施工用 expected_sha256 绑定预检哈希，可指定 scaffold_mode=auto/scaffolding/solid_ramp/pillar/none。align_create、fill_water 需明确授权，默认关闭。续建用 blueprint_status(action=resume)。",
+        "name:s,x:i,y:i,z:i,rotation:i,mirror:s,y_min:i,y_max:i,max_blocks:i,scaffold_mode:s,scaffold_block:s,keep_scaffold:b,dry_run:b,resume:b,align_create:b,fill_water:b,expected_sha256:s");
     schema(
         out,
         "blueprint_status",
         "施工中也可只读查询与可控暂停/中止：action=status/resume/pause/abort/cleanup_scaffold；resume支持keep_scaffold覆盖与SHA-256校验，cleanup_scaffold独立按LIFO安全拆架",
-        "action:s,max_blocks:i,keep_scaffold:b");
+        "action:s,max_blocks:i,keep_scaffold:b,offset:i,limit:i");
     schema(
         out,
         "scaffold_build",
@@ -1066,10 +1109,59 @@ public final class ToolSchemas {
         "terraform_run",
         "执行三维平地、区域填充或9x9智能水田开荒（同站耗尽减少寻路，支持创造与生存/fly降落安全、落沙列隔离及不踩田单趟先锄即播）；可传expected_plan_hash防现场漂移",
         "min_x:i!,min_y:i!,min_z:i!,max_x:i!,max_y:i!,max_z:i!,mode:s!,variant:s,target_y:i,block:s,replace_natural:b,cut_blocks:s,crop:s,water_source:s,pool_x:i,pool_y:i,pool_z:i,cover_slab:s,on_water_shortage:s,expected_plan_hash:s");
+    var prep =
+        schema(
+            out,
+            "material_prep",
+            "备料 plan/start/status/pause/resume/stop/reconcile/save_machine_skill/list_machine_skills；stations支brewing_stand/qed/machine",
+            "action:s,quantity_mode:s,allow_craft:b,allow_world_changes:b,machine_skill:s,plan_id:s,plan_hash:s,task_id:s,idempotency_key:s,scope_revision:i,offset:i,limit:i");
+    var mpProps = prep.getAsJsonObject("properties");
+    var mpItems = new JsonObject();
+    mpItems.addProperty("type", "array");
+    var mpItemObj = new JsonObject();
+    mpItemObj.addProperty("type", "object");
+    var mpItemProps = new JsonObject();
+    var sProp = new JsonObject();
+    sProp.addProperty("type", "string");
+    var iProp = new JsonObject();
+    iProp.addProperty("type", "integer");
+    mpItemProps.add("item", sProp.deepCopy());
+    mpItemProps.add("potion", sProp.deepCopy());
+    mpItemProps.add("target", iProp.deepCopy());
+    mpItemObj.add("properties", mpItemProps);
+    mpItems.add("items", mpItemObj);
+    mpProps.add("items", mpItems);
+    var mpSources = new JsonObject();
+    mpSources.addProperty("type", "array");
+    mpSources.add("items", blueprintPosition(true));
+    mpProps.add("sources", mpSources);
+    var mpDest = new JsonObject();
+    mpDest.addProperty("type", "object");
+    mpProps.add("destination", mpDest);
+    var mpStaging = new JsonObject();
+    mpStaging.addProperty("type", "array");
+    mpStaging.add("items", blueprintPosition(true));
+    mpProps.add("staging", mpStaging);
+    var stations = new JsonObject();
+    stations.addProperty("type", "array");
+    var station = new JsonObject();
+    station.addProperty("type", "object");
+    stations.add("items", station);
+    mpProps.add("stations", stations);
+    var mpMach = new JsonObject();
+    mpMach.addProperty("type", "object");
+    mpProps.add("machine_process", mpMach);
+    var mpBp = new JsonObject();
+    mpBp.addProperty("type", "object");
+    mpProps.add("blueprint", mpBp);
+    var mpEx = new JsonObject();
+    mpEx.addProperty("type", "array");
+    mpEx.add("items", sProp.deepCopy());
+    mpProps.add("exclude_items", mpEx);
     schema(
         out,
         "terraform_control",
-        "查询或控制地形工程：action=status(只读查询，可省job_id) | pause/resume/abort(需job_id)；忙碌时仅status/pause/abort可用，resume需空闲且重验现场与权限",
+        "查/控地形工程：action=status|pause|resume|abort",
         "action:s!,job_id:s");
     return out;
   }
@@ -1276,6 +1368,25 @@ public final class ToolSchemas {
                 "all"),
             "目标工具组名；仅影响本任务后续请求");
       }
+      case "inspect_crosshair" -> params.addProperty("additionalProperties", false);
+      case "use_crosshair" -> {
+        params.addProperty("additionalProperties", false);
+        propEnum(props, "hand", java.util.List.of("main", "off"), "使用手：main=主手(默认)，off=副手");
+        propStringDesc(props, "item", "手持物过滤ID或 *(默认 *=当前手持)");
+        propEnum(
+            props,
+            "mode",
+            java.util.List.of("tap", "hold"),
+            "触发模式：tap=单次点击(默认)，hold=按住 ticks 后释放");
+        propIntRange(props, "ticks", 1, 200, "hold 模式维持时长（1..200 刻，默认 20）");
+        propEnum(
+            props,
+            "expected_type",
+            java.util.List.of("any", "block", "entity", "air"),
+            "期望命中类型（默认 any）");
+        propStringDesc(props, "expected_target", "可选期望方块或实体注册 ID，不匹配则零派发");
+        propIntRange(props, "verify_ticks", 0, 20, "单次执行后观察等待刻数（0..20，默认 3）");
+      }
       default -> {}
     }
   }
@@ -1306,6 +1417,38 @@ public final class ToolSchemas {
       p.add("enum", new com.google.gson.Gson().toJsonTree(values));
       p.addProperty("description", desc);
     }
+  }
+
+  private static void attachInspectBlockPositions(JsonObject params) {
+    if (params == null || !params.has("properties") || !params.get("properties").isJsonObject()) {
+      return;
+    }
+    JsonObject props = params.getAsJsonObject("properties");
+    JsonObject posArr = new JsonObject();
+    posArr.addProperty("type", "array");
+    posArr.addProperty("description", "可选批量坐标列表（最多 64 个 {x,y,z} 对象），用于写后分帧批量读回");
+    posArr.addProperty("maxItems", 64);
+    JsonObject item = new JsonObject();
+    item.addProperty("type", "object");
+    JsonObject itemProps = new JsonObject();
+    JsonObject coord = new JsonObject();
+    coord.addProperty("type", "integer");
+    itemProps.add("x", coord.deepCopy());
+    itemProps.add("y", coord.deepCopy());
+    itemProps.add("z", coord.deepCopy());
+    item.add("properties", itemProps);
+    JsonArray req = new JsonArray();
+    req.add("x");
+    req.add("y");
+    req.add("z");
+    item.add("required", req);
+    item.addProperty("additionalProperties", false);
+    posArr.add("items", item);
+    props.add("positions", posArr);
+  }
+
+  private static JsonObject blueprintPosition(boolean source) {
+    return schema(new JsonArray(), "position", "", source ? "x:i!,y:i!,z:i!,kind:s" : "x:i!,y:i!,z:i!");
   }
 
   private static JsonObject schema(JsonArray list, String name, String description, String fields) {

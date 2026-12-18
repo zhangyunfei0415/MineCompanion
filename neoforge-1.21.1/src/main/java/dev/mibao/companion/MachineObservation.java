@@ -52,6 +52,23 @@ public final class MachineObservation {
         || type.startsWith("com.buuz135.functionalstorage.");
   }
 
+  public static boolean isCustomPacketSyncedWorkstation(BlockPos pos) {
+    var mc = Minecraft.getInstance();
+    if (mc.level == null || !mc.level.hasChunkAt(pos)) return false;
+    var be = mc.level.getBlockEntity(pos);
+    if (be == null) return false;
+    String type = be.getClass().getName();
+    if (type.equals("vectorwing.farmersdelight.common.block.entity.CuttingBoardBlockEntity")) {
+      return true;
+    }
+    try {
+      be.getClass().getMethod("getStoredItem");
+      return true;
+    } catch (NoSuchMethodException ignored) {
+      return false;
+    }
+  }
+
   public static boolean changed(BlockPos pos, String before, long since) {
     if (before == null) return false;
     var r = receipts.get(pos);
@@ -60,9 +77,8 @@ public final class MachineObservation {
       var now = sampled(pos, r.revision);
       if (Objects.equals(r.state, now) && !before.equals(now)) return true;
     }
-    // StorageDrawers updates slot counts via custom CountUpdateMessage packets rather than
-    // vanilla ClientboundBlockEntityDataPacket, so compare its stable client inventory NBT directly.
-    if (isCustomPacketSyncedDrawer(pos)) {
+    // StorageDrawers & custom packet-synced workstations update slot/stored counts directly.
+    if (isCustomPacketSyncedDrawer(pos) || isCustomPacketSyncedWorkstation(pos)) {
       String now = state(pos);
       return now != null && !before.equals(now);
     }

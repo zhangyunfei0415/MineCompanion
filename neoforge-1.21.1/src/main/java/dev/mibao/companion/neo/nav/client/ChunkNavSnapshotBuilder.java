@@ -479,8 +479,11 @@ public final class ChunkNavSnapshotBuilder {
   }
 
   private static boolean isHazardBlock(BlockState state) {
+    if (state.getBlock() instanceof net.minecraft.world.level.block.CampfireBlock) {
+      return !state.hasProperty(net.minecraft.world.level.block.CampfireBlock.LIT)
+          || state.getValue(net.minecraft.world.level.block.CampfireBlock.LIT);
+    }
     return state.is(BlockTags.FIRE)
-        || state.is(BlockTags.CAMPFIRES)
         || state.is(Blocks.MAGMA_BLOCK)
         || state.is(Blocks.CACTUS)
         || state.is(Blocks.SWEET_BERRY_BUSH)

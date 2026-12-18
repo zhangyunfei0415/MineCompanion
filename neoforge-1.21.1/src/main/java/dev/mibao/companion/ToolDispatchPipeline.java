@@ -210,7 +210,7 @@ public final class ToolDispatchPipeline {
       return new DispatchOutcome(false, stopped.toString(), false, "LOOP_STOP_SAME_ERROR");
     }
 
-    if (CapabilityCatalog.mutates(cleanTool)) {
+    if (CapabilityCatalog.mutates(cleanTool, safeArgs)) {
       LogisticsRecord unresolved =
           findMatchingUnresolvedOrder(
               cleanTool, safeArgs, dim, existingOrders, targetResolver);
@@ -388,13 +388,7 @@ public final class ToolDispatchPipeline {
     if (prev != null && prev.activeCallId.equals(cleanCallId)) {
       prev.lastSettledCallId = cleanCallId;
       prev.activeCallId = "";
-      JsonObject parsed = null;
-      if (result != null && result.startsWith("{")) {
-        try {
-          parsed = JsonParser.parseString(result).getAsJsonObject();
-        } catch (Exception ignored) {
-        }
-      }
+      JsonObject parsed = ToolResultLedger.parseToolReceipt(cleanTool, result);
       ToolResultLedger.ParsedMetrics m = ToolResultLedger.extractMetrics(result, parsed);
       JsonObject desc = ActionOutcome.describe(result);
       String outcome = desc.has("outcome") ? desc.get("outcome").getAsString() : "unknown";
@@ -405,10 +399,17 @@ public final class ToolDispatchPipeline {
                       && !parsed.get("verified").getAsBoolean())
                   || (parsed.has("status")
                       && parsed.get("status").isJsonPrimitive()
-                      && "unverified".equalsIgnoreCase(parsed.get("status").getAsString().trim())));
+                      && ("unverified".equalsIgnoreCase(parsed.get("status").getAsString().trim())
+                          || "pending".equalsIgnoreCase(parsed.get("status").getAsString().trim())
+                          || "interrupted_unknown_result"
+                              .equalsIgnoreCase(parsed.get("status").getAsString().trim()))));
+      boolean blueprintCleanSettled =
+          isCleanBlueprintSettlement(cleanTool, result, parsed, explicitUnverified);
       boolean verifiedMutation =
-          !explicitUnverified && ToolResultLedger.isVerifiedMutated(true, outcome, parsed, m.actual());
-      boolean failed = Rules.actionFailed(result) || explicitUnverified;
+          blueprintCleanSettled
+              || (!explicitUnverified
+                  && ToolResultLedger.isVerifiedMutated(true, outcome, parsed, m.actual()));
+      boolean failed = (Rules.actionFailed(result) && !blueprintCleanSettled) || explicitUnverified;
       if (receiptRef != null && !receiptRef.isBlank()) prev.receiptRef = receiptRef;
       if (!failed && verifiedMutation && (m.missing() == null || m.missing() <= 0)) {
         if (m.actual() != null && m.actual() > 0 && verifiedMutation) {
@@ -466,6 +467,44 @@ public final class ToolDispatchPipeline {
       loopGuard.recordActionSuccess(sessionId, cleanTool, safeArgs, domainFingerprint);
     }
     return true;
+  }
+
+  private static boolean isCleanBlueprintSettlement(
+      String cleanTool, String result, JsonObject parsed, boolean explicitUnverified) {
+    if (explicitUnverified || parsed == null) return false;
+    if (result != null && (result.startsWith("失败") || result.startsWith("错误"))) return false;
+    if ("blueprint_prepare".equals(cleanTool)) {
+      String status =
+          parsed.has("status") && parsed.get("status").isJsonPrimitive()
+              ? parsed.get("status").getAsString().trim()
+              : "";
+      boolean bizOk =
+          parsed.has("business_success")
+              && parsed.get("business_success").isJsonPrimitive()
+              && parsed.get("business_success").getAsBoolean();
+      return bizOk
+          && ("prepared".equals(status) || "reconciled".equals(status))
+          && !parsed.has("pending")
+          && !parsed.has("network_pending");
+    }
+    if ("blueprint_status".equals(cleanTool)) {
+      boolean cleanControl =
+          (parsed.has("paused") && parsed.get("paused").getAsBoolean())
+              || (parsed.has("aborted") && parsed.get("aborted").getAsBoolean());
+      if (cleanControl) return true;
+    }
+    if ("blueprint_build".equals(cleanTool) || "blueprint_status".equals(cleanTool)) {
+      boolean noUnresolved =
+          !parsed.has("unresolved_writes")
+              || (parsed.get("unresolved_writes").isJsonArray()
+                  && parsed.getAsJsonArray("unresolved_writes").isEmpty());
+      boolean verifiedOk =
+          !parsed.has("verified_mutated")
+              || (parsed.get("verified_mutated").isJsonPrimitive()
+                  && parsed.get("verified_mutated").getAsBoolean());
+      return parsed.has("checkpoint_schema") && noUnresolved && verifiedOk;
+    }
+    return false;
   }
 
   private static String unresolvedWriteKey(

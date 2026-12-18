@@ -14,7 +14,8 @@ public final class MenuRefresh {
   public static boolean reviewedMachine() {
     var m = Minecraft.getInstance().player.containerMenu;
     String c = m.getClass().getName();
-    return c.equals("com.refinedmods.refinedstorage.container.GridContainerMenu")
+    return c.equals("com.refinedmods.refinedstorage.common.grid.AbstractGridContainerMenu")
+        || c.equals("com.refinedmods.refinedstorage.container.GridContainerMenu")
         || c.equals("com.refinedmods.refinedstorage.container.DiskDriveContainerMenu")
         || c.equals("mekanism.common.inventory.container.tile.MekanismTileContainer");
   }
@@ -26,6 +27,7 @@ public final class MenuRefresh {
     return reviewedMachine()
         || ModMenuReceipts.supported()
         || AeTerminalBridge.available()
+        || RsTerminalBridge.available()
         || Set.of(
                 InventoryMenu.class,
                 CraftingMenu.class,

@@ -27,6 +27,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   private static final String[] SETTINGS_NAV = {
       "模型与配置档", "接入与唤醒", "角色与人设", "权限与安全", "输入与感知", "外观与显示", "数据与维护"
   };
+  private static final int[] SETTINGS_DISPLAY_ORDER = {1, 0, 3, 4, 5, 2, 6};
   private static final String[] LEDGER_NAV = {
       "当前任务", "基地与库存", "技能与知识", "蓝图与建造", "历史与回滚", "空间与地图", "跟随与陪同", "记忆与对话"
   };
@@ -115,6 +116,30 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     return drafts.containsKey(key);
   }
 
+  boolean hasAnyDirtyDraft() {
+    for (String k : dirtyKeys) {
+      if (!"settings/search".equals(k) && !k.startsWith("group/")) return true;
+    }
+    return false;
+  }
+
+  void openSettingsTarget(SettingsCatalog.Entry entry) {
+    if (entry == null) return;
+    clearSettingsQueryOnly();
+    if (entry.opensRecovery()) {
+      minecraft.setScreen(new WorkbenchRecoveryScreen(this));
+      return;
+    }
+    if (entry.section() >= 0) {
+      section(entry.section(), true);
+      return;
+    }
+    if (!entry.collapseKey().isBlank()) {
+      drafts.put("group/" + entry.collapseKey(), "true");
+    }
+    go(true, entry.page());
+  }
+
   void putDraft(String key, String value) {
     drafts.put(key, value);
   }
@@ -164,7 +189,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     int padLeft = winX + navW + 14;
     int padRight = winX + winW - 18;
     int contentW = Math.max(160, padRight - padLeft);
-    headerBottom = winY + 52;
+    headerBottom = winY + (winH >= 240 ? 72 : 52);
     int bottom = winY + winH - 26;
     box = new DeskLayout(navW, padLeft, contentW, headerBottom + 8, bottom);
     viewLeft = box.left() - 2;
@@ -688,7 +713,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     ledger.selected = !settings;
     addChrome(ledger);
     var cfg =
-        new DeskButton("设置", navX + half + 4, winY + 34, navInner - half - 4, 20, () -> go(true, 0))
+        new DeskButton("设置", navX + half + 4, winY + 34, navInner - half - 4, 20, () -> go(true, 1))
             .variant(DeskButton.Variant.SEGMENT);
     cfg.selected = settings;
     addChrome(cfg);
@@ -733,12 +758,17 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     int navStep = Math.min(25, availNavH / nav.length);
     int navItemH = Math.max(15, navStep - 3);
     for (int i = 0; i < nav.length; i++) {
-      int target = i;
+      int target = settings ? SETTINGS_DISPLAY_ORDER[i] : i;
       var b =
           new DeskButton(
-                  nav[i], navX, navTop + i * navStep, navInner, navItemH, () -> go(settings, target))
+                  nav[target],
+                  navX,
+                  navTop + i * navStep,
+                  navInner,
+                  navItemH,
+                  () -> go(settings, target))
               .variant(DeskButton.Variant.NAV);
-      b.selected = page == i && (!settings || settingsSearch.isBlank());
+      b.selected = page == target && (!settings || settingsSearch.isBlank());
       addChrome(b);
     }
 
@@ -823,6 +853,37 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               .variant(DeskButton.Variant.SEGMENT);
       ecoBtn.selected = WatchPowerSaver.active();
       addChrome(ecoBtn);
+    }
+    if (winH >= 240) {
+      var recoverySnap =
+          RecoveryReview.inspect(Store.scope(), Store.data == null ? null : Store.data.checkpoints);
+      int pendingReviews = recoverySnap.actionable().size();
+      int recW = pendingReviews > 0 ? 104 : 66;
+      int recX = winX + winW - 10 - recW;
+      addChrome(
+          new DeskButton(
+                  pendingReviews > 0 ? "待核实 " + pendingReviews + " 项 · 处理" : "待核实 0",
+                  recX,
+                  winY + 49,
+                  recW,
+                  18,
+                  () ->
+                      safe(
+                          () -> {
+                            if (pendingReviews > 0) {
+                              minecraft.setScreen(
+                                  new WorkbenchRecoveryScreen(
+                                      this,
+                                      recoverySnap.actionable().get(0).review().operation(),
+                                      true));
+                            } else {
+                              minecraft.setScreen(new WorkbenchRecoveryScreen(this));
+                            }
+                          }))
+              .variant(
+                  pendingReviews > 0
+                      ? DeskButton.Variant.DANGER
+                      : DeskButton.Variant.SEGMENT));
     }
 
     if (!status.isBlank()) {
@@ -933,11 +994,46 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     int rbCount = Store.data == null ? 0 : Store.rollbackLog().entries.size();
     if (rbCount > 0) telemetry.add(new BadgeItem("回滚记录 " + rbCount, t.warning()));
 
+    var homeRecovery =
+        RecoveryReview.inspect(Store.scope(), Store.data == null ? null : Store.data.checkpoints);
+    if (!homeRecovery.actionable().isEmpty()) {
+      telemetry.add(new BadgeItem("待核实 " + homeRecovery.actionable().size() + " 项", t.danger()));
+    }
+
     card(
         "实时态势遥测",
         DutyScheduler.duty().modeEnum().label,
         t.accent(),
         () -> badgeGrid(telemetry));
+
+    if (!homeRecovery.actionable().isEmpty()) {
+      var firstItem = homeRecovery.actionable().get(0);
+      alertCard(
+          "待核实订单与物料 · " + homeRecovery.actionable().size() + " 项待确认",
+          "阻塞中",
+          t.danger(),
+          () -> {
+            int shown = 0;
+            for (var item : homeRecovery.actionable()) {
+              if (++shown > 3) break;
+              text(
+                  "["
+                      + item.shortId()
+                      + "] "
+                      + item.kindLabel()
+                      + " · "
+                      + item.targetSummary());
+            }
+            row(
+                "立即核验 " + firstItem.shortId(),
+                () ->
+                    minecraft.setScreen(
+                        new WorkbenchRecoveryScreen(
+                            this, firstItem.review().operation(), true)),
+                "打开核验列表",
+                () -> minecraft.setScreen(new WorkbenchRecoveryScreen(this)));
+          });
+    }
 
     if (!Agent.pendingTool.isBlank()) {
       alertCard(
@@ -2029,9 +2125,39 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     return Store.GSON.toJson(CapabilityCatalog.describe("", ids));
   }
 
+  void approvalPreset(String preset) {
+    String id = ApprovalPresetPolicy.canonical(preset);
+    if (id.isEmpty()) return;
+    switch (id) {
+      case "request_each" -> {
+        Store.config.permission = "ASK";
+        Store.config.fullGameControl = false;
+      }
+      case "smart_custody" -> {
+        Store.config.permission = "LIMITED";
+        Store.config.fullGameControl = false;
+      }
+      case "full_custody" -> {
+        // Keep the fine-grained grants intact; only the approval strategy is broadened.
+        Store.config.permission = "LIMITED";
+        Store.config.fullGameControl = false;
+      }
+      default -> {
+        return;
+      }
+    }
+    Store.config.approvalPreset = id;
+    Agent.revokeTaskApproval();
+    Store.saveSettingsOnly();
+    setStatus("审批预设已切换为 " + ApprovalPresetPolicy.explicit(id).label() + "；显式禁用细项保持不变");
+    rebuild();
+  }
+
   void mode(String mode) {
     Store.config.permission = mode;
+    Store.config.approvalPreset = "";
     if (!"FULL".equals(mode)) Store.config.fullGameControl = false;
+    Agent.revokeTaskApproval();
     Store.saveSettingsOnly();
     if (mode.equals("FULL") && !Agent.pendingTool.isBlank()) {
       onClose();
@@ -2797,6 +2923,35 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         winY + 34,
         t.textSecondary(),
         false);
+    if (winH >= 240) {
+      g.fill(winX + box.nav() + 8, winY + 46, winX + winW - 10, winY + 47, t.border());
+      var stripSnap =
+          RecoveryReview.inspect(Store.scope(), Store.data == null ? null : Store.data.checkpoints);
+      int recReserve = !stripSnap.actionable().isEmpty() ? 112 : 74;
+      String modeTag = Store.config.fullGameControl ? "FULL" : Store.config.permission;
+      String driverTag =
+          "HARNESS".equals(Store.config.driver)
+              ? (HarnessController.status().get("lease_active").getAsBoolean()
+                  ? "Harness 在线"
+                  : "Harness 待连")
+              : "API 模式";
+      StringBuilder strip = new StringBuilder();
+      strip.append(driverTag).append(" · 权限 ").append(modeTag);
+      if (NavigationPermissions.canBreak() || NavigationPermissions.canPlace()) {
+        strip.append(" · 导航开路");
+      }
+      var cmdProf = CommandSettings.profile();
+      if (cmdProf.creativeBlockNbt || cmdProf.creativeItemComponents) {
+        strip.append(" · 创造NBT");
+      }
+      g.drawString(
+          font,
+          font.plainSubstrByWidth(strip.toString(), Math.max(40, box.width() - recReserve - 6)),
+          box.left(),
+          winY + 54,
+          !stripSnap.actionable().isEmpty() ? t.warning() : t.textMuted(),
+          false);
+    }
 
     // Render Rail & Header Chrome Widgets outside content scissor
     for (var cw : chromeWidgets) cw.render(g, mx, my, delta);

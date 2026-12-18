@@ -15,6 +15,8 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('bridge', HERE / 'harness-wake-bridge-neo.py')
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
+neo_harness = bridge.neo
+client_mod = neo_harness.client_module()
 
 EVENT = {
     'mention_id': 'm1',
@@ -309,6 +311,84 @@ class HarnessTest(unittest.TestCase):
             settings_cfg.write_text(json.dumps({'harnessWakeEndpoint': '', 'harnessWakeToken': ''}), encoding='utf-8')
             chosen = bridge.neo._load_wake_config(conn)
             self.assertEqual(chosen['wake_token'], 'v2-neo')
+
+    def test_async_action_polling_reuses_same_request_id_and_avoids_busy_race(self):
+        class FakeClient:
+            def __init__(self):
+                self.actions = []
+                self.calls = []
+                self.receipt_polls = 0
+                self.status_polls = 0
+
+            def action(self, tool, args=None, request_id=None, wait=0):
+                self.actions.append((tool, request_id))
+                if tool in ('organize_inventory', 'observe_compact'):
+                    return {'state': 'running', 'request_id': request_id}
+                return {'state': 'returned', 'request_id': request_id}
+
+            def call(self, name, args=None, lease=True):
+                self.calls.append((name, dict(args or {})))
+                if name == 'receipt':
+                    self.receipt_polls += 1
+                    if self.receipt_polls < 2:
+                        return {'state': 'running', 'request_id': args['request_id']}
+                    return {'state': 'returned', 'request_id': args['request_id'], 'result': json.dumps({'ok': True})}
+                if name == 'status':
+                    self.status_polls += 1
+                    return {'busy': self.status_polls == 1, 'paused': False}
+                raise AssertionError(f'Unexpected call {name}')
+
+        fc = FakeClient()
+        res = neo_harness.organize_and_wait(fc, timeout=5.0)
+        self.assertTrue(res['ok'])
+        self.assertEqual(len(fc.actions), 1)
+        seen_ids = {args['request_id'] for name, args in fc.calls if name == 'receipt'}
+        self.assertEqual(seen_ids, {fc.actions[0][1]})
+
+        obs = neo_harness.observe_sync(fc, compact=True, timeout=5.0)
+        self.assertTrue(obs['ok'])
+        self.assertEqual(obs['observation'], {'ok': True})
+
+    def test_async_timeout_never_reissues_new_request_id_and_classifies_blocks(self):
+        class AlwaysRunningClient:
+            def __init__(self):
+                self.actions = []
+                self.receipts = []
+
+            def action(self, tool, args=None, request_id=None, wait=0):
+                self.actions.append(request_id)
+                return {'state': 'running', 'request_id': request_id}
+
+            def call(self, name, args=None, lease=True):
+                if name == 'receipt':
+                    self.receipts.append(args['request_id'])
+                    return {'state': 'running', 'request_id': args['request_id']}
+                return {}
+
+        t = [0.0]
+
+        def fake_clock():
+            t[0] += 0.2
+            return t[0]
+
+        ac = AlwaysRunningClient()
+        timed_out = neo_harness.run_action_to_completion(
+            ac, 'interact_block', {'x': 1}, request_id='req-fixed-1', poll_interval=0.05, timeout=0.5, clock=fake_clock, sleep=lambda _: None
+        )
+        self.assertEqual(timed_out['state'], 'timeout')
+        self.assertEqual(timed_out['reason_code'], 'ACTION_TIMEOUT')
+        self.assertEqual(timed_out['request_id'], 'req-fixed-1')
+        self.assertEqual(ac.actions, ['req-fixed-1'])
+        self.assertTrue(all(r == 'req-fixed-1' for r in ac.receipts))
+
+        self.assertEqual(
+            neo_harness.classify_blocked_reason({'state': 'blocked', 'reason_code': 'HUMAN_PAUSED'})['next_action'],
+            'respect_human_pause_wait_resume',
+        )
+        self.assertEqual(
+            neo_harness.classify_blocked_reason({'state': 'blocked', 'reason_code': 'LEASE_INVALID'})['next_action'],
+            'reacquire_lease',
+        )
 
 
 if __name__ == '__main__':

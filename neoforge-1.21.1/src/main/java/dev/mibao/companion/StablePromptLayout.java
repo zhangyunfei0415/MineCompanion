@@ -44,9 +44,9 @@ public final class StablePromptLayout {
     String base =
         switch (profile) {
           case "production" ->
-              "【生产/AE组提示】先查配方真值(lookup_recipes/search_items/recipe_details)再动工；"
-                  + "AE下单(ae_craft_plan/ae_craft_confirm)提交不等于成品产出，须查合成状态与网络库存；"
-                  + "gui_trigger_control 仅证界面/数据变化，最终产出须再观察核验；陌生机器先查 machine_adapters/inspect_gui。";
+              "【生产】用 lookup_client_recipes 查同步配方，授权普通箱先 open_container 核实再 fetch。工作台用 craft_item 或 craft_batch，"
+                  + "最终产出须核对入包；陌生机器先查 machine_adapters/inspect_gui。"
+                  + prepareHint(announcedTools);
           case "gui" ->
               "【界面/任务组提示】先 inspect_gui/inspect_tooltip 只读识别界面，不猜未知按钮；"
                   + "FTB任务书(quest_book_state/open/act)完成/领奖状态不代表物品已入包，须核对背包；退出前先 stow_cursor 再 close_screen。";
@@ -54,11 +54,13 @@ public final class StablePromptLayout {
               "【采集/探路组提示】采矿委托先 plan_mining 选挖法与入口；mine_resource/mine_expedition 以实际挖掘/交付计数为准；"
                   + "探路用 explore_query/roam/return，单向跌落或传送不作可逆通道。";
           case "construction" ->
-              "【建造/地形组提示】大范围平地/水田优先 terraform_preview→terraform_run，建筑用 blueprint_inspect→blueprint_build，"
-                  + "误拆误放用 rollback_journal 恢复；地板 y 是方块层而非脚底。";
+              "【建造】大范围平地先 terraform_preview，蓝图先 blueprint_build(dry_run=true) 预检。"
+                  + prepareHint(announcedTools)
+                  + (advertised(announcedTools, "blueprint_capture")
+                      ? "blueprint_capture preview 给两角，可设 exclude/exclude_bottom；完整预览以 preview_id/name 保存。" : "")
+                  + "暂停和中止保留未决与临设记录。";
           case "logistics" ->
-              "【物流/仓储组提示】取送补给优先 run_order/restock；容器交互须 open_container 核实，不把历史 inventory_memory 当实时库存；"
-                  + "多格抽屉可传 hit_u/hit_v/sub_slot，兼容问题用 policy_whitelist。";
+              "【物流】普通箱先 open_container 核实再 fetch/deposit，整次取送用 run_order/restock；配方查询用 lookup_client_recipes。";
           case "farming" ->
               "【农业组提示】整段农作优先 farm_cycle，甘蔗/竹子/南瓜等非耕地用 harvest_plants；用种子/骨粉对方块调用 use_item_on_block，不空手播种。";
           case "follow" ->
@@ -71,15 +73,29 @@ public final class StablePromptLayout {
           case "all" -> "【全量兼容组】已展开全部可用工具；优先选用直接覆盖当前场景的高层工具，其余能力无需重复展开。";
           default -> "";
         };
-    if (announcedTools != null
-        && announcedTools.contains("ae_craft_plan")
-        && !"production".equals(profile)
-        && !base.contains("ae_craft_plan")) {
-      return base.isBlank()
-          ? "【AE提示】AE下单提交不等于成品产出，请结合 plan_summary 与网络库存核验。"
-          : base + " 【AE提示】AE下单提交不等于成品产出，请结合 plan_summary 与网络库存核验。";
-    }
-    return base;
+    if (!Set.of("production", "logistics", "all").contains(profile)) return base;
+    var note = new StringBuilder(base);
+    if (advertised(announcedTools, "lookup_recipes", "recipe_status"))
+      note.append("JEI 接口就绪时可用 lookup_recipes，工具返回的展示槽需要结合真实菜单核对。");
+    if (advertised(announcedTools, "ae_inventory"))
+      note.append("AE2 终端就绪后可用 ae_inventory 核对网络库存。");
+    if (advertised(announcedTools, "ae_craft_plan", "ae_craft_confirm"))
+      note.append("AE下单先核对配方，ae_craft_plan/ae_craft_confirm 只证明计划与提交，成品另验。");
+    else if (advertised(announcedTools, "ae_craft_plan"))
+      note.append("AE下单先用 ae_craft_plan 核对配方，计划不等于成品。");
+    if (advertised(announcedTools, "rs_inventory"))
+      note.append("RS 终端就绪后可用 rs_inventory 核对库存；自动合成能力须独立确认。");
+    return note.toString();
+  }
+
+  private static boolean advertised(Set<String> announced, String... tools) {
+    return announced != null && announced.containsAll(List.of(tools));
+  }
+
+  private static String prepareHint(Set<String> announced) {
+    return advertised(announced, "blueprint_prepare")
+        ? "blueprint_prepare 复用 name、锚点 x/y/z；sources 填获准位置，普通箱默认 kind=chest，可选 table。原操作未决先用 reconcile 复核 UUID。"
+        : "";
   }
 
   public static JsonObject fixedSystemMessage(boolean apiMode) {

@@ -167,7 +167,12 @@ public final class ToolContractValidator {
             ToolMenu.entryHintForTool(toolName, installedMods),
             null);
       }
-      if (strictContracts && announcedSchemas != null && announcedSchemas.containsKey(toolName)) {
+      boolean schemaCheck =
+          strictContracts && announcedSchemas != null && announcedSchemas.containsKey(toolName);
+      if (schemaCheck
+          || toolName.equals("gui_distribute")
+          || toolName.equals("material_prep")
+          || toolName.startsWith("blueprint_")) {
         JsonObject args;
         try {
           JsonElement rawArgs = fn.has("arguments") ? fn.get("arguments") : new JsonObject();
@@ -198,12 +203,31 @@ public final class ToolContractValidator {
               "请提供合法 JSON 对象",
               minimalExample(toolName));
         }
-        ValidationResult res =
-            validateAgainstSchema(toolName, announcedSchemas.get(toolName), args);
+        ValidationResult res = validateActionContract(toolName, args);
         if (!res.ok()) return res.withFailedCallId(callId);
+        if (schemaCheck) {
+          res = validateAgainstSchema(toolName, announcedSchemas.get(toolName), args);
+          if (!res.ok()) return res.withFailedCallId(callId);
+        }
       }
     }
     return ValidationResult.pass();
+  }
+
+  private static ValidationResult validateActionContract(String tool, JsonObject args) {
+    String error = "";
+    if (tool.equals("gui_distribute")) {
+      try {
+        GuiDistributeArgs.parse(args);
+      } catch (IllegalArgumentException exception) {
+        error = exception.getMessage();
+      }
+    } else if (tool.equals("material_prep") || tool.startsWith("blueprint_")) {
+      error = BlueprintOperations.validate(tool, args);
+    }
+    if (error.isBlank()) return ValidationResult.pass();
+    String code = error.startsWith("[ARGUMENT_REQUIRED]") ? "ARGUMENT_REQUIRED" : "INVALID_ARGUMENT";
+    return new ValidationResult(false, code, tool, error + "，整批未执行", "", minimalExample(tool));
   }
 
   private static ValidationResult validateAgainstSchema(
@@ -523,6 +547,14 @@ public final class ToolContractValidator {
         ex.addProperty("view_id", 1);
         ex.addProperty("type", "PICKUP");
       }
+      case "gui_distribute" -> {
+        ex.addProperty("gui_view", 1);
+        ex.addProperty("source", 10);
+        var slots = new JsonArray();
+        slots.add(1);
+        slots.add(2);
+        ex.add("slots", slots);
+      }
       case "gui_put_role" -> {
         ex.addProperty("role", "input");
         ex.addProperty("item", "minecraft:raw_iron");
@@ -533,6 +565,23 @@ public final class ToolContractValidator {
         ex.addProperty("min_count", 1);
       }
       case "select_tool_profile" -> ex.addProperty("profile", "production");
+      case "use_crosshair" -> {
+        ex.addProperty("hand", "main");
+        ex.addProperty("mode", "tap");
+        ex.addProperty("expected_type", "block");
+      }
+      case "material_prep" -> {
+        ex.addProperty("action", "plan");
+        var arr = new JsonArray();
+        var item = new JsonObject();
+        item.addProperty("item", "minecraft:spruce_planks");
+        item.addProperty("target", 64);
+        arr.add(item);
+        ex.add("items", arr);
+        var dest = new JsonObject();
+        dest.addProperty("ref", "建筑箱");
+        ex.add("destination", dest);
+      }
       default -> {}
     }
     return ex;

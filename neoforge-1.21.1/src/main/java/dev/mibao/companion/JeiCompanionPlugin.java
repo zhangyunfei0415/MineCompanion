@@ -380,7 +380,7 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
       try {
         error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, true);
         if (error != null) {
-          o.addProperty("transfer_error", error.getType().name());
+          o.addProperty(blocksTransfer(error) ? "transfer_error" : "transfer_notice", error.getType().name());
           var tips = new JsonArray();
           extractTransferErrorTips(error).forEach(tips::add);
           if (tips.size() > 0) o.add("reasons", tips);

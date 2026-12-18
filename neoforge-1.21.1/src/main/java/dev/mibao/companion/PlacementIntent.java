@@ -50,7 +50,8 @@ final class PlacementIntent {
         || block instanceof BedBlock
         || block instanceof DoorBlock
         || block instanceof FenceGateBlock) return facing;
-    return block instanceof HorizontalDirectionalBlock ? facing.getOpposite() : null;
+    return block instanceof HorizontalDirectionalBlock || block instanceof BarrelBlock
+        ? facing.getOpposite() : null;
   }
 
   /**

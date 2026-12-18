@@ -9,11 +9,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 /**
  * Standalone PRO-level agent scaffolding primitive ({@code scaffold_build}):
@@ -29,6 +31,7 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class ScaffoldJob extends Actions.Job {
   private final String action;
+  private final boolean initiallyAsk;
   private final String blockId;
   private final ArrayDeque<BlueprintScaffoldPlanner.ScaffoldCell> planQueue = new ArrayDeque<>();
   private final int pillarTargetHeight;
@@ -37,6 +40,8 @@ public final class ScaffoldJob extends Actions.Job {
 
   private PlaceJob activePlace;
   private MiningJob activeMine;
+  private BlockPos activeMinePos;
+  private JsonObject activeMineEvidence;
   private CollectionJob activeCollect;
   private Navigator approachNav;
   private BlockPos approachTarget;
@@ -44,13 +49,42 @@ public final class ScaffoldJob extends Actions.Job {
   private boolean dropCollectStarted;
   private InventoryMove prepare;
   private int completed, skipped, failed, collectedDrops;
-  private final Set<String> removedBlockIds = new LinkedHashSet<>();
+  private final DropScope removedDrops = new DropScope();
   private final Deque<String> pendingDropCollectIds = new ArrayDeque<>();
   private int pillarPhase, pillarDone, pillarStepTicks, pillarWaitConfirm;
   private BlockPos pillarNextPos;
   private BlockState pillarBeforeState;
   private boolean finishedNormally;
   private final ClimbExit climbExit = new ClimbExit();
+
+  static final class DropScope {
+    private final Map<String, Set<UUID>> candidates = new LinkedHashMap<>();
+
+    static Set<UUID> nearby(Minecraft mc, BlockPos pos, String item) {
+      var ids = new HashSet<UUID>();
+      if (mc.level == null) return ids;
+      for (ItemEntity drop : mc.level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(3))) {
+        if (drop.isAlive() && Actions.match(drop.getItem(), item)
+            && PickupGeometry.nearBroken(pos.getX() + .5, pos.getY(), pos.getZ() + .5,
+                drop.getX(), drop.getY(), drop.getZ())) ids.add(drop.getUUID());
+      }
+      return ids;
+    }
+
+    void observe(Minecraft mc, BlockPos pos, String item, Set<UUID> before) {
+      Set<UUID> observed = nearby(mc, pos, item);
+      observed.removeAll(before);
+      if (!observed.isEmpty()) candidates.computeIfAbsent(item, ignored -> new HashSet<>()).addAll(observed);
+    }
+
+    Set<String> items() {
+      return candidates.keySet();
+    }
+
+    boolean contains(String item, ItemEntity drop) {
+      return candidates.getOrDefault(item, Set.of()).contains(drop.getUUID());
+    }
+  }
 
   static BlockPos findSolidStepOffCell(
       Minecraft mc,
@@ -126,6 +160,7 @@ public final class ScaffoldJob extends Actions.Job {
     ExitState step(Minecraft mc) {
       var p = mc.player;
       if (p == null || mc.level == null || LocalDialogue.editing || !Companion.inputFocusPermitted()) {
+        reset();
         PlayerControls.release();
         return ExitState.BLOCKED;
       }
@@ -142,6 +177,9 @@ public final class ScaffoldJob extends Actions.Job {
         if (!(mc.level.getBlockState(probe).getBlock() instanceof ScaffoldingBlock)) break;
         columnDepth++;
       }
+      boolean safeLandingBelow = mc.level.hasChunkAt(probe)
+          && mc.level.getBlockState(probe).getFluidState().isEmpty()
+          && mc.level.getBlockState(probe).isFaceSturdy(mc.level, probe, Direction.UP);
       int maxDescentTicks = TeardownReachPlanner.descentBudgetTicks(columnDepth + (inScaffolding ? 1 : 0));
 
       if (stepOutCell == null) {
@@ -162,8 +200,13 @@ public final class ScaffoldJob extends Actions.Job {
                 descentTicks,
                 stuckTicks,
                 maxDescentTicks);
+        if (act == TeardownReachPlanner.ExitAction.DESCEND && !safeLandingBelow) {
+          act = chosen == null ? TeardownReachPlanner.ExitAction.BLOCKED
+              : TeardownReachPlanner.ExitAction.STEP_OUT;
+        }
         switch (act) {
           case SAFE -> {
+            reset();
             PlayerControls.release();
             return ExitState.SAFE;
           }
@@ -177,6 +220,7 @@ public final class ScaffoldJob extends Actions.Job {
             return ExitState.MOVING;
           }
           case BLOCKED -> {
+            reset();
             PlayerControls.release();
             return ExitState.BLOCKED;
           }
@@ -188,10 +232,12 @@ public final class ScaffoldJob extends Actions.Job {
       }
       stepOutTicks++;
       if (!p.onClimbable() && !belowScaffolding && !inScaffolding) {
+        reset();
         PlayerControls.release();
         return p.onGround() ? ExitState.SAFE : ExitState.BLOCKED;
       }
-      if (stepOutTicks > 25) {
+      if (stepOutTicks > 25 || !safeStepOut(mc, stepOutCell)) {
+        reset();
         PlayerControls.release();
         return ExitState.BLOCKED;
       }
@@ -207,21 +253,26 @@ public final class ScaffoldJob extends Actions.Job {
     private static BlockPos findSafeStepOut(Minecraft mc, BlockPos base) {
       for (Direction d : Direction.Plane.HORIZONTAL) {
         BlockPos c = base.relative(d);
-        if (!mc.level.hasChunkAt(c) || !mc.level.hasChunkAt(c.below())) continue;
-        BlockState st = mc.level.getBlockState(c);
-        BlockState above = mc.level.getBlockState(c.above());
-        BlockState below = mc.level.getBlockState(c.below());
-        if (!(st.getBlock() instanceof ScaffoldingBlock)
-            && !(below.getBlock() instanceof ScaffoldingBlock)
-            && st.getFluidState().isEmpty()
-            && above.getFluidState().isEmpty()
-            && st.getCollisionShape(mc.level, c).isEmpty()
-            && above.getCollisionShape(mc.level, c.above()).isEmpty()
-            && !below.getCollisionShape(mc.level, c.below()).isEmpty()) {
-          return c.immutable();
-        }
+        if (safeStepOut(mc, c)) return c.immutable();
       }
       return null;
+    }
+
+    private static boolean safeStepOut(Minecraft mc, BlockPos pos) {
+      if (!mc.level.hasChunkAt(pos) || !mc.level.hasChunkAt(pos.above())
+          || !mc.level.hasChunkAt(pos.below())) return false;
+      var floor = mc.level.getBlockState(pos.below());
+      var feet = mc.level.getBlockState(pos);
+      var head = mc.level.getBlockState(pos.above());
+      return !(feet.getBlock() instanceof ScaffoldingBlock)
+          && !(floor.getBlock() instanceof ScaffoldingBlock)
+          && floor.getFluidState().isEmpty()
+          && feet.getFluidState().isEmpty()
+          && head.getFluidState().isEmpty()
+          && feet.getCollisionShape(mc.level, pos).isEmpty()
+          && head.getCollisionShape(mc.level, pos.above()).isEmpty()
+          && floor.isFaceSturdy(mc.level, pos.below(), Direction.UP)
+          && Navigator.stand(pos);
     }
   }
 
@@ -261,6 +312,7 @@ public final class ScaffoldJob extends Actions.Job {
     super(done);
     TaskReadiness.requireWorld(false);
     this.action = Agent.str(a, "action", "status").strip().toLowerCase(Locale.ROOT);
+    this.initiallyAsk = !Store.config.fullGameControl && "ASK".equals(Store.config.permission);
     String explicitItem = Agent.str(a, "item", "");
     this.teardownLimit = Math.max(0, Agent.number(a, "limit", 0));
 
@@ -387,6 +439,12 @@ public final class ScaffoldJob extends Actions.Job {
   @Override
   void tick() {
     if (finishedNormally) return;
+    boolean teardown = "teardown".equals(action);
+    if (!BlueprintBuildJob.runtimeWriteAllowed(initiallyAsk, !teardown, teardown)) {
+      finishSafely("部分完成：[PERMISSION_REQUIRED] 临设操作授权或控制权已失效，已停止。"
+          + statusJson());
+      return;
+    }
     if ((LocalDialogue.editing || !Companion.inputFocusPermitted()) && pillarPhase != 3) {
       finishSafely("[INPUT_BLOCKED] Input not authorized");
       return;
@@ -436,7 +494,7 @@ public final class ScaffoldJob extends Actions.Job {
         skipped++;
         continue;
       }
-      if (!cur.canBeReplaced() && !cur.isAir()) {
+      if (!cur.isAir()) {
         skipped++;
         continue;
       }
@@ -445,16 +503,22 @@ public final class ScaffoldJob extends Actions.Job {
               blockId,
               pos,
               reply -> {
+                boolean dispatched = activePlace != null && activePlace.wasDispatched();
                 activePlace = null;
                 if (finishedNormally || Actions.job != this) return;
-                if (!Rules.actionFailed(reply)) {
+                if (dispatched && !Rules.actionFailed(reply) && recordScaffold(cell, blockId)) {
                   completed++;
-                  recordScaffold(cell, blockId);
                 } else {
                   failed++;
+                  if (dispatched) {
+                    finishSafely("部分完成：[SCAFFOLD_PLACE_UNCONFIRMED] 临设放置未对账，已停止继续搭架。"
+                        + statusJson());
+                  }
                 }
               });
       job.managed = true;
+      job.beforeDispatch(() -> mc.level != null && mc.level.hasChunkAt(pos)
+          && mc.level.getBlockState(pos).isAir());
       activePlace = job;
       return;
     }
@@ -514,7 +578,7 @@ public final class ScaffoldJob extends Actions.Job {
         return;
       }
       BlockState atFeet = mc.level.getBlockState(feet);
-      if (!atFeet.canBeReplaced() && !atFeet.isAir()) {
+      if (!atFeet.isAir()) {
         finishSafely("部分完成：[TARGET_OCCUPIED] 脚下位置被占用，已垫高 " + pillarDone + " 格");
         return;
       }
@@ -567,8 +631,15 @@ public final class ScaffoldJob extends Actions.Job {
         return;
       }
       if (p.getY() >= pillarNextPos.getY() + 1.02) {
+        if (!mc.level.hasChunkAt(pillarNextPos)
+            || !mc.level.getBlockState(pillarNextPos).equals(pillarBeforeState)
+            || !Actions.match(p.getMainHandItem(), blockId)) {
+          finishSafely("部分完成：[PLACE_CHANGED] 垫脚格或手持物发生变化，停止垫高。");
+          return;
+        }
         var hit = Reach.top(pillarNextPos.below());
         if (hit == null) return;
+        PlayerEvidence.forget(pillarNextPos);
         mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
         p.swing(InteractionHand.MAIN_HAND);
         PlayerControls.motionState(false, false, false, false);
@@ -613,6 +684,14 @@ public final class ScaffoldJob extends Actions.Job {
       descentRequiredBeforeMine = false;
     }
     if (activeMine != null) {
+      if (activeMinePos == null || !mc.level.hasChunkAt(activeMinePos)
+          || mc.player.blockPosition().below().equals(activeMinePos)
+          || (!mc.level.getBlockState(activeMinePos).isAir()
+              && !matchesScaffold(activeMineEvidence, mc.level.getBlockState(activeMinePos)))) {
+        finishSafely("部分完成：[SCAFFOLD_OWNERSHIP_UNCONFIRMED] 拆除前临设或站位已变化。"
+            + statusJson());
+        return;
+      }
       activeMine.tick();
       Actions.status = "LIFO 安全拆架中 · 剩余 " + Store.scaffoldLedger().size() + " 格";
       return;
@@ -676,13 +755,22 @@ public final class ScaffoldJob extends Actions.Job {
         return;
       }
       BlockState cur = mc.level.getBlockState(pos);
-      String curId = BuiltInRegistries.BLOCK.getKey(cur.getBlock()).toString();
-      if (cur.isAir() || !curId.equals(expectedBlock)) {
+      if (cur.isAir()) {
         ledger.remove(i);
+        String dim = mc.level.dimension().location().toString();
+        if (Store.data != null) {
+          TemporaryFacilityRecord.markReclaimed(
+              Store.data.temporaryFacilities, dim, pos.getX(), pos.getY(), pos.getZ(), java.time.Instant.now());
+        }
         Store.saveSoon();
         skipped++;
         solidStepOffTried = false;
         continue;
+      }
+      if (!matchesScaffold(top, cur)) {
+        finishSafely("部分完成：[SCAFFOLD_OWNERSHIP_UNCONFIRMED] 临设缺少放置证据或已被改变，停止拆除。"
+            + statusJson());
+        return;
       }
       if (TeardownReachPlanner.needsSolidStepOff(
           mc.player.blockPosition().getX(),
@@ -742,6 +830,7 @@ public final class ScaffoldJob extends Actions.Job {
         return;
       }
       try {
+        Set<UUID> beforeDrops = DropScope.nearby(mc, pos, expectedBlock);
         MiningJob mine =
             new MiningJob(
                     expectedBlock,
@@ -753,10 +842,11 @@ public final class ScaffoldJob extends Actions.Job {
                     reply -> {
                       activeMine = null;
                       if (finishedNormally || Actions.job != this) return;
-                      if (!Rules.actionFailed(reply)) {
+                      if (!Rules.actionFailed(reply) && mc.level.hasChunkAt(pos)
+                          && mc.level.getBlockState(pos).isAir()) {
                         removeLedgerPos(pos.getX(), pos.getY(), pos.getZ());
                         completed++;
-                        removedBlockIds.add(expectedBlock);
+                        removedDrops.observe(mc, pos, expectedBlock, beforeDrops);
                         solidStepOffTried = false;
                       } else {
                         failed++;
@@ -772,6 +862,8 @@ public final class ScaffoldJob extends Actions.Job {
                 .scaffoldTeardown(true);
         mine.managed = true;
         activeMine = mine;
+        activeMinePos = pos;
+        activeMineEvidence = top.deepCopy();
         return;
       } catch (IllegalArgumentException e) {
         failed++;
@@ -793,9 +885,9 @@ public final class ScaffoldJob extends Actions.Job {
     if (failed == 0
         && !dropCollectStarted
         && TeardownReachPlanner.shouldCollectTeardownDrops(
-            collectMode, completed, !removedBlockIds.isEmpty())) {
+            collectMode, completed, !removedDrops.items().isEmpty())) {
       dropCollectStarted = true;
-      pendingDropCollectIds.addAll(removedBlockIds);
+      pendingDropCollectIds.addAll(removedDrops.items());
     }
     if (dropCollectStarted && launchNextDropCollection(mc)) {
       return;
@@ -832,7 +924,7 @@ public final class ScaffoldJob extends Actions.Job {
           mc.level.getEntitiesOfClass(
               net.minecraft.world.entity.item.ItemEntity.class,
               area,
-              e -> e.isAlive() && Actions.match(e.getItem(), itemId));
+              e -> e.isAlive() && removedDrops.contains(itemId, e));
       if (drops.isEmpty()) continue;
       try {
         CollectionJob job =
@@ -841,10 +933,10 @@ public final class ScaffoldJob extends Actions.Job {
                     Integer.MAX_VALUE,
                     radius,
                     center,
-                    e -> true,
+                    e -> removedDrops.contains(itemId, e),
                     true,
                     reply -> {
-                      if (CollectionJob.lastReceipt != null) {
+                      if (CollectionJob.lastReceipt != null && CollectionJob.lastReceipt.inventoryVerified()) {
                         collectedDrops += Math.max(0, CollectionJob.lastReceipt.gained());
                       }
                       activeCollect = null;
@@ -873,6 +965,16 @@ public final class ScaffoldJob extends Actions.Job {
           && row.get("wy").getAsInt() == wy
           && row.get("wz").getAsInt() == wz) {
         ledger.remove(idx);
+        var lvl = Minecraft.getInstance().level;
+        if (lvl != null && Store.data != null) {
+          TemporaryFacilityRecord.markReclaimed(
+              Store.data.temporaryFacilities,
+              lvl.dimension().location().toString(),
+              wx,
+              wy,
+              wz,
+              java.time.Instant.now());
+        }
         Store.saveSoon();
         return;
       }
@@ -902,15 +1004,52 @@ public final class ScaffoldJob extends Actions.Job {
     return -1;
   }
 
-  private static void recordScaffold(BlueprintScaffoldPlanner.ScaffoldCell cell, String blockId) {
+  private static boolean matchesScaffold(JsonObject row, BlockState state) {
+    if (row == null || !row.has("block") || !row.has("placed_state")
+        || !row.get("placed_state").isJsonObject()) return false;
+    String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+    if (!id.equals(row.get("block").getAsString())) return false;
+    var expected = row.getAsJsonObject("placed_state").deepCopy();
+    var actual = Store.GSON.toJsonTree(BlueprintBuildJob.extractProperties(state)).getAsJsonObject();
+    if ("minecraft:scaffolding".equals(id)) {
+      expected.remove("distance");
+      expected.remove("bottom");
+      actual.remove("distance");
+      actual.remove("bottom");
+    }
+    return expected.equals(actual);
+  }
+
+  private static boolean recordScaffold(BlueprintScaffoldPlanner.ScaffoldCell cell, String blockId) {
+    var level = Minecraft.getInstance().level;
+    var pos = new BlockPos(cell.wx(), cell.wy(), cell.wz());
+    if (level == null || !level.hasChunkAt(pos)) return false;
+    var state = level.getBlockState(pos);
+    if (!blockId.equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())
+        || !state.equals(PlayerEvidence.block(pos))) return false;
     var row = new JsonObject();
     row.addProperty("wx", cell.wx());
     row.addProperty("wy", cell.wy());
     row.addProperty("wz", cell.wz());
     row.addProperty("block", blockId);
     row.addProperty("kind", cell.kind().name());
+    row.add("placed_state", Store.GSON.toJsonTree(BlueprintBuildJob.extractProperties(state)));
     Store.scaffoldLedger().add(row);
+    if (Store.data != null) {
+      TemporaryFacilityRecord.record(
+          Store.data.temporaryFacilities,
+          "scaffold",
+          level.dimension().location().toString(),
+          cell.wx(),
+          cell.wy(),
+          cell.wz(),
+          blockId,
+          cell.kind().name(),
+          true,
+          java.time.Instant.now());
+    }
     Store.saveSoon();
+    return true;
   }
 
   private void finishSafely(String msg) {

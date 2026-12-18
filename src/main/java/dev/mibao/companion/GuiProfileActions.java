@@ -46,7 +46,7 @@ public final class GuiProfileActions {
     return new WaitOutputJob(a, done);
   }
 
-  private static boolean dispatchNativeButtonClick(Screen screen, int gx, int gy, int button, boolean shift) {
+  static boolean dispatchNativeButtonClick(Screen screen, int gx, int gy, int button, boolean shift) {
     var modifiers = shift ? Set.of(GLFW.GLFW_KEY_LEFT_SHIFT) : Set.<Integer>of();
     boolean handled;
     try (var scope = VirtualInput.modifierScope(screen, modifiers)) {

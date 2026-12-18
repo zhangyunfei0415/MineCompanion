@@ -123,9 +123,34 @@ public final class AeTerminalBridge {
     return out;
   }
 
+  public static boolean supportsBulkShift() {
+    try {
+      Class<? extends Enum> type =
+          (Class<? extends Enum>) Class.forName("appeng.helpers.InventoryAction");
+      Enum.valueOf(type, "SHIFT_CLICK");
+      return available();
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  public static String networkIdentityHint() {
+    var mc = Minecraft.getInstance();
+    if (mc.player == null || mc.level == null) return "unknown";
+    var wireless = WirelessTerminalAdapter.currentBinding();
+    if (wireless != null && wireless.isWirelessMenu()) {
+      return wireless.valid() && !wireless.networkHint().isBlank()
+          ? wireless.networkHint()
+          : "unknown";
+    }
+    // Cross-dimension quantum-linked wired terminals do not expose a verified client grid UUID;
+    // return "unknown" so cross-dim conflict checks cannot mistake distinct coordinates for disjoint grids.
+    return "unknown";
+  }
+
   @SuppressWarnings({"unchecked", "rawtypes"})
   public static void interaction(long serial, String action) {
-    if (!Set.of("PICKUP_SINGLE", "AUTO_CRAFT").contains(action))
+    if (!Set.of("PICKUP_SINGLE", "SHIFT_CLICK", "AUTO_CRAFT").contains(action))
       throw new IllegalArgumentException("不允许该AE操作");
     try {
       var menu = Minecraft.getInstance().player.containerMenu;

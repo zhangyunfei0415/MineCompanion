@@ -143,4 +143,30 @@ class GameCommandPolicyTest {
             GameCommandPolicy.parse(
                 "setblock 0 64 0 minecraft:chest{Items:[]}", profile, 0, 64, 0));
   }
+
+  @Test
+  void subspaceBlockedAndCreativeScopedGrantsAllowNbtWithoutBroadSelectors() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> GameCommandPolicy.parse("tp @s 20481032 127 20481027", profile, 3345, 103, -2831));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> GameCommandPolicy.parse("fill 20481032 127 20481027 20481033 128 20481028 minecraft:stone", profile, 3345, 103, -2831));
+    profile.creativeBlockNbt = true;
+    profile.creativeItemComponents = true;
+    assertEquals(
+        "minecraft:chest",
+        GameCommandPolicy.parse("setblock 0 64 0 minecraft:chest{Custom:1}", profile, 0, 64, 0)
+            .expectedBlock());
+    assertTrue(
+        GameCommandPolicy.parse("give @s minecraft:stick{Custom:1b} 1", profile, 0, 64, 0)
+            .command()
+            .contains("{Custom:1b}"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> GameCommandPolicy.parse("give @a minecraft:stick{Custom:1b} 1", profile, 0, 64, 0));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> GameCommandPolicy.parse("summon minecraft:zombie 0 64 0 {NoAI:1b}", profile, 0, 64, 0));
+  }
 }

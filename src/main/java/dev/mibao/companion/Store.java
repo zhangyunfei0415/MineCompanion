@@ -13,8 +13,35 @@ import net.minecraft.core.BlockPos;
 public final class Store {
   public static final Gson GSON =
       new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
-  public static final Path ROOT =
-      Minecraft.getInstance().gameDirectory.toPath().resolve("config/logistics-companion");
+  private static boolean minecraftClassPresent() {
+    try {
+      Class.forName("net.minecraft.client.Minecraft", false, Store.class.getClassLoader());
+      return true;
+    } catch (ClassNotFoundException | LinkageError unavailable) {
+      return false;
+    }
+  }
+
+  /** Direct references stay visible to Forge reobfJar: SRG m_91087_ / f_91069_. */
+  private static Path forgeGameRoot() {
+    var mc = Minecraft.getInstance();
+    if (mc != null && mc.gameDirectory != null)
+      return mc.gameDirectory.toPath().resolve("config/logistics-companion");
+    return Path.of("config/logistics-companion");
+  }
+
+  private static Path initialRoot() {
+    if (minecraftClassPresent()) {
+      try {
+        return forgeGameRoot();
+      } catch (LinkageError unavailable) {
+        // Headless Forge unit tests do not carry Minecraft; mirror the null-client fallback.
+      }
+    }
+    return Path.of("config/logistics-companion");
+  }
+
+  public static final Path ROOT = initialRoot();
   public static Config config = new Config();
   private static JsonObject lastSavedConfig;
   public static Data data = new Data();
@@ -80,6 +107,11 @@ public final class Store {
     public boolean protectCriticalCommandBlocks = true;
     public boolean apiStreaming = true, processDetailed = false;
     public boolean craftGestures = true;
+    public boolean multiBatchCrafting = true;
+    public boolean aeBulkFetch = true;
+    public boolean wirelessTerminalAdapt = true;
+    public boolean workstationFastConfirm = true;
+    public boolean legacyQedFallback = false;
     public String controlMode = "AI", cooperativeResume = "AUTO";
     public String name = "小勤",
         owner = "",
@@ -87,7 +119,7 @@ public final class Store {
         model = "deepseek-flash",
         apiKey = "";
     public String goal = "优先熟悉基地、记住仓库位置，学习可行的后勤补给工作。不要主动去危险地点。";
-    public String permission = "ASK", theme = "霓虹", trusted = "";
+    public String permission = "ASK", approvalPreset = "", theme = "霓虹", trusted = "";
     public String teamReport = "BRIEF";
     public boolean playerAutonomy = false, nearbySupplyPickup = false;
     public boolean compactToolMenu = true;
@@ -203,6 +235,9 @@ public final class Store {
     public Map<String, RollbackJournal.Log> rollbackJournals = new LinkedHashMap<>();
     public Map<String, JsonObject> blueprintCheckpoints = new LinkedHashMap<>();
     public Map<String, JsonArray> scaffoldLedgers = new LinkedHashMap<>();
+    public Map<String, JsonObject> materialPrepTasks = new LinkedHashMap<>();
+    public Map<String, JsonObject> machineSkills = new LinkedHashMap<>();
+    public List<JsonObject> temporaryFacilities = new ArrayList<>();
   }
 
   public static class Place {
@@ -695,6 +730,17 @@ public final class Store {
     d.scaffoldLedgers.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
     while (d.scaffoldLedgers.size() > 24)
       d.scaffoldLedgers.remove(d.scaffoldLedgers.keySet().iterator().next());
+    if (d.materialPrepTasks == null) d.materialPrepTasks = new LinkedHashMap<>();
+    d.materialPrepTasks.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+    // Only safely terminated history may be reclaimed. Paused, in-flight and unresolved
+    // production tasks stay readable and resumable even when more than 32 records exist.
+    ProductionCheckpoint.pruneHistorical(d.materialPrepTasks, ProductionCheckpoint.MAX_TASKS);
+    normalizeCheckpoints(d);
+  }
+
+  static void normalizeCheckpoints(Data d) {
+    if (d.checkpoints == null) d.checkpoints = new LinkedHashMap<>();
+    RecoveryReview.normalizeCheckpoints(d.checkpoints);
   }
 
   public static String worldDimKey() {

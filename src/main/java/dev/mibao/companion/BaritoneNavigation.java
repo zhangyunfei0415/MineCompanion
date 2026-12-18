@@ -1,6 +1,7 @@
 package dev.mibao.companion;
 
 import com.google.gson.JsonObject;
+import net.minecraft.client.Minecraft;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -58,6 +59,9 @@ public final class BaritoneNavigation {
   private final Map<Object, Object> previous = new LinkedHashMap<>();
   private Object instance;
   private boolean mining, cancelled;
+  private boolean startedAirborne;
+  private double startY;
+  private int airborneTicks;
   private static java.util.List<Object> protectedBlocks;
 
   private static Api api() throws ReflectiveOperationException {
@@ -113,6 +117,7 @@ public final class BaritoneNavigation {
       Object goal = a.newGoalNear.newInstance(target, 1);
       Object process = a.getCustomGoalProcess.invoke(instance);
       owner = this;
+      recordAerialBaseline();
       a.setGoalAndPath.invoke(process, goal);
       diagnostic = "running";
       return true;
@@ -147,6 +152,7 @@ public final class BaritoneNavigation {
               .map(b -> net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString())
               .toArray(String[]::new);
       mining = true;
+      recordAerialBaseline();
       a.mineByName.invoke(process, 0, ids);
       diagnostic = "mining";
       return true;
@@ -233,6 +239,71 @@ public final class BaritoneNavigation {
       diagnostic = "protect: " + e.getClass().getSimpleName();
       return false;
     }
+  }
+
+  private void recordAerialBaseline() {
+    var player = Minecraft.getInstance().player;
+    if (player == null) return;
+    startedAirborne =
+        player.getAbilities().flying || player.isFallFlying() || !player.onGround();
+    startY = player.getY();
+    airborneTicks = 0;
+  }
+
+  private static volatile boolean aerialAbortPending;
+  private static volatile String aerialAbortReason = "";
+
+  static void clearAerialAbort() {
+    aerialAbortPending = false;
+    aerialAbortReason = "";
+  }
+
+  static boolean isAerialAbortActive() {
+    return aerialAbortPending;
+  }
+
+  static String consumeAerialAbort() {
+    if (!aerialAbortPending) return "";
+    String reason = aerialAbortReason;
+    aerialAbortPending = false;
+    aerialAbortReason = "";
+    return reason;
+  }
+
+  /**
+   * A ground-mode path that unexpectedly enters flight or sustained ascent must yield. The guard
+   * releases this mod's path and virtual inputs only; it never changes flight state or equipment.
+   */
+  public static void guardAerial() {
+    BaritoneNavigation active = owner;
+    if (active == null) return;
+    var mc = Minecraft.getInstance();
+    var player = mc.player;
+    if (player == null) return;
+    if (player.onGround()) active.airborneTicks = 0;
+    else if (!active.startedAirborne) active.airborneTicks++;
+    var decision =
+        FlightProtectionPolicy.evaluate(
+            new FlightProtectionPolicy.Observation(
+                player.getAbilities().flying,
+                player.isFallFlying(),
+                player.onGround(),
+                active.startedAirborne,
+                true,
+                player.getY() - active.startY,
+                active.airborneTicks,
+                player.isInWater() || player.isInLava() || player.onClimbable()));
+    if (!decision.releaseOwnInputs()) return;
+    aerialAbortPending = true;
+    aerialAbortReason =
+        "[AERIAL_GUARD] 地面导航期间意外升空或触发飞行防护（"
+            + decision.reason()
+            + "），已强制中止导航并禁止切飞";
+    active.cancelled = true;
+    active.stop();
+    PlayerControls.release();
+    VirtualInput.clear();
+    diagnostic = "aerial_guard:" + decision.reason();
   }
 
   /** Cancels this mod's active Baritone path/mine process; the owning navigator re-plans on resume. */

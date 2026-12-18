@@ -18,6 +18,9 @@ def sourcesFor = { File root, List<String> names ->
 // sharedCoreTest compiles a reviewed dependency closure using only Java, Gson and JUnit.
 
 def legacyCore = '''
+    BlueprintOperations BlueprintPrepareArgs BlueprintCaptureArgs BlueprintCaptureFiles BlueprintFinishPolicy
+    GuiDistributeArgs BlueprintSmeltBudget AeOrderGuard RecoveryReview CrosshairContext BlueprintDesignHelper
+    MaterialSupplyPlanner MaterialTransferProof MaterialPrepArgs MaterialPrepPlan TransferAttribution CraftBatchPolicy GridFillPlanner InventoryCapacityPlanner RecipeDagPlanner ProductionCheckpoint OperationLedger FlightProtectionPolicy BrewRecipePlan PrepTaskSummary PrepTelemetry BottleFillPolicy ApprovalPresetPolicy KnowledgeScopePolicy ApprovalBindingPolicy QedStationContract
     ActionOutcome ActionResult AdapterDescriptor AdapterHint AePatternProof AeTransferProof ApiWire
     ArrivalGate ArrivalReceipt AutoActionVerdict AvatarState BlockUseProof BlueprintFormat
     BlueprintPlanner BlueprintScaffoldPlanner BowAim BreakPolicy BuildInfo BundleAdaptation
@@ -50,9 +53,10 @@ def legacyCore = '''
     WhitelistPolicy WorkPlan WorkSlotPolicy WorldMemory WorldScope
 '''.tokenize()
 def legacySpecs = '''
+    CaptureAndDistributionTest MaterialSupplyPlannerTest MaterialPreparationSafetyTest
     ActionBatchAndIntentRouteTest ActionResultTest AdapterHintTest AePatternProofTest
     AeTransferProofTest ApiWireTest ArrivalReceiptTest AutoActionVerdictTest AvatarAssetTest
-    BasePickupAndAutonomyTest BlueprintFormatTest BlueprintPlannerTest BlueprintScaffoldPlannerTest
+    BasePickupAndAutonomyTest BlueprintFormatTest BlueprintPlannerTest BlueprintScaffoldPlannerTest BlueprintOperationsTest
     BowAimTest ClimbRulesTest CommandTemplateTest ControlPolicyTest ConversationBookTest
     CooperativeBatchTest DeltaProofTest DeskIntegrationTest DimensionLeaseTest DismantleCatalogTest
     EntityUseProofTest EnvironmentWatchPolicyTest ExplorationGraphTest ExplorationRouteTest
@@ -81,6 +85,7 @@ def legacySpecs = '''
     UiProfileTest UiSignatureTest UniversalContractsTest UsageStatsTest VersionRangeTest ViewRejectTest
     VirtualInputTest VisionPolicyTest WaveP1ExecutionGuardTest WhitelistPolicyTest WorkPlanTest
     WorkSessionPolicyTest WorkSlotPolicyTest WorldMemoryTest WorldScopeTest
+    CrosshairAndDesignHelperTest SettingsCatalogTest Rc4TaskCheckpointTest Rc4RecoveryAutomationTest Rc4FlightProtectionTest Rc4BrewRecipePlanTest Rc4PreCraftCapacityTest Rc4TelemetryWindowTest Rc4StatusSummaryTest Rc4BottleFillPolicyTest Rc4RecipeGenerationTest Rc4KnowledgeScopeTest Rc4ApprovalBindingTest Rc4QedStationContractTest
 '''.tokenize()
 
 def coreSuite = sourceSets.create('sharedCoreTest') {
