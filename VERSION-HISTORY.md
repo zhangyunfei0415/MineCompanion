@@ -12,9 +12,9 @@
   - Forge 1.20.1：`test --rerun` `211` 套件 / `1,160` 项通过；`test-harness-lease-client.py` `28/28`、`test-harness-wake-bridge.py` `5/5`；`Store.class` `javap` 确认 SRG 重映射 `Minecraft.m_91087_` / `f_91069_`；通用核心 5 类 `0` 硬编码。
   - NeoForge 1.21.1：`:test --rerun` `54` 套件 / `304` 项通过（含 `DeepSeekCacheTest` 10/10，228 工具未破 36KB 上限）、`:sharedCoreTest --rerun` `164` 套件 / `884` 项通过；Python Harness `9/9` + `28/28` + `5/5`；通用核心 5 类 `0` 硬编码。
 - 协作分工（`0.9.3rc1 → 0.9.3rc4`）：
-  - **项目维护者**：确定 `0.9.3` 双平台维持 Baritone、把复杂策略下沉至 Mod 本地执行器而非设置页的核心方向，并提供 NIFUaero、云梭 02 与樱花大规模备料等整合包实机反馈。
+  - **项目维护者**：确定 `0.9.3` 双平台维持 Baritone、把复杂策略下沉至 Mod 本地执行器而非设置页的核心方向，并提供多轮实际测验反馈与发版把关。
   - **GPT-6.2 / 6.3 Astra & Codex**：编写 `0.9.3rc2` / `rc3` / `rc4` 规划与复审任务书；解决 Windows JDK Unix Domain Socket 回环故障并完成 `rc3` NeoForge 编译/手势/容器/DeepSeek 缓存修复；主导 `0.9.3rc4-02` 第二轮双平台攻坚与构建。
-  - **Gemini（Hydrogen / Neon）**：Hydrogen 完成樱花大规模备料基准复盘推动生产策略内化；Neon 主导 `rc2`/`rc3` 施工，完成 `rc4` 深度复审（15 P0 / 14 P1 / 8 P2 / 5 测试缺口），实现 NeoForge `0.9.3rc4-03` 全部 P0/P1 修复与五层零硬编码通用机器执行器（QED 迁移、异构 `acme:alloy_kiln` 泛化及跨模型技能复用），编写 Forge 迁移指南并复审检出 DeepSeek 移植中的 SRG 反射 P0 与 2 项 P1，完成双平台 GitHub 发布集成。
+  - **Gemini（Hydrogen / Neon）**：Hydrogen 完成实际测验下的大规模备料基准复盘推动生产策略内化；Neon 主导 `rc2`/`rc3` 施工，完成 `rc4` 深度复审（15 P0 / 14 P1 / 8 P2 / 5 测试缺口），实现 NeoForge `0.9.3rc4-03` 全部 P0/P1 修复与五层零硬编码通用机器执行器（QED 迁移、异构 `acme:alloy_kiln` 泛化及跨模型技能复用），编写 Forge 迁移指南并复审检出 DeepSeek 移植中的 SRG 反射 P0 与 2 项 P1，完成双平台 GitHub 发布集成。
   - **DeepSeek（`deepseek-v4.1-flash`）**：完成 `0.9.3rc4-01` 第一轮双平台 W2–W7 施工与 Forge rc3 回移；按迁移指南完成 Forge `0.9.3rc4-03` 46 个源码增量移植并完成 `Store.initialRoot` SRG 字节码重映射、`JeiTransferJob` 与 QED 预览 3 项复审修复。
 - 详细改动与发布校验见 [0.9.3rc4 发布说明](docs/releases/RELEASE-0.9.3rc4.md) 与 [通用机器设计](docs/0.9.3rc4-GENERIC-MACHINE-DESIGN.md)。
 
@@ -357,7 +357,7 @@
 | P1-2 蓝图复刻：施工中控制、失败定位、状态核验与断点隔离 | Gemini | 改造 `Actions.Job.managed` 由 `BlueprintBuildJob` 托管子 `PlaceJob`（不再覆盖 `Actions.job`），新增 `pauseActive()`/`abortActive()`、`current_step` 实时进度、层末 1 次有界延迟重试、最多 16 条结构化 `failures` 坐标与原因码、独立 `unloaded` 计数与 `max_blocks` 分批施工；修改 `HarnessController` 对只读查询及 `blueprint_status(pause/abort)` 按子动作放行并保留建造互斥；升级 `BlueprintPlanner` 支撑优先拓扑与 `stateMatches`/`classifyBlock` 状态属性核验；扩展 `BlueprintLibrary` 输出 `file_name` 与 `blueprint_sha256` 并在 `resumeFromCheckpoint` 强制核对维度与哈希防篡改（`[BLUEPRINT_HASH_MISMATCH]`）。 |
 | P2 连挖护箱原因码、左下亮/暗按钮文字修复与样板扩充 | Gemini | 修正 `AutoActionJob` 遇方实体或不可破坏方块时改走 `失败：[PROTECTED_BLOCK_ENTITY]` / `[UNBREAKABLE_BLOCK]` 并更新 `ReasonCodes`；将 `WorkbenchScreen` 左下亮/暗切换按钮扩宽为 `28px` 并切为 `SEGMENT` 居中样式（同时强化 `DeskButton` 窄按钮居中留白）解决 9px 汉字被裁空白问题；新增带 `oak_stairs` 朝向/半砖/原木轴向/屋顶悬空的 `sample_porch_5x4x5.litematic` 样板蓝图并扩充 `FaceHitMathTest`、`InteractionReceiptTest`、`BlueprintPlannerTest`。 |
 
-离线全量构建及 **147 个测试套件 / 736 项测试全部通过**（0 失败 / 0 错误 / 0 跳过），Harness 租约测试 **28 项全部通过**；`coremods/companion_input.js` 未修改（SHA-256 `0D70D197D7179F380139A9310A652C9D62A8918A204AC359B11E33C7D0F29CD4`）。已备份 `0.8.8rc2` 至 `mods_backup\` 并部署 `logistics-companion-0.8.8rc3.jar` 至 `D:\123\.minecraft\versions\1.20.1-Forge_47.4.29\mods`，同时输出回交文档 `NEON-REPLY-0.8.8rc3-20261125.md` 待 Codex 复测。
+离线全量构建及 **147 个测试套件 / 736 项测试全部通过**（0 失败 / 0 错误 / 0 跳过），Harness 租约测试 **28 项全部通过**；`coremods/companion_input.js` 未修改（SHA-256 `0D70D197D7179F380139A9310A652C9D62A8918A204AC359B11E33C7D0F29CD4`）。已备份 `0.8.8rc2` 至 `mods_backup\` 并部署 `logistics-companion-0.8.8rc3.jar` 至本地 1.20.1 测试实例 mods 目录，同时输出回交文档 `NEON-REPLY-0.8.8rc3-20261125.md` 待 Codex 复测。
 
 ## 0.8.8rc2 · 2026-11-25
 
@@ -370,7 +370,7 @@
 | 「蓝图与建造」与「破坏回滚日志」独立视图落地 | Gemini | 新增 `WorkbenchBlueprintView`（在建进度与检查点暂停/继续/中止、`.nbt`/`.litematic` 蓝图发现与点选、BOM 对比随身背包与 `WorldMemory` 缺口、0/90/180/270 旋转与镜像、锚点自动填充、Dry Run 预览及一键开工）与 `WorkbenchRollbackView`（逆序变更账本与容器/方实体警告、`allow_substitute` 开关、单条及 1/5/10 条物理恢复、两步确认清空）。 |
 | 感知设置、5 类白名单可视化管理与检索目录补全 | Gemini | 在 `WorkbenchSettingsViews`（`设置 → 输入与感知`）新增「声音事件感知、0ms 避险与昼夜监视」卡片（3 项开关 + `EnvironmentWatch` 与 `SoundSense.recentJson()` 实时读数）及「模组兼容白名单」5 类（`left_tap` / `generator_blocks` / `sound_warn` / `sound_info` / `sound_ignore`）可视化增删恢复面板；在 `SettingsCatalog` 补充 `goal_board`、`sound_sense`、`environment_watch`、`policy_whitelist`、`blueprint_and_rollback` 检索词条，并扩充 `UiDesignSystemTest` 覆盖亮暗极性翻转与新检索词。 |
 
-离线全量构建及 **147 个测试套件 / 733 项测试全部通过**（0 失败 / 0 错误 / 0 跳过，含扩充后的 `UiDesignSystemTest`），Harness 租约测试 **28 项全部通过**；`coremods/companion_input.js` 未修改（SHA-256 `0D70D197D7179F380139A9310A652C9D62A8918A204AC359B11E33C7D0F29CD4`）。已部署至本地 1.20.1 测试实例 `D:\123\.minecraft\versions\1.20.1-Forge_47.4.29\mods\logistics-companion-0.8.8rc2.jar`（旧版 `0.8.8rc1` 已归档至 `mods_backup\`），待实机联调验收。
+离线全量构建及 **147 个测试套件 / 733 项测试全部通过**（0 失败 / 0 错误 / 0 跳过，含扩充后的 `UiDesignSystemTest`），Harness 租约测试 **28 项全部通过**；`coremods/companion_input.js` 未修改（SHA-256 `0D70D197D7179F380139A9310A652C9D62A8918A204AC359B11E33C7D0F29CD4`）。已部署至本地 1.20.1 测试实例 `logistics-companion-0.8.8rc2.jar`（旧版 `0.8.8rc1` 已归档至 `mods_backup\`），待实机联调验收。
 
 ## 0.8.8rc1 · 2026-11-25
 
