@@ -139,7 +139,7 @@ public final class LocalExecutor {
                 || Agent.restock != null
                 || Agent.session != null
                 || Agent.busy);
-    if (!defending) BaritoneNavigation.guardAerial();
+    if (!defending) NavigationEngine.guardAerial();
     if (!defending) Actions.tick();
     Perception.tick();
     if (!defending) Agent.tick();

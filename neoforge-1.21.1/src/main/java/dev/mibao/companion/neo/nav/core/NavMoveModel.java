@@ -21,6 +21,11 @@ public final class NavMoveModel {
   public static final double SWIM_DOWN_COST = 5.0;
   public static final double PARKOUR_SHORT_COST = SPRINT_COST * 2.0 + 2.5;
   public static final double PARKOUR_LONG_COST = SPRINT_COST * 3.0 + 4.0;
+  public static final double HAZARD_ADJACENT_PENALTY = 3.5;
+  public static final double CLIFF_EXPOSURE_PENALTY = 0.6;
+  public static final double PARKOUR_STEP_UP_EXTRA = 2.0;
+  public static final double PARKOUR_STEP_DOWN_EXTRA = 1.0;
+  public static final double PARKOUR_THREE_GAP_EXTRA = 4.5;
 
   public static final double FLY_TAKEOFF_COST = 4.0;
   public static final double FLY_HORIZ_COST = 2.2;
@@ -297,6 +302,15 @@ public final class NavMoveModel {
     MoveAction flatAction = ctx.canSprint() && !inWater ? MoveAction.SPRINT : MoveAction.WALK;
     double curTop = standableBelow ? surfaceHeight(snap, x, y - 1, z) : 1.0;
 
+    // Scaffolding allows descending straight through the block beneath the player via sneak.
+    if (ctx.allowClimb()
+        && y - 1 >= ctx.minY()
+        && snap.cellKind(x, y - 1, z) == CellKind.SCAFFOLDING
+        && isClimbableWithSupport(snap, x, y - 1, z)
+        && isFreeAirPassable(snap, x, y - 1, z, ctx)) {
+      sink.accept(NavPos.pack(x, y - 1, z), MoveAction.CLIMB_DOWN, CLIMB_DOWN_COST);
+    }
+
     // Cardinal moves: flat, door/gate, step-up/jump, descend/fall/water-fall, climb-down entry
     for (int d = 0; d < 4; d++) {
       int dx = CARDINAL_DX[d];
@@ -332,7 +346,10 @@ public final class NavMoveModel {
         boolean destIsWater = NavSnapshot.decodeKind(snap.encodedCell(nx, y, nz)).isWater();
         if (y - 1 >= ctx.minY() && isStandableFloor(snap, nx, y - 1, nz)
             && !(inWater && ctx.allowSwim() && destIsWater)) {
-          sink.accept(NavPos.pack(nx, y, nz), flatAction, baseHoriz);
+          sink.accept(
+              NavPos.pack(nx, y, nz),
+              flatAction,
+              baseHoriz + groundSafetyPenalty(snap, ctx, nx, y, nz));
         } else if (ctx.allowClimb()
             && y - 1 >= ctx.minY()
             && isClimbableWithSupport(snap, nx, y - 1, nz)) {
@@ -358,12 +375,12 @@ public final class NavMoveModel {
           sink.accept(
               NavPos.pack(nx, y + 1, nz),
               MoveAction.STEP_UP_WALK,
-              baseHoriz + STEP_UP_PENALTY);
+              baseHoriz + STEP_UP_PENALTY + groundSafetyPenalty(snap, ctx, nx, y + 1, nz));
         } else if (deltaY <= 1.25 && isFreeAirPassable(snap, x, y + 2, z, ctx)) {
           sink.accept(
               NavPos.pack(nx, y + 1, nz),
               MoveAction.JUMP_ASCEND,
-              JUMP_ASCEND_COST);
+              JUMP_ASCEND_COST + groundSafetyPenalty(snap, ctx, nx, y + 1, nz));
         }
       }
     }
@@ -403,7 +420,10 @@ public final class NavMoveModel {
             && isStandableFloor(snap, nx, y - 1, nz)
             && isFreeAirPassable(snap, nx, y, nz, ctx)
             && isFreeAirPassable(snap, nx, y + 1, nz, ctx)) {
-          sink.accept(NavPos.pack(nx, y, nz), MoveAction.DIAGONAL, baseHoriz * SQRT_2);
+          sink.accept(
+              NavPos.pack(nx, y, nz),
+              MoveAction.DIAGONAL,
+              baseHoriz * SQRT_2 + groundSafetyPenalty(snap, ctx, nx, y, nz));
         }
 
         // Diagonal ascend (+1 Y)
@@ -419,12 +439,14 @@ public final class NavMoveModel {
             sink.accept(
                 NavPos.pack(nx, y + 1, nz),
                 MoveAction.STEP_UP_WALK,
-                baseHoriz * SQRT_2 + STEP_UP_PENALTY);
+                baseHoriz * SQRT_2
+                    + STEP_UP_PENALTY
+                    + groundSafetyPenalty(snap, ctx, nx, y + 1, nz));
           } else if (deltaY <= 1.25 && isFreeAirPassable(snap, x, y + 2, z, ctx)) {
             sink.accept(
                 NavPos.pack(nx, y + 1, nz),
                 MoveAction.JUMP_ASCEND,
-                JUMP_ASCEND_COST + 1.5);
+                JUMP_ASCEND_COST + 1.5 + groundSafetyPenalty(snap, ctx, nx, y + 1, nz));
           }
         }
 
@@ -438,7 +460,9 @@ public final class NavMoveModel {
           sink.accept(
               NavPos.pack(nx, y - 1, nz),
               MoveAction.DESCEND,
-              baseHoriz * SQRT_2 + DESCEND_PENALTY);
+              baseHoriz * SQRT_2
+                  + DESCEND_PENALTY
+                  + groundSafetyPenalty(snap, ctx, nx, y - 1, nz));
         }
       }
     }
@@ -498,7 +522,10 @@ public final class NavMoveModel {
       if (isStandableFloor(snap, nx, supportY, nz)) {
         if (drop <= safeDryMax) {
           MoveAction action = drop == 1 ? MoveAction.DESCEND : MoveAction.FALL;
-          double cost = baseHoriz + (drop == 1 ? DESCEND_PENALTY : fallTicks(drop) + 1.0);
+          double cost =
+              baseHoriz
+                  + (drop == 1 ? DESCEND_PENALTY : fallTicks(drop) + 1.0)
+                  + groundSafetyPenalty(snap, ctx, nx, landY, nz);
           sink.accept(NavPos.pack(nx, landY, nz), action, cost);
         }
         break;
@@ -511,12 +538,19 @@ public final class NavMoveModel {
 
   private static void expandParkour(
       NavSnapshot snap, NavContext ctx, int x, int y, int z, MoveSink sink) {
+    int maxGap = (ctx.allowFullParkour() && ctx.canSprint()) ? 3 : 2;
     for (int d = 0; d < 4; d++) {
       int dx = CARDINAL_DX[d];
       int dz = CARDINAL_DZ[d];
 
-      for (int gap = 1; gap <= 2; gap++) {
+      for (int gap = 1; gap <= maxGap; gap++) {
         if (gap == 2 && !ctx.canSprint() && !ctx.allowFullParkour()) {
+          continue;
+        }
+        if (gap == 3
+            && (!ctx.allowFullParkour()
+                || !ctx.canSprint()
+                || !hasParkourRunup(snap, ctx, x, y, z, dx, dz))) {
           continue;
         }
         // Validate gap columns step-by-step first so a solid wall blocks before any border check beyond it
@@ -545,20 +579,118 @@ public final class NavMoveModel {
           continue;
         }
 
-        // Landing must be standable & clear for jump arc
-        if (y - 1 < ctx.minY()
-            || !isStandableFloor(snap, lx, y - 1, lz)
-            || !isFreeAirPassable(snap, lx, y, lz, ctx)
-            || !isFreeAirPassable(snap, lx, y + 1, lz, ctx)
-            || !isFreeAirPassable(snap, lx, y + 2, lz, ctx)) {
-          continue;
+        MoveAction action = gap == 1 ? MoveAction.PARKOUR_SHORT : MoveAction.PARKOUR_LONG;
+        double baseCost =
+            gap == 1
+                ? PARKOUR_SHORT_COST
+                : (gap == 2 ? PARKOUR_LONG_COST : PARKOUR_LONG_COST + PARKOUR_THREE_GAP_EXTRA);
+
+        // Flat landing (ly = y)
+        if (y - 1 >= ctx.minY()
+            && isStandableFloor(snap, lx, y - 1, lz)
+            && isFreeAirPassable(snap, lx, y, lz, ctx)
+            && isFreeAirPassable(snap, lx, y + 1, lz, ctx)
+            && isFreeAirPassable(snap, lx, y + 2, lz, ctx)) {
+          sink.accept(
+              NavPos.pack(lx, y, lz),
+              action,
+              baseCost + groundSafetyPenalty(snap, ctx, lx, y, lz));
         }
 
-        MoveAction action = gap == 1 ? MoveAction.PARKOUR_SHORT : MoveAction.PARKOUR_LONG;
-        double cost = gap == 1 ? PARKOUR_SHORT_COST : PARKOUR_LONG_COST;
-        sink.accept(NavPos.pack(lx, y, lz), action, cost);
+        // 1-block step-up parkour across a 1-block gap (ly = y + 1)
+        if (gap == 1
+            && y + 2 <= ctx.maxY()
+            && isStandableFloor(snap, lx, y, lz)
+            && isFreeAirPassable(snap, lx, y + 1, lz, ctx)
+            && isFreeAirPassable(snap, lx, y + 2, lz, ctx)) {
+          sink.accept(
+              NavPos.pack(lx, y + 1, lz),
+              MoveAction.PARKOUR_SHORT,
+              PARKOUR_SHORT_COST
+                  + PARKOUR_STEP_UP_EXTRA
+                  + groundSafetyPenalty(snap, ctx, lx, y + 1, lz));
+        }
+
+        // 1-block step-down parkour (ly = y - 1)
+        if (y - 2 >= ctx.minY()
+            && !isStandableFloor(snap, lx, y - 1, lz)
+            && isStandableFloor(snap, lx, y - 2, lz)
+            && isFreeAirPassable(snap, lx, y - 1, lz, ctx)
+            && isFreeAirPassable(snap, lx, y, lz, ctx)
+            && isFreeAirPassable(snap, lx, y + 1, lz, ctx)) {
+          sink.accept(
+              NavPos.pack(lx, y - 1, lz),
+              action,
+              baseCost
+                  + PARKOUR_STEP_DOWN_EXTRA
+                  + groundSafetyPenalty(snap, ctx, lx, y - 1, lz));
+        }
       }
     }
+  }
+
+  private static boolean hasParkourRunup(
+      NavSnapshot snap, NavContext ctx, int x, int y, int z, int dx, int dz) {
+    int rx = x - dx;
+    int rz = z - dz;
+    return snap.isWithinWorldBorder(rx, rz)
+        && snap.isPosLoaded(rx, rz)
+        && y - 1 >= ctx.minY()
+        && isStandableFloor(snap, rx, y - 1, rz)
+        && isFreeAirPassable(snap, rx, y, rz, ctx)
+        && isFreeAirPassable(snap, rx, y + 1, rz, ctx);
+  }
+
+  private static double groundSafetyPenalty(
+      NavSnapshot snap, NavContext ctx, int nx, int ny, int nz) {
+    boolean nearHazard = false;
+    boolean nearCliff = false;
+    int safeDryMax =
+        ctx.maxFallNoWater()
+            + (ctx.featherFallingLevel() > 0 ? Math.min(3, ctx.featherFallingLevel()) : 0);
+    for (int d = 0; d < 4; d++) {
+      int ax = nx + CARDINAL_DX[d];
+      int az = nz + CARDINAL_DZ[d];
+      if (!snap.isWithinWorldBorder(ax, az) || !snap.isPosLoaded(ax, az)) {
+        continue;
+      }
+      if (NavSnapshot.decodeKind(snap.encodedCell(ax, ny, az)).isHazardous()) {
+        nearHazard = true;
+      } else if (ny - 1 >= ctx.minY()
+          && NavSnapshot.decodeKind(snap.encodedCell(ax, ny - 1, az)).isHazardous()) {
+        nearHazard = true;
+      } else if (!nearCliff
+          && ny - 1 >= ctx.minY()
+          && !isStandableFloor(snap, ax, ny - 1, az)
+          && !NavSnapshot.decodeKind(snap.encodedCell(ax, ny - 1, az)).isWater()
+          && snap.cellKind(ax, ny, az) == CellKind.AIR_PASSABLE) {
+        boolean foundSafe = false;
+        int maxCheck = safeDryMax + 1;
+        for (int drop = 1; drop <= maxCheck; drop++) {
+          int cy = ny - 1 - drop;
+          if (cy < ctx.minY()) {
+            break;
+          }
+          CellKind k = NavSnapshot.decodeKind(snap.encodedCell(ax, cy, az));
+          if (k.isHazardous()) {
+            foundSafe = false;
+            break;
+          }
+          if (isStandableFloor(snap, ax, cy, az) || k.isWater()) {
+            foundSafe = drop <= safeDryMax;
+            break;
+          }
+        }
+        if (!foundSafe) {
+          nearCliff = true;
+        }
+      }
+      if (nearHazard && nearCliff) {
+        break;
+      }
+    }
+    return (nearHazard ? HAZARD_ADJACENT_PENALTY : 0.0)
+        + (nearCliff ? CLIFF_EXPOSURE_PENALTY : 0.0);
   }
 
   private static boolean checkLoadedAndBorder(

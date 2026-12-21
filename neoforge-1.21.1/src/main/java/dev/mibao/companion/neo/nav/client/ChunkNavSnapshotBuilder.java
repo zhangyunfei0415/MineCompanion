@@ -1,5 +1,6 @@
 package dev.mibao.companion.neo.nav.client;
 
+import dev.mibao.companion.MovementPolicy;
 import dev.mibao.companion.NeoItemCompat;
 import dev.mibao.companion.Store;
 import dev.mibao.companion.neo.nav.core.ArrayNavSnapshot;
@@ -60,9 +61,23 @@ import net.neoforged.neoforge.common.NeoForgeMod;
 public final class ChunkNavSnapshotBuilder {
   public static final int DEFAULT_CHUNK_RADIUS = 4;
   public static final int MAX_CHUNK_RADIUS = 6;
+  public static final int DEFAULT_Y_DOWN_MARGIN = 48;
+  public static final int DEFAULT_Y_UP_MARGIN = 64;
   private static final int MAX_STANDABLE_Q = 34;
 
   private ChunkNavSnapshotBuilder() {}
+
+  public static int[] computeVerticalWindow(
+      int startY, int goalY, int minBuildY, int maxBuildY, int downMargin, int upMargin) {
+    int rawMin = Math.max(minBuildY, Math.min(startY, goalY) - Math.max(0, downMargin));
+    int rawMax = Math.min(maxBuildY, Math.max(startY, goalY) + Math.max(0, upMargin));
+    int winMinY = Math.max(minBuildY, rawMin & ~15);
+    int winMaxY = Math.min(maxBuildY, rawMax | 15);
+    if (winMaxY < winMinY) {
+      winMaxY = winMinY;
+    }
+    return new int[] {winMinY, winMaxY};
+  }
 
   public static ArrayNavSnapshot capture(ClientLevel level, BlockPos start, BlockPos goal) {
     return capture(level, start, goal, DEFAULT_CHUNK_RADIUS);
@@ -76,7 +91,17 @@ public final class ChunkNavSnapshotBuilder {
 
     int minBuildY = level.getMinBuildHeight();
     int maxBuildY = level.getMaxBuildHeight() - 1;
-    ArrayNavSnapshot.Builder builder = ArrayNavSnapshot.builder(minBuildY, maxBuildY);
+    int[] yWin =
+        computeVerticalWindow(
+            start.getY(),
+            goal.getY(),
+            minBuildY,
+            maxBuildY,
+            DEFAULT_Y_DOWN_MARGIN,
+            DEFAULT_Y_UP_MARGIN);
+    int winMinY = yWin[0];
+    int winMaxY = yWin[1];
+    ArrayNavSnapshot.Builder builder = ArrayNavSnapshot.builder(winMinY, winMaxY);
 
     WorldBorder border = level.getWorldBorder();
     int bMinX = clampCoord((int) Math.ceil(border.getMinX()), NavPos.MIN_X, NavPos.MAX_X);
@@ -121,11 +146,11 @@ public final class ChunkNavSnapshotBuilder {
             continue;
           }
           int secY = level.getSectionYFromSectionIndex(secIdx) << 4;
-          if (secY + 15 < minBuildY || secY > maxBuildY) {
+          if (secY + 15 < winMinY || secY > winMaxY) {
             continue;
           }
-          int y0 = Math.max(0, minBuildY - secY);
-          int y1 = Math.min(15, maxBuildY - secY);
+          int y0 = Math.max(0, winMinY - secY);
+          int y1 = Math.min(15, winMaxY - secY);
           for (int ly = y0; ly <= y1; ly++) {
             int wy = secY + ly;
             for (int lz = 0; lz < 16; lz++) {
@@ -164,7 +189,7 @@ public final class ChunkNavSnapshotBuilder {
     }
 
     FluidState fluid = state.getFluidState();
-    if (fluid.is(FluidTags.LAVA)) {
+    if (fluid.is(FluidTags.LAVA) || isHotModdedFluid(fluid)) {
       return NavSnapshot.encodeCell(
           CellKind.LAVA, NavSnapshot.SURFACE_NONE, NavSnapshot.BIT_UNSAFE_BELOW);
     }
@@ -231,12 +256,20 @@ public final class ChunkNavSnapshotBuilder {
             || state.is(Blocks.LEVER)
             || state.is(BlockTags.PRESSURE_PLATES);
 
+    if (fluid.isEmpty() && !ironTrigger && state.isCollisionShapeFullBlock(level, pos)) {
+      return NavSnapshot.encodeCell(CellKind.SOLID_FULL, 32, NavSnapshot.BIT_STANDABLE);
+    }
+
     VoxelShape shape = state.getCollisionShape(level, pos);
     if (shape.isEmpty()) {
       if (fluid.is(FluidTags.WATER)) {
         CellKind waterKind = fluid.isSource() ? CellKind.WATER_STILL : CellKind.WATER_FLOWING;
         return NavSnapshot.encodeCell(
             waterKind, NavSnapshot.SURFACE_NONE, NavSnapshot.BIT_HEAD_CLEAR);
+      }
+      if (!fluid.isEmpty()) {
+        return NavSnapshot.encodeCell(
+            CellKind.WATER_FLOWING, NavSnapshot.SURFACE_NONE, NavSnapshot.BIT_HEAD_CLEAR);
       }
       return NavSnapshot.encodeCell(
           CellKind.AIR_PASSABLE,
@@ -289,10 +322,15 @@ public final class ChunkNavSnapshotBuilder {
     int depthStrider = bootsEnchantLevel(player, Enchantments.DEPTH_STRIDER);
     int featherFalling = bootsEnchantLevel(player, Enchantments.FEATHER_FALLING);
 
+    boolean allowParkour = true;
+    boolean allowFullParkour = false;
     boolean allowDoorInteract = true;
     boolean allowClimb = true;
     boolean allowSwim = true;
     if (mc.gameDirectory != null && Store.config != null) {
+      String pkMode = MovementPolicy.normalizeParkourMode(Store.config.parkourMode);
+      allowParkour = !"OFF".equals(pkMode);
+      allowFullParkour = "FULL".equals(pkMode);
       allowDoorInteract = Store.config.autoOpenDoors;
       allowClimb = Store.config.allowClimb;
       allowSwim = Store.config.wadeWater;
@@ -305,8 +343,8 @@ public final class ChunkNavSnapshotBuilder {
         stepHeight,
         canFly,
         canSprint,
-        true,
-        false,
+        allowParkour,
+        allowFullParkour,
         allowDoorInteract,
         allowClimb,
         allowSwim,
@@ -350,7 +388,8 @@ public final class ChunkNavSnapshotBuilder {
     int minY = Math.max(level.getMinBuildHeight() + 1, target.getY() - 3);
     int maxY = Math.min(level.getMaxBuildHeight() - 2, target.getY() + 3);
     double eyeHeight = player.getEyeHeight();
-    List<NavGoal.InteractStand.StandCandidate> candidates = new ArrayList<>();
+    List<NavGoal.InteractStand.StandCandidate> safeCandidates = new ArrayList<>();
+    List<NavGoal.InteractStand.StandCandidate> hazardAdjCandidates = new ArrayList<>();
 
     for (int dx = -r; dx <= r; dx++) {
       for (int dz = -r; dz <= r; dz++) {
@@ -391,15 +430,24 @@ public final class ChunkNavSnapshotBuilder {
           }
           double eyeDist = eye.distanceTo(hit.getLocation());
           if (eyeDist <= effectiveReach) {
-            candidates.add(
+            var sc =
                 new NavGoal.InteractStand.StandCandidate(
-                    cand.getX(), cand.getY(), cand.getZ(), eyeDist));
+                    cand.getX(), cand.getY(), cand.getZ(), eyeDist);
+            if (isHazardAdjacent(level, cand)) {
+              hazardAdjCandidates.add(sc);
+            } else {
+              safeCandidates.add(sc);
+            }
           }
         }
       }
     }
 
+    List<NavGoal.InteractStand.StandCandidate> candidates =
+        safeCandidates.isEmpty() ? new ArrayList<>(hazardAdjCandidates) : new ArrayList<>(safeCandidates);
     if (allowHoverCandidates && candidates.isEmpty()) {
+      List<NavGoal.InteractStand.StandCandidate> hoverSafe = new ArrayList<>();
+      List<NavGoal.InteractStand.StandCandidate> hoverHazardAdj = new ArrayList<>();
       for (int dx = -r; dx <= r; dx++) {
         for (int dz = -r; dz <= r; dz++) {
           for (int y = minY; y <= maxY; y++) {
@@ -430,13 +478,19 @@ public final class ChunkNavSnapshotBuilder {
             }
             double eyeDist = eye.distanceTo(hit.getLocation());
             if (eyeDist <= effectiveReach) {
-              candidates.add(
+              var sc =
                   new NavGoal.InteractStand.StandCandidate(
-                      cand.getX(), cand.getY(), cand.getZ(), eyeDist));
+                      cand.getX(), cand.getY(), cand.getZ(), eyeDist);
+              if (isHazardAdjacent(level, cand)) {
+                hoverHazardAdj.add(sc);
+              } else {
+                hoverSafe.add(sc);
+              }
             }
           }
         }
       }
+      candidates = hoverSafe.isEmpty() ? hoverHazardAdj : hoverSafe;
     }
 
     candidates.sort(Comparator.comparingDouble(NavGoal.InteractStand.StandCandidate::eyeDistance));
@@ -476,6 +530,38 @@ public final class ChunkNavSnapshotBuilder {
         abilities.mayfly,
         player.mayFly(),
         creativeFlight);
+  }
+
+  private static boolean isHotModdedFluid(FluidState fluid) {
+    if (fluid == null || fluid.isEmpty() || fluid.is(FluidTags.WATER)) {
+      return false;
+    }
+    try {
+      return fluid.getFluidType().getTemperature() >= 500;
+    } catch (RuntimeException | LinkageError ignored) {
+      return false;
+    }
+  }
+
+  private static boolean isHazardAdjacent(ClientLevel level, BlockPos cand) {
+    for (Direction dir : Direction.Plane.HORIZONTAL) {
+      BlockPos side = cand.relative(dir);
+      if (level.hasChunkAt(side)) {
+        CellKind k = NavSnapshot.decodeKind(encodeBlock(level, side, level.getBlockState(side)));
+        if (k.isHazardous()) {
+          return true;
+        }
+      }
+      BlockPos sideBelow = side.below();
+      if (sideBelow.getY() >= level.getMinBuildHeight() && level.hasChunkAt(sideBelow)) {
+        CellKind kb =
+            NavSnapshot.decodeKind(encodeBlock(level, sideBelow, level.getBlockState(sideBelow)));
+        if (kb.isHazardous()) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static boolean isHazardBlock(BlockState state) {

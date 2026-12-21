@@ -260,7 +260,7 @@ public final class Navigator {
     var p = mc().player;
     var level = mc().level;
     if (p == null || level == null || !level.hasChunkAt(goal)) return false;
-    if (!ChunkNavSnapshotBuilder.hasFlightCapability(p) || BaritoneNavigation.isAerialAbortActive()) return false;
+    if (!ChunkNavSnapshotBuilder.hasFlightCapability(p) || NavigationEngine.isAerialAbortActive()) return false;
     NavGoal navGoal;
     if (use) {
       var ig =
@@ -546,7 +546,7 @@ public final class Navigator {
       error = "[INPUT_BLOCKED] Navigation suspended while input is unavailable";
       return false;
     }
-    BaritoneNavigation.clearAerialAbort();
+    NavigationEngine.clearAerialAbort();
     session = SESSIONS.incrementAndGet();
     goals = Set.of();
     search = null;
@@ -863,7 +863,7 @@ public final class Navigator {
   }
 
   public int tick() {
-    String aerialAbort = BaritoneNavigation.consumeAerialAbort();
+    String aerialAbort = NavigationEngine.consumeAerialAbort();
     if (!aerialAbort.isEmpty()) {
       return fail(aerialAbort);
     }
@@ -1090,8 +1090,19 @@ public final class Navigator {
       return 0;
     }
     if (baritone) {
-      if (BaritoneNavigation.isAerialAbortActive()) {
-        return fail(BaritoneNavigation.consumeAerialAbort());
+      if (NavigationEngine.isAerialAbortActive()) {
+        return fail(NavigationEngine.consumeAerialAbort());
+      }
+      if (external instanceof NeoNavController neo
+          && !neo.active()
+          && neo.phase() == NeoNavController.Phase.FAILED) {
+        if (!baritoneFallbackUsed
+            && mc().level.hasChunkAt(target)
+            && p.blockPosition().distSqr(target) <= 96 * 96) {
+          return fallbackToLocal(requestedTarget != null ? requestedTarget : target) ? 0 : -1;
+        }
+        recordStanceFailure(target, standingCell());
+        return fail("[NO_PATH] neonav 规划失败（" + neo.detail() + "）；请观察路径与目标");
       }
       if ((stuck > 100 || (ticks > 40 && !external.active()))
           && !baritoneFallbackUsed

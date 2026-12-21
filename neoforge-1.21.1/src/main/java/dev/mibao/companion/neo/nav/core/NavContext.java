@@ -150,4 +150,26 @@ public record NavContext(
         allowBreak,
         allowPlace);
   }
+
+  public NavContext withYBounds(int newMinY, int newMaxY) {
+    return new NavContext(
+        newMinY,
+        newMaxY,
+        stepHeight,
+        canFly,
+        canSprint,
+        allowParkour,
+        allowFullParkour,
+        allowDoorInteract,
+        allowClimb,
+        allowSwim,
+        allowDiagonalAscend,
+        allowDiagonalDescend,
+        maxFallNoWater,
+        maxFallWithWater,
+        depthStriderLevel,
+        featherFallingLevel,
+        allowBreak,
+        allowPlace);
+  }
 }

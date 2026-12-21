@@ -2,6 +2,16 @@
 
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
 
+## 0.9.3rc4 · 2026-12-21（NeoNavigator v2 与 26.1.2 / 26.2 增补）
+
+- 发布页与标签：[v0.9.3rc4](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)（GitHub Pre-release，仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为 `Latest`）；新增标签 `v0.9.3rc4-neoforge-1.21.1-neonav`（`neoforge-1.21.1`）、`v0.9.3rc4-neoforge-26.1.2-neonav`（`neoforge-26.1.2`）、`v0.9.3rc4-neoforge-26.2-neonav`（`neoforge-26.2`）。
+- 新增构建产物（均零 Baritone）：
+  - **NeoForge 1.21.1 · Java 21 · NeoNavigator v2**（`neoforge-1.21.1-0.9.3rc4-neonav-04`）：`logistics-companion-neoforge-1.21.1-neonav-0.9.3rc4.jar`（`14,408,218` 字节，SHA-256 `e2656133cb7e3fe5d4f321a1e2ed154f14efc85dd1d2177a6b3e69518e734a7a`）；源码包 `logistics-companion-neoforge-1.21.1-neonav-0.9.3rc4-sources.jar`（`11,952,947` 字节，SHA-256 `9e167f1719086fd48cf8e16096435ce1ad8244da89be52604b524130c7d15df2`）。
+  - **NeoForge 26.1.2 · Java 25 · ATM11 预备 · NeoNavigator v2**（`neoforge-26.1.2-0.9.3rc4-neonav-01`）：`logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4.jar`（`14,406,697` 字节，SHA-256 `713d07338d00be0dd42c2633db302436679df54f20aa09c0c0b4ac49f8140626`）；源码包 `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4-sources.jar`（`11,955,208` 字节，SHA-256 `1be5afb5ed9e9d0e0285ac12c0dac98a640d28734de7d13b015f67631bdabade`）。
+  - **NeoForge 26.2 · Java 25 · NeoNavigator v2**（`neoforge-26.2-0.9.3rc4-neonav-01`）：`logistics-companion-neoforge-26.2-neonav-0.9.3rc4.jar`（`14,411,459` 字节，SHA-256 `c624fc16b3fa9ed62d46a00734e4dbe4b302a8f74346e4ab6ae2bb11ec21221f`）；源码包 `logistics-companion-neoforge-26.2-neonav-0.9.3rc4-sources.jar`（`11,953,001` 字节，SHA-256 `cf04b3496093acc60bdf595b53ae6c429133214a8a2b634ccf6e7c77b69350f7`）。
+- 离线验证（`0` 失败 / `0` 错误 / `0` 跳过）：三个版本各自通过 `314/314` JUnit、`9/9` `test-harness-neoforge.py`、ZIP CRC 与零 Baritone 审计；`26.1.2` 与 `26.2` 均完成 7 个 Mixin / 21 个目标描述符字节码核验（实机客户端启动仍待验证）。
+- 详细改动见 [0.9.3rc4 发布说明](docs/releases/RELEASE-0.9.3rc4.md)。
+
 ## 0.9.3rc4 · 2026-12-18
 
 - 发布页与标签：[v0.9.3rc4](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)（GitHub Pre-release，仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为公开 `Latest`）；对应标签 `v0.9.3rc4`（`main` Forge 1.20.1）与 `v0.9.3rc4-neoforge`（`neoforge-1.21.1` NeoForge 1.21.1）。本版仅构建与发布双平台 Baritone 后端，暂不开发 NeoNavigator，仍待实机联机验收。

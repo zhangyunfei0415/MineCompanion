@@ -46,7 +46,11 @@ public enum MoveAction {
   }
 
   public boolean isCollinearSkippable() {
-    return this == WALK || this == SPRINT || this == FLY_HORIZ;
+    return this == WALK
+        || this == SPRINT
+        || this == DIAGONAL
+        || this == FLY_HORIZ
+        || this == FLY_DIAGONAL;
   }
 
   public boolean isClimb() {

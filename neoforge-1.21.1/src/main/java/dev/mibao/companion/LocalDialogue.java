@@ -75,6 +75,7 @@ public final class LocalDialogue {
     box.setFocused(true);
     try {
       BaritoneNavigation.stopIfInputBlocked();
+      NavigationEngine.cancelActive("local_dialogue");
       PlayerControls.release();
       VirtualInput.clear();
       AgentPointer.clear();

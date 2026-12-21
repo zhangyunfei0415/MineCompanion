@@ -142,6 +142,27 @@ public interface NavigationEngine {
     BaritoneNavigation.cancelActive(reason);
   }
 
+  static void guardAerial() {
+    BaritoneNavigation.guardAerial();
+    dev.mibao.companion.neo.nav.client.NeoNavController.guardAerialIfActive();
+  }
+
+  static boolean isAerialAbortActive() {
+    return BaritoneNavigation.isAerialAbortActive()
+        || dev.mibao.companion.neo.nav.client.NeoNavController.isAerialAbortActive();
+  }
+
+  static String consumeAerialAbort() {
+    String b = BaritoneNavigation.consumeAerialAbort();
+    if (!b.isEmpty()) return b;
+    return dev.mibao.companion.neo.nav.client.NeoNavController.consumeAerialAbort();
+  }
+
+  static void clearAerialAbort() {
+    BaritoneNavigation.clearAerialAbort();
+    dev.mibao.companion.neo.nav.client.NeoNavController.clearAerialAbort();
+  }
+
   static boolean anyExternalActive() {
     if (BaritoneNavigation.externalActive()) return true;
     NavigationEngine current = ACTIVE.get();

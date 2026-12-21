@@ -125,10 +125,11 @@ public final class NavPlanner {
             : NavWorkspace.MODE_GROUND;
 
     double startH = goal.heuristic(sx, sy, sz, context.canFly());
+    final double hWeight = selectHeuristicWeight(goal, context, startH);
     workspace.reset(startH);
 
     int startId = workspace.getOrCreateNode(startKey, startMode, startH);
-    workspace.pushOrDecrease(startId, 0.0, startH, -1, (byte) -1);
+    workspace.pushOrDecrease(startId, 0.0, hWeight * startH, -1, (byte) -1);
 
     EdgeBlacklist blacklistSnap =
         blacklist == null ? null : blacklist.snapshotCopy(config.currentTick());
@@ -173,7 +174,7 @@ public final class NavPlanner {
             }
 
             if (tentativeG < workspace.g(nextId)) {
-              double f = tentativeG + workspace.h(nextId);
+              double f = tentativeG + hWeight * workspace.h(nextId);
               workspace.pushOrDecrease(nextId, tentativeG, f, curId, (byte) action.ordinal());
               workspace.considerBestSoFar(nextId, startKey);
             }
@@ -263,6 +264,19 @@ public final class NavPlanner {
 
     return new NavPath(
         new long[0], new MoveAction[0], new double[0], nodesExpanded[0], PlanStatus.FAILED);
+  }
+
+  public static double selectHeuristicWeight(NavGoal goal, NavContext context, double startH) {
+    if (goal instanceof NavGoal.AvoidGoal || goal instanceof NavGoal.CompositeGoal) {
+      return 1.001;
+    }
+    if (context.canFly() && startH > 24.0) {
+      return 1.08;
+    }
+    if (startH > 60.0) {
+      return 1.08;
+    }
+    return 1.001;
   }
 
   private static double avoidMultiplier(NavGoal goal, int x, int y, int z) {

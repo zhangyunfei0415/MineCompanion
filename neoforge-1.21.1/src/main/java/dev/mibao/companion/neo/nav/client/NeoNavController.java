@@ -3,6 +3,7 @@ package dev.mibao.companion.neo.nav.client;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.mibao.companion.Agent;
+import dev.mibao.companion.FlightProtectionPolicy;
 import dev.mibao.companion.FollowControl;
 import dev.mibao.companion.NavigationEngine;
 import dev.mibao.companion.Navigator;
@@ -84,6 +85,57 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   private static final int MAX_TOUCHDOWN_TICKS = 80;
 
   private static volatile NeoNavController sharedInstance;
+  private static volatile boolean aerialAbortPending;
+  private static volatile String aerialAbortReason = "";
+
+  public static boolean isAerialAbortActive() {
+    return aerialAbortPending;
+  }
+
+  public static String consumeAerialAbort() {
+    if (!aerialAbortPending) {
+      return "";
+    }
+    String reason = aerialAbortReason;
+    aerialAbortPending = false;
+    aerialAbortReason = "";
+    return reason;
+  }
+
+  public static void clearAerialAbort() {
+    aerialAbortPending = false;
+    aerialAbortReason = "";
+  }
+
+  public static void guardAerialIfActive() {
+    if (NavigationEngine.activeEngine() instanceof NeoNavController neo) {
+      neo.checkAerialGuard();
+    }
+  }
+
+  public static FlightProtectionPolicy.Decision evaluateGroundAerialGuard(
+      boolean authorizedFlightMode,
+      boolean flying,
+      boolean fallFlying,
+      boolean onGround,
+      double currentY,
+      double startY,
+      int airborneTicks,
+      boolean inWaterOrClimbable) {
+    if (authorizedFlightMode) {
+      return FlightProtectionPolicy.Decision.NONE;
+    }
+    return FlightProtectionPolicy.evaluate(
+        new FlightProtectionPolicy.Observation(
+            flying,
+            fallFlying,
+            onGround,
+            false,
+            true,
+            currentY - startY,
+            airborneTicks,
+            inWaterOrClimbable));
+  }
 
   public static synchronized NeoNavController shared() {
     if (sharedInstance == null || sharedInstance.closed.get()) {
@@ -136,6 +188,13 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   private boolean ownedFlight;
   private boolean ownedSprint;
   private boolean hadFlightPermission;
+  private boolean authorizedFlightMode;
+  private double groundStartY;
+  private int groundAirborneTicks;
+  private long lastGuardGameTick = Long.MIN_VALUE;
+  private boolean hasExplicitGoalOverride;
+  private volatile int replanCount;
+  private volatile int spliceCount;
   private boolean hoverGoal;
   private boolean awaitingTouchdown;
   private int touchdownTicks;
@@ -242,8 +301,16 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
 
     LocalPlayer player = mc.player;
     ClientLevel level = mc.level;
-    ArrayNavSnapshot snap = ChunkNavSnapshotBuilder.capture(level, player.blockPosition(), target);
-    NavContext ctx = ChunkNavSnapshotBuilder.captureContext(mc, blacklist);
+    int radius =
+        level.hasChunkAt(target)
+            ? ChunkNavSnapshotBuilder.DEFAULT_CHUNK_RADIUS
+            : Math.min(
+                ChunkNavSnapshotBuilder.MAX_CHUNK_RADIUS,
+                ChunkNavSnapshotBuilder.DEFAULT_CHUNK_RADIUS + 1);
+    ArrayNavSnapshot snap =
+        ChunkNavSnapshotBuilder.capture(level, player.blockPosition(), target, radius);
+    NavContext ctx =
+        ChunkNavSnapshotBuilder.captureContext(mc, blacklist).withYBounds(snap.minY(), snap.maxY());
     NavGoal goal;
     if (goalOverride != null) {
       goal = goalOverride;
@@ -265,11 +332,14 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     this.levelRef = level;
     this.targetPos = target.immutable();
     this.activeGoal = goal;
+    this.hasExplicitGoalOverride = goalOverride != null;
     this.hoverGoal = !goal.requiresGrounded();
     this.awaitingTouchdown = false;
     this.touchdownTicks = 0;
     this.touchdownRetryDone = false;
     this.partialWaitRetries = 0;
+    this.replanCount = 0;
+    this.spliceCount = 0;
     this.triedIronTriggers.clear();
     this.lastClickedIronTrigger = null;
     this.activeSnapshot = snap;
@@ -277,6 +347,10 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     this.armedMode = armed;
     this.leaseEpoch = armed ? InputControl.epoch() : 0L;
     this.hadFlightPermission = canFly;
+    this.authorizedFlightMode = flightBypass || canFly || startFlying;
+    this.groundStartY = player.getY();
+    this.groundAirborneTicks = 0;
+    this.lastGuardGameTick = Long.MIN_VALUE;
     this.cancelled.set(false);
     this.lastNodesExpanded = 0;
     this.nextSpliceAllowedTick = 0L;
@@ -384,6 +458,11 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     out.addProperty("allow_break", false);
     out.addProperty("allow_place", false);
     out.addProperty("detail", lastReason);
+    out.addProperty("engine_version", "2.0");
+    out.addProperty("replan_count", replanCount);
+    out.addProperty("splice_count", spliceCount);
+    out.addProperty("blacklisted_edges", blacklist.size());
+    out.addProperty("aerial_guard_active", aerialAbortPending);
     return out;
   }
 
@@ -412,6 +491,9 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       return;
     }
     hadFlightPermission |= ChunkNavSnapshotBuilder.hasFlightCapability(player);
+    if (!authorizedFlightMode && !ownedFlight && checkAerialGuard()) {
+      return;
+    }
 
     if (armedMode) {
       if (InputControl.epoch() != leaseEpoch) {
@@ -586,12 +668,35 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
               NavPos.x(cmd.spliceFromKey()),
               NavPos.y(cmd.spliceFromKey()),
               NavPos.z(cmd.spliceFromKey()));
-      ArrayNavSnapshot snap = ChunkNavSnapshotBuilder.capture(level, splicePos, targetPos);
-      NavContext ctx = ChunkNavSnapshotBuilder.captureContext(mc, blacklist);
+      int spliceRadius =
+          level.hasChunkAt(targetPos)
+              ? ChunkNavSnapshotBuilder.DEFAULT_CHUNK_RADIUS
+              : Math.min(
+                  ChunkNavSnapshotBuilder.MAX_CHUNK_RADIUS,
+                  ChunkNavSnapshotBuilder.DEFAULT_CHUNK_RADIUS + 1);
+      ArrayNavSnapshot snap =
+          ChunkNavSnapshotBuilder.capture(level, splicePos, targetPos, spliceRadius);
+      NavContext ctx =
+          ChunkNavSnapshotBuilder.captureContext(mc, blacklist)
+              .withYBounds(snap.minY(), snap.maxY());
       activeSnapshot = snap;
       lastContext = ctx;
+      if (!hasExplicitGoalOverride
+          && targetPos != null
+          && hoverGoal
+          && level.hasChunkAt(targetPos)
+          && targetPos.getY() - 1 >= ctx.minY()
+          && NavMoveModel.isStandableFloor(snap, targetPos.getX(), targetPos.getY() - 1, targetPos.getZ())) {
+        activeGoal =
+            new NavGoal.GroundedNearBlock(targetPos.getX(), targetPos.getY(), targetPos.getZ(), 1, 0);
+        hoverGoal = false;
+      }
       nextSpliceAllowedTick = gameTick + SPLICE_RETRY_COOLDOWN_TICKS;
-      boolean spliceStartFlying = player.getAbilities().flying && !player.onGround();
+      boolean spliceStartFlying =
+          path.edgeCount() > 0
+              ? (path.actions()[path.edgeCount() - 1].isFlight()
+                  && path.actions()[path.edgeCount() - 1] != MoveAction.FLY_LAND)
+              : (player.getAbilities().flying && !player.onGround());
       submitSplice(
           snap,
           ctx,
@@ -682,8 +787,8 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     boolean forward = cmd.moveForward() > 0.1f;
     input.up = forward;
     input.down = false;
-    input.left = false;
-    input.right = false;
+    input.left = cmd.moveStrafe() > 0.1f;
+    input.right = cmd.moveStrafe() < -0.1f;
     input.forwardImpulse = cmd.moveForward();
     input.leftImpulse = cmd.moveStrafe();
     input.jumping = cmd.jump() || cmd.flyAscend();
@@ -849,9 +954,17 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (replanInFlight.get()) {
       return;
     }
+    replanCount++;
+    int radius =
+        level.hasChunkAt(targetPos)
+            ? ChunkNavSnapshotBuilder.DEFAULT_CHUNK_RADIUS
+            : Math.min(
+                ChunkNavSnapshotBuilder.MAX_CHUNK_RADIUS,
+                ChunkNavSnapshotBuilder.DEFAULT_CHUNK_RADIUS + 1);
     ArrayNavSnapshot snap =
-        ChunkNavSnapshotBuilder.capture(level, player.blockPosition(), targetPos);
-    NavContext ctx = ChunkNavSnapshotBuilder.captureContext(mc, blacklist);
+        ChunkNavSnapshotBuilder.capture(level, player.blockPosition(), targetPos, radius);
+    NavContext ctx =
+        ChunkNavSnapshotBuilder.captureContext(mc, blacklist).withYBounds(snap.minY(), snap.maxY());
     activeSnapshot = snap;
     lastContext = ctx;
     BlockPos startBlock = resolveStartCell(player, snap, ctx);
@@ -1039,12 +1152,23 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
                     if (live == basePath) {
                       try {
                         activePath.set(live.spliceWith(suffix, Math.max(0, minPrefixCursor), false));
+                        spliceCount++;
                         if (suffix.status() == PlanStatus.REACHED_GOAL) {
                           partialWaitRetries = 0;
                         }
-                      } catch (IllegalArgumentException ignored) {
-                        policy.reset();
-                        activePath.set(suffix);
+                      } catch (IllegalArgumentException directMismatch) {
+                        try {
+                          activePath.set(
+                              live.spliceWith(suffix, Math.max(0, minPrefixCursor), true));
+                          spliceCount++;
+                          if (suffix.status() == PlanStatus.REACHED_GOAL) {
+                            partialWaitRetries = 0;
+                          }
+                        } catch (IllegalArgumentException ignored) {
+                          policy.reset();
+                          activePath.set(suffix);
+                          spliceCount++;
+                        }
                       }
                     }
                   }
@@ -1100,6 +1224,10 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     ownedSprint = false;
     ownedFlight = false;
     hadFlightPermission = false;
+    this.authorizedFlightMode = false;
+    this.groundAirborneTicks = 0;
+    this.lastGuardGameTick = Long.MIN_VALUE;
+    hasExplicitGoalOverride = false;
     armedMode = false;
     leaseEpoch = 0L;
     playerRef = null;
@@ -1350,6 +1478,12 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (cmd.moveForward() > 0.1f) {
       addKeyCode(keys, opts.keyUp);
     }
+    if (cmd.moveStrafe() > 0.1f) {
+      addKeyCode(keys, opts.keyLeft);
+    }
+    if (cmd.moveStrafe() < -0.1f) {
+      addKeyCode(keys, opts.keyRight);
+    }
     if (cmd.jump() || cmd.flyAscend()) {
       addKeyCode(keys, opts.keyJump);
     }
@@ -1367,6 +1501,47 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         keys.add(code);
       }
     }
+  }
+
+  private boolean checkAerialGuard() {
+    if (!running.get() || authorizedFlightMode || ownedFlight) {
+      return false;
+    }
+    Minecraft mc = Minecraft.getInstance();
+    LocalPlayer player = mc != null ? mc.player : null;
+    if (player == null || player != playerRef) {
+      return false;
+    }
+    long gameTick = levelRef != null ? levelRef.getGameTime() : Long.MIN_VALUE;
+    if (gameTick != lastGuardGameTick) {
+      lastGuardGameTick = gameTick;
+      if (player.onGround()) {
+        groundAirborneTicks = 0;
+      } else {
+        groundAirborneTicks++;
+      }
+    }
+    FlightProtectionPolicy.Decision decision =
+        evaluateGroundAerialGuard(
+            authorizedFlightMode,
+            player.getAbilities().flying,
+            player.isFallFlying(),
+            player.onGround(),
+            player.getY(),
+            groundStartY,
+            groundAirborneTicks,
+            player.isInWater() || player.isInLava() || player.onClimbable());
+    if (!decision.releaseOwnInputs()) {
+      return false;
+    }
+    aerialAbortPending = true;
+    aerialAbortReason =
+        "[AERIAL_GUARD] 地面导航期间意外升空或触发飞行防护（"
+            + decision.reason()
+            + "），已强制中止导航并禁止切飞";
+    ownedFlight = false;
+    cancel("aerial_guard:" + decision.reason());
+    return true;
   }
 
   private void clearOwnedSprint() {

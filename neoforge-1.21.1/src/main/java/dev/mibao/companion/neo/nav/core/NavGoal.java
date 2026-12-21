@@ -20,6 +20,8 @@ public sealed interface NavGoal
   double SPRINT_ONE = 20.0 / 5.612;
   double MIN_ASCEND_Y_COST = 1.0;
   double MIN_DESCEND_Y_COST = 0.25;
+  double MIN_FLY_ASCEND_Y_COST = 2.3;
+  double MIN_FLY_DESCEND_Y_COST = 2.0;
 
   boolean isSatisfied(int x, int y, int z);
 
@@ -37,12 +39,39 @@ public sealed interface NavGoal
     return h * (NavMoveModel.FLY_HORIZ_COST / SPRINT_ONE);
   }
 
+  static double horizUnit(boolean canFly) {
+    return canFly ? NavMoveModel.FLY_HORIZ_COST : SPRINT_ONE;
+  }
+
   static double yHeuristic(int currentY, int targetY) {
     if (currentY < targetY) {
       return (targetY - currentY) * MIN_ASCEND_Y_COST;
     }
     if (currentY > targetY) {
       return (currentY - targetY) * MIN_DESCEND_Y_COST;
+    }
+    return 0.0;
+  }
+
+  static double yHeuristic(int currentY, int targetY, boolean canFly) {
+    if (!canFly) {
+      return yHeuristic(currentY, targetY);
+    }
+    if (currentY < targetY) {
+      return (targetY - currentY) * MIN_FLY_ASCEND_Y_COST;
+    }
+    if (currentY > targetY) {
+      return (currentY - targetY) * MIN_FLY_DESCEND_Y_COST;
+    }
+    return 0.0;
+  }
+
+  static double yBandHeuristic(int currentY, int minTargetY, int maxTargetY, boolean canFly) {
+    if (currentY < minTargetY) {
+      return yHeuristic(currentY, minTargetY, canFly);
+    }
+    if (currentY > maxTargetY) {
+      return yHeuristic(currentY, maxTargetY, canFly);
     }
     return 0.0;
   }
@@ -55,7 +84,12 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
-      return SPRINT_ONE * NavPos.octileXZ(px - x, pz - z) + yHeuristic(py, y);
+      return heuristic(px, py, pz, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
+      return horizUnit(canFly) * NavPos.octileXZ(px - x, pz - z) + yHeuristic(py, y, canFly);
     }
   }
 
@@ -72,7 +106,12 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
-      return SPRINT_ONE * NavPos.octileXZ(px - x, pz - z) + yHeuristic(py, y);
+      return heuristic(px, py, pz, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
+      return horizUnit(canFly) * NavPos.octileXZ(px - x, pz - z) + yHeuristic(py, y, canFly);
     }
   }
 
@@ -101,15 +140,15 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
+      return heuristic(px, py, pz, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
       int dx = Math.max(0, Math.abs(px - x) - radiusXZ);
       int dz = Math.max(0, Math.abs(pz - z) - radiusXZ);
-      double hXZ = SPRINT_ONE * NavPos.octileXZ(dx, dz);
-      double hY = 0.0;
-      if (py < y - radiusY) {
-        hY = ((y - radiusY) - py) * MIN_ASCEND_Y_COST;
-      } else if (py > y + radiusY) {
-        hY = (py - (y + radiusY)) * MIN_DESCEND_Y_COST;
-      }
+      double hXZ = horizUnit(canFly) * NavPos.octileXZ(dx, dz);
+      double hY = yBandHeuristic(py, y - radiusY, y + radiusY, canFly);
       return hXZ + hY;
     }
   }
@@ -144,15 +183,15 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
+      return heuristic(px, py, pz, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
       int dx = Math.max(0, Math.abs(px - x) - radiusXZ);
       int dz = Math.max(0, Math.abs(pz - z) - radiusXZ);
-      double hXZ = SPRINT_ONE * NavPos.octileXZ(dx, dz);
-      double hY = 0.0;
-      if (py < y - radiusY) {
-        hY = ((y - radiusY) - py) * MIN_ASCEND_Y_COST;
-      } else if (py > y + radiusY) {
-        hY = (py - (y + radiusY)) * MIN_DESCEND_Y_COST;
-      }
+      double hXZ = horizUnit(canFly) * NavPos.octileXZ(dx, dz);
+      double hY = yBandHeuristic(py, y - radiusY, y + radiusY, canFly);
       return hXZ + hY;
     }
   }
@@ -188,11 +227,18 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
+      return heuristic(px, py, pz, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
       if (!candidates.isEmpty()) {
         double best = Double.POSITIVE_INFINITY;
         for (StandCandidate c : candidates) {
           if (c.eyeDistance() <= reach) {
-            double h = SPRINT_ONE * NavPos.octileXZ(px - c.x(), pz - c.z()) + yHeuristic(py, c.y());
+            double h =
+                horizUnit(canFly) * NavPos.octileXZ(px - c.x(), pz - c.z())
+                    + yHeuristic(py, c.y(), canFly);
             if (h < best) {
               best = h;
             }
@@ -202,7 +248,9 @@ public sealed interface NavGoal
           return best;
         }
         for (StandCandidate c : candidates) {
-          double h = SPRINT_ONE * NavPos.octileXZ(px - c.x(), pz - c.z()) + yHeuristic(py, c.y());
+          double h =
+              horizUnit(canFly) * NavPos.octileXZ(px - c.x(), pz - c.z())
+                  + yHeuristic(py, c.y(), canFly);
           if (h < best) {
             best = h;
           }
@@ -212,13 +260,8 @@ public sealed interface NavGoal
       int r = (int) Math.ceil(reach);
       int dx = Math.max(0, Math.abs(px - targetX) - r);
       int dz = Math.max(0, Math.abs(pz - targetZ) - r);
-      double hXZ = SPRINT_ONE * NavPos.octileXZ(dx, dz);
-      double hY = 0.0;
-      if (py < targetY - r) {
-        hY = ((targetY - r) - py) * MIN_ASCEND_Y_COST;
-      } else if (py > targetY + r) {
-        hY = (py - (targetY + r)) * MIN_DESCEND_Y_COST;
-      }
+      double hXZ = horizUnit(canFly) * NavPos.octileXZ(dx, dz);
+      double hY = yBandHeuristic(py, targetY - r, targetY + r, canFly);
       return hXZ + hY;
     }
   }
@@ -243,7 +286,12 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
-      return yHeuristic(py, y);
+      return yHeuristic(py, y, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
+      return yHeuristic(py, y, canFly);
     }
   }
 
@@ -286,12 +334,17 @@ public sealed interface NavGoal
 
     @Override
     public double heuristic(int px, int py, int pz) {
+      return heuristic(px, py, pz, false);
+    }
+
+    @Override
+    public double heuristic(int px, int py, int pz, boolean canFly) {
       boolean hasTarget = hasTargetChild();
       if (hasTarget) {
         double best = Double.POSITIVE_INFINITY;
         for (NavGoal child : children) {
           if (!(child instanceof AvoidGoal)) {
-            double h = child.heuristic(px, py, pz);
+            double h = child.heuristic(px, py, pz, canFly);
             if (h < best) {
               best = h;
             }
@@ -301,7 +354,7 @@ public sealed interface NavGoal
       }
       double worst = 0.0;
       for (NavGoal child : children) {
-        double h = child.heuristic(px, py, pz);
+        double h = child.heuristic(px, py, pz, canFly);
         if (h > worst) {
           worst = h;
         }

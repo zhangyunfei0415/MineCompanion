@@ -134,7 +134,7 @@ public final class NavExecutorPolicy {
     }
     boolean softDrifted = drift >= SOFT_DRIFT_DIST;
 
-    // Collinear skip for WALK / SPRINT / FLY_HORIZ (never skip jumps/drops/parkour/climb/doors/takeoff/land)
+    // Collinear skip for WALK / SPRINT / DIAGONAL / FLY_HORIZ / FLY_DIAGONAL
     if (!softDrifted) {
       while (cursor + 1 < lastIdx && canCollinearSkip(bot, path, cursor)) {
         cursor++;
@@ -219,6 +219,7 @@ public final class NavExecutorPolicy {
     }
 
     float moveForward = 0.0f;
+    float moveStrafe = 0.0f;
     boolean jump = false;
     boolean sneak = false;
     boolean sprint = false;
@@ -250,9 +251,30 @@ public final class NavExecutorPolicy {
       }
       case PARKOUR_SHORT, PARKOUR_LONG -> {
         wantFlying = false;
-        moveForward = aligned ? 1.0f : 0.0f;
-        sprint = bot.canSprint() && aligned;
-        jump = aligned && bot.onGround();
+        long fromKey = path.nodeKeys()[cursor];
+        int fx = NavPos.x(fromKey);
+        int fz = NavPos.z(fromKey);
+        int gap = Math.max(1, Math.max(Math.abs(tx - fx), Math.abs(tz - fz)) - 1);
+        double sdx = tx - fx;
+        double sdz = tz - fz;
+        double segLen = Math.hypot(sdx, sdz);
+        double ux = segLen > 1e-6 ? sdx / segLen : 0.0;
+        double uz = segLen > 1e-6 ? sdz / segLen : 0.0;
+        double along = (bot.x() - (fx + 0.5)) * ux + (bot.z() - (fz + 0.5)) * uz;
+        double distToEdge = 0.5 - along;
+        double forwardSpeed = bot.vx() * ux + bot.vz() * uz;
+        if (!bot.onGround()) {
+          moveForward = Math.abs(yawDiff) <= 75.0f ? 1.0f : 0.0f;
+          sprint = bot.canSprint() && moveForward > 0.0f;
+          jump = false;
+        } else {
+          moveForward = aligned ? 1.0f : 0.0f;
+          sprint = bot.canSprint() && aligned;
+          double edgeThreshold = (gap <= 1) ? 0.36 : (gap == 2 ? 0.30 : 0.24);
+          boolean urgentLedge = distToEdge <= 0.18;
+          boolean speedOk = (gap <= 1) || urgentLedge || forwardSpeed >= 0.12 || along >= 0.28;
+          jump = aligned && distToEdge <= edgeThreshold && speedOk;
+        }
       }
       case CLIMB_UP -> {
         wantFlying = false;
@@ -261,8 +283,9 @@ public final class NavExecutorPolicy {
       }
       case CLIMB_DOWN -> {
         wantFlying = false;
+        boolean scaffolding = isScaffoldingDescent(snapshot, bot, tx, ty, tz);
         moveForward = aligned && horizDist > 0.2 ? 0.6f : 0.0f;
-        sneak = false;
+        sneak = scaffolding && horizDist <= 0.45;
       }
       case SWIM_HORIZ -> {
         wantFlying = false;
@@ -301,7 +324,12 @@ public final class NavExecutorPolicy {
       }
       case FLY_UP -> {
         wantFlying = true;
-        if (remaining <= 1) {
+        if (remaining > 1
+            && cursor + 1 < path.edgeCount()
+            && path.actions()[cursor + 1] == MoveAction.FLY_UP) {
+          flyAscend = true;
+          flyDescend = false;
+        } else if (remaining <= 1) {
           flyAscend = (ty - bot.y()) > 0.08;
           flyDescend = (bot.y() - ty) > 0.08;
         } else {
@@ -312,7 +340,12 @@ public final class NavExecutorPolicy {
       }
       case FLY_DOWN -> {
         wantFlying = true;
-        if (remaining <= 1) {
+        if (remaining > 1
+            && cursor + 1 < path.edgeCount()
+            && path.actions()[cursor + 1] == MoveAction.FLY_DOWN) {
+          flyDescend = true;
+          flyAscend = false;
+        } else if (remaining <= 1) {
           flyDescend = (bot.y() - ty) > 0.08;
           flyAscend = (ty - bot.y()) > 0.08;
         } else {
@@ -328,9 +361,41 @@ public final class NavExecutorPolicy {
       }
     }
 
+    if (moveForward > 0.1f
+        && aligned
+        && !softDrifted
+        && (action == MoveAction.WALK
+            || action == MoveAction.SPRINT
+            || action == MoveAction.DIAGONAL
+            || action == MoveAction.CLIMB_UP
+            || action == MoveAction.CLIMB_DOWN
+            || action == MoveAction.FLY_HORIZ
+            || action == MoveAction.FLY_DIAGONAL)) {
+      moveStrafe =
+          computeLateralCenteringStrafe(bot, path.nodeKeys()[cursor], targetKey, targetYaw);
+    }
+
+    // Bounded micro-unstuck nudge on ground before escalating to edge blacklist + replan at tick 41.
+    if (stalledTicks >= 16
+        && stalledTicks <= 28
+        && !softDrifted
+        && bot.onGround()
+        && !bot.isFlying()
+        && (action == MoveAction.WALK
+            || action == MoveAction.SPRINT
+            || action == MoveAction.DIAGONAL
+            || action == MoveAction.STEP_UP_WALK)) {
+      sprint = false;
+      if (((stalledTicks >= 18 && stalledTicks <= 20)
+              || (stalledTicks >= 26 && stalledTicks <= 28))
+          && isHeadroomClearAboveBot(snapshot, bot)) {
+        jump = true;
+      }
+    }
+
     return new NavControlCommand(
         moveForward,
-        0.0f,
+        moveStrafe,
         targetYaw,
         bot.pitch(),
         jump,
@@ -405,12 +470,22 @@ public final class NavExecutorPolicy {
     if (!cur.isCollinearSkippable() || !next.isCollinearSkippable()) {
       return false;
     }
-    if ((cur == MoveAction.FLY_HORIZ) != (next == MoveAction.FLY_HORIZ)) {
+    if (cur.isFlight() != next.isFlight()) {
       return false;
     }
+    long n0 = path.nodeKeys()[idx];
     long n1 = path.nodeKeys()[idx + 1];
     long n2 = path.nodeKeys()[idx + 2];
-    if (NavPos.y(n1) != NavPos.y(n2) || Math.abs(bot.y() - NavPos.y(n1)) > 0.65) {
+    if (NavPos.y(n0) != NavPos.y(n1)
+        || NavPos.y(n1) != NavPos.y(n2)
+        || Math.abs(bot.y() - NavPos.y(n1)) > 0.65) {
+      return false;
+    }
+    int d1x = NavPos.x(n1) - NavPos.x(n0);
+    int d1z = NavPos.z(n1) - NavPos.z(n0);
+    int d2x = NavPos.x(n2) - NavPos.x(n1);
+    int d2z = NavPos.z(n2) - NavPos.z(n1);
+    if (d1x != d2x || d1z != d2z) {
       return false;
     }
 
@@ -427,7 +502,7 @@ public final class NavExecutorPolicy {
     if (lenSq < 1e-6) {
       return false;
     }
-    if (Math.hypot(px - ax, pz - az) > 1.5) {
+    if (Math.hypot(px - ax, pz - az) > 1.65) {
       return false;
     }
     double t = ((px - ax) * dx + (pz - az) * dz) / lenSq;
@@ -436,6 +511,69 @@ public final class NavExecutorPolicy {
     }
     double lateral = Math.abs((px - ax) * dz - (pz - az) * dx) / Math.sqrt(lenSq);
     return lateral < COLLINEAR_LATERAL_MAX;
+  }
+
+  private static boolean isScaffoldingDescent(
+      NavSnapshot snapshot, NavBotState bot, int tx, int ty, int tz) {
+    if (snapshot == null) {
+      return false;
+    }
+    if (snapshot.cellKind(tx, ty, tz) == CellKind.SCAFFOLDING) {
+      return true;
+    }
+    int bx = (int) Math.floor(bot.x());
+    int by = (int) Math.floor(bot.y());
+    int bz = (int) Math.floor(bot.z());
+    if (snapshot.cellKind(bx, by, bz) == CellKind.SCAFFOLDING) {
+      return true;
+    }
+    return by - 1 >= snapshot.minY() && snapshot.cellKind(bx, by - 1, bz) == CellKind.SCAFFOLDING;
+  }
+
+  private static float computeLateralCenteringStrafe(
+      NavBotState bot, long fromKey, long toKey, float activeYaw) {
+    double ax = NavPos.x(fromKey) + 0.5;
+    double az = NavPos.z(fromKey) + 0.5;
+    double bx = NavPos.x(toKey) + 0.5;
+    double bz = NavPos.z(toKey) + 0.5;
+    double dx = bx - ax;
+    double dz = bz - az;
+    double lenSq = dx * dx + dz * dz;
+    double projX;
+    double projZ;
+    if (lenSq < 1e-6) {
+      projX = ax;
+      projZ = az;
+    } else {
+      double t = ((bot.x() - ax) * dx + (bot.z() - az) * dz) / lenSq;
+      t = Math.max(0.0, Math.min(1.0, t));
+      projX = ax + t * dx;
+      projZ = az + t * dz;
+    }
+    double errX = projX - bot.x();
+    double errZ = projZ - bot.z();
+    if (errX * errX + errZ * errZ <= 0.22 * 0.22) {
+      return 0.0f;
+    }
+    double rad = Math.toRadians(activeYaw);
+    double leftX = Math.cos(rad);
+    double leftZ = Math.sin(rad);
+    double leftErr = errX * leftX + errZ * leftZ;
+    return (float) Math.max(-0.45, Math.min(0.45, leftErr * 0.9));
+  }
+
+  private static boolean isHeadroomClearAboveBot(NavSnapshot snap, NavBotState bot) {
+    if (snap == null) {
+      return true;
+    }
+    int bx = (int) Math.floor(bot.x());
+    int by = (int) Math.floor(bot.y());
+    int bz = (int) Math.floor(bot.z());
+    int headY = by + 2;
+    if (headY > snap.maxY()) {
+      return false;
+    }
+    return isStepCellClear(snap, bx, headY, bz, snap.minY(), snap.maxY(), false);
   }
 
   private static double segmentLateralDrift(NavBotState bot, long fromKey, long toKey) {
@@ -549,13 +687,22 @@ public final class NavExecutorPolicy {
         yield true;
       }
       case PARKOUR_SHORT, PARKOUR_LONG -> {
-        if (!isStepCellClear(snap, fx, fy + 2, fz, minY, maxY, false)
-            || !isStepCellClear(snap, nx, ny + 2, nz, minY, maxY, false)) {
+        int steps = Math.max(Math.abs(nx - fx), Math.abs(nz - fz));
+        int dy = ny - fy;
+        if (steps < 2 || steps > 4 || dy < -1 || dy > 1 || (dy > 0 && steps != 2)) {
+          yield false;
+        }
+        if (!isStepCellClear(snap, fx, fy + 2, fz, minY, maxY, false)) {
+          yield false;
+        }
+        if (dy == 0 && !isStepCellClear(snap, nx, ny + 2, nz, minY, maxY, false)) {
+          yield false;
+        }
+        if (dy == -1 && !isStepCellClear(snap, nx, fy + 1, nz, minY, maxY, false)) {
           yield false;
         }
         int dx = Integer.compare(nx, fx);
         int dz = Integer.compare(nz, fz);
-        int steps = Math.max(Math.abs(nx - fx), Math.abs(nz - fz));
         for (int k = 1; k < steps; k++) {
           int gx = fx + dx * k;
           int gz = fz + dz * k;

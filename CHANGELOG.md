@@ -1,3 +1,10 @@
+# 0.9.3rc4 · 2026-12-21（NeoNavigator v2 & 26.1.2 / 26.2 增补）
+
+- 在 `0.9.3rc4` Pre-release（仍保留 `v0.9.2` 为 `Latest`）中增补三个零 Baritone 的 **NeoNavigator v2** 构建：
+  - **NeoForge 1.21.1 NeoNavigator v2**（`neoforge-1.21.1-0.9.3rc4-neonav-04`，标签 `v0.9.3rc4-neoforge-1.21.1-neonav`）：clean-room 零破坏（`allowBreak=false` / `allowPlace=false`）、3D 飞行可采纳垂直启发函数（`MIN_FLY_ASCEND_Y_COST=2.3` / `MIN_FLY_DESCEND_Y_COST=2.0`）、动态启发权重、垂直窗口对齐、脚手架顶层下降、熔岩/悬崖安全软代价、1–3 格跑酷扩展、对角线共线合并与微脱困升级。
+  - **NeoForge 26.1.2（ATM11 预备）& 26.2 NeoNavigator v2**（`neoforge-26.1.2-0.9.3rc4-neonav-01` / `neoforge-26.2-0.9.3rc4-neonav-01`，分支与标签 `neoforge-26.1.2` / `v0.9.3rc4-neoforge-26.1.2-neonav`、`neoforge-26.2` / `v0.9.3rc4-neoforge-26.2-neonav`）：Java 25 + ModDevGradle 2.0.151 + NeoForge `26.1.2.130` / `26.2.0.95` + JEI `29.54.0.123` / `30.48.0.244`；`MinecraftInputMixin` 改挂 `Window#onFocus(JZ)V`，完成 12 个 Screen/EditBox Formatter/输入事件、`RecipesReceivedEvent` + `OnDatapackSyncEvent`、石切机与 GL/Vulkan 异步截图适配，修复 `BedRestJob` `BED_RULE` 与 `WorldMemory.Inventory.items` 误替换；7 个 Mixin / 21 个目标描述符均通过对应版本字节码核验。
+  - **离线验证**：三个 NeoNavigator 版本均通过 `314/314` JUnit + `9/9` `test-harness-neoforge.py` + ZIP CRC 与零 Baritone 审计（实机客户端启动仍待在独立测试存档验证）。详见 [0.9.3rc4 发布说明](docs/releases/RELEASE-0.9.3rc4.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
+
 # 0.9.3rc4 · 2026-12-18
 
 - 双平台 Baritone 预发布版（Forge 1.20.1 `forge-1.20.1-0.9.3rc4-03` + NeoForge 1.21.1 `neoforge-1.21.1-0.9.3rc4-baritone-03`，仍保留 `v0.9.2` 为 `Latest` 正式版；暂不打包 NeoNavigator）：
