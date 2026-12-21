@@ -10,7 +10,7 @@ description="MineCompanion ATM10 8.6 client (${navEngine})."
 [[dependencies.logistics_companion]]
 modId="neoforge"
 type="required"
-versionRange="[21.1.266,21.2)"
+versionRange="[21.1.0,21.2)"
 ordering="NONE"
 side="CLIENT"
 [[dependencies.logistics_companion]]
