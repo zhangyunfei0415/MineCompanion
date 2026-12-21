@@ -292,7 +292,7 @@ final class ContainerJob extends Actions.Job {
             var dest = menu.slots.get(next.slot);
             var stack = dest.getItem();
             int needed = next.button == 0 ? cursor.getCount() : 1;
-            if (!stack.isEmpty() && !ItemStack.isSameItemSameTags(stack, cursor)
+            if (!stack.isEmpty() && !NeoItemCompat.isSameItemSameTags(stack, cursor)
                 || Math.min(dest.getMaxStackSize(cursor), cursor.getMaxStackSize())
                         - stack.getCount()
                     < needed) {
@@ -310,7 +310,7 @@ final class ContainerJob extends Actions.Job {
             beforeFirstBlueprintClick.accept(beforeBox, beforePlayer);
             beforeFirstBlueprintClick = null;
           }
-          Actions.click(next.slot, next.button, ClickType.PICKUP);
+          Actions.click(next.slot, next.button, ContainerInput.PICKUP);
         }
       }
       if (clicks.isEmpty()) {
@@ -352,7 +352,7 @@ final class ContainerJob extends Actions.Job {
       if (player && s.getContainerSlot() >= 36) continue;
       if (deposit
           && (filter.isBlank() || filter.equals("*"))
-          && (stack.hasTag() || stack.isDamageableItem())) continue;
+          && (NeoItemCompat.hasTag(stack) || stack.isDamageableItem())) continue;
       for (int j = 0; j < menu.slots.size(); j++) {
         Slot dest = menu.slots.get(j);
         boolean destPlayer = dest.container == mc().player.getInventory();
@@ -360,7 +360,7 @@ final class ContainerJob extends Actions.Job {
             || destPlayer && dest.getContainerSlot() >= 36
             || !dest.mayPlace(stack)) continue;
         ItemStack other = dest.getItem();
-        if (!other.isEmpty() && !ItemStack.isSameItemSameTags(stack, other)) continue;
+        if (!other.isEmpty() && !NeoItemCompat.isSameItemSameTags(stack, other)) continue;
         int space =
             Math.min(dest.getMaxStackSize(stack), stack.getMaxStackSize()) - other.getCount();
         if (space <= 0) continue;
@@ -433,7 +433,7 @@ final class ContainerJob extends Actions.Job {
         || menu.getCarried().isEmpty()) return;
     var cursor = menu.getCarried();
     if (sourceAccepts(menu, cursor)) {
-      Actions.click(sourceSlot, 0, ClickType.PICKUP);
+      Actions.click(sourceSlot, 0, ContainerInput.PICKUP);
       return;
     }
     // The source holds a foreign stack: return to another empty slot on the same side instead.
@@ -449,7 +449,7 @@ final class ContainerJob extends Actions.Job {
           || !s.mayPlace(cursor)
           || Math.min(s.getMaxStackSize(cursor), cursor.getMaxStackSize()) < cursor.getCount())
         continue;
-      Actions.click(i, 0, ClickType.PICKUP);
+      Actions.click(i, 0, ContainerInput.PICKUP);
       return;
     }
   }
@@ -459,7 +459,7 @@ final class ContainerJob extends Actions.Job {
     var in = source.getItem();
     return WorldSense.fingerprint(cursor).equals(batchVariant)
         && source.mayPlace(cursor)
-        && (in.isEmpty() || ItemStack.isSameItemSameTags(in, cursor))
+        && (in.isEmpty() || NeoItemCompat.isSameItemSameTags(in, cursor))
         && Math.min(source.getMaxStackSize(cursor), cursor.getMaxStackSize()) - in.getCount()
             >= cursor.getCount();
   }

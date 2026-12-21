@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -51,13 +51,13 @@ public final class PlatformJob extends Actions.Job {
     this.delay = delay;
     cells = area.cells();
     layout = PlatformPlan.Layout.of(area);
-    var resource = ResourceLocation.tryParse(item);
+    var resource = Identifier.tryParse(item);
     if (resource == null
         || !BuiltInRegistries.ITEM.containsKey(resource)
-        || !(BuiltInRegistries.ITEM.get(resource) instanceof BlockItem bi))
+        || !(BuiltInRegistries.ITEM.getValue(resource) instanceof BlockItem bi))
       throw new IllegalArgumentException("[BUILD_MATERIAL] 指定普通完整方块注册ID");
     this.item = resource.toString();
-    block = ((BlockItem) BuiltInRegistries.ITEM.get(resource)).getBlock();
+    block = ((BlockItem) BuiltInRegistries.ITEM.getValue(resource)).getBlock();
     if (block instanceof FallingBlock
         || block instanceof LeavesBlock
         || block instanceof EntityBlock
@@ -69,13 +69,13 @@ public final class PlatformJob extends Actions.Job {
     creative = mc().gameMode.getPlayerMode() == GameType.CREATIVE;
     if (!creative && mc().gameMode.getPlayerMode() != GameType.SURVIVAL)
       throw new IllegalArgumentException("[MODE_REQUIRED] 需要生存或创造模式");
-    oldSlot = mc().player.getInventory().selected;
+    oldSlot = mc().player.getInventory().getSelectedSlot();
     validateArea(area);
   }
 
   public static void validateArea(PlatformPlan.Area a) {
     var p = mc().player;
-    if (a.y() < mc().level.getMinBuildHeight() || a.y() >= mc().level.getMaxBuildHeight() - 2)
+    if (a.y() < mc().level.getMinY() || a.y() >= (mc().level.getMaxY() + 1) - 2)
       throw new IllegalArgumentException("[BUILD_BOUNDS] 地板高度超出建筑范围");
     double dx = Math.max(Math.max(a.x() - p.getX(), 0), p.getX() - (a.x() + a.width()));
     double dz = Math.max(Math.max(a.z() - p.getZ(), 0), p.getZ() - (a.z() + a.depth()));
@@ -137,7 +137,7 @@ public final class PlatformJob extends Actions.Job {
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
       if (!s.isEmpty()
-          && !s.hasTag()
+          && !NeoItemCompat.hasTag(s)
           && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(item))
         count += s.getCount();
     }
@@ -146,7 +146,7 @@ public final class PlatformJob extends Actions.Job {
 
   private boolean material(ItemStack stack) {
     return !stack.isEmpty()
-        && !stack.hasTag()
+        && !NeoItemCompat.hasTag(stack)
         && stack.getItem() instanceof BlockItem b
         && b.getBlock() == block;
   }
@@ -166,7 +166,7 @@ public final class PlatformJob extends Actions.Job {
     }
     o.addProperty(
         "historical_context",
-        !Agent.str(o, "scope", "").equals(Store.scope() + "|" + mc().level.dimension().location()));
+        !Agent.str(o, "scope", "").equals(Store.scope() + "|" + mc().level.dimension().identifier()));
     return o;
   }
 
@@ -194,7 +194,7 @@ public final class PlatformJob extends Actions.Job {
   }
 
   private void publish(String state, String reason) {
-    if (!scope.equals(Store.scope() + "|" + mc().level.dimension().location())) return;
+    if (!scope.equals(Store.scope() + "|" + mc().level.dimension().identifier())) return;
     var o = survey(area);
     o.addProperty("scope", scope);
     o.addProperty("state", state);
@@ -401,7 +401,7 @@ public final class PlatformJob extends Actions.Job {
           return;
         }
         if (r == 0) return;
-        p.getInventory().selected = prepare.readySlot;
+        p.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
         generation = PlayerControls.generation;
       }
@@ -419,7 +419,7 @@ public final class PlatformJob extends Actions.Job {
         prepare = InventoryMove.ensure(this::material);
         return;
       }
-      p.getInventory().selected = hot;
+      p.getInventory().setSelectedSlot(hot);
       fingerprint = WorldSense.fingerprint(p.getMainHandItem());
       PlayerEvidence.begin();
       choose();
@@ -509,7 +509,7 @@ public final class PlatformJob extends Actions.Job {
   void stop() {
     PlayerControls.release();
     sneakHold.release();
-    if (mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
     if (!finished && started) {
       try {
         publish("interrupted", "人工停止或执行中断；不自动续做");

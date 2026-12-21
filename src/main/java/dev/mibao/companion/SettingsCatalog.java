@@ -218,7 +218,7 @@ public final class SettingsCatalog {
           new Entry(
               "world_commands",
               "当前世界指令策略与创造 NBT / 配频授权",
-              "玩家常用指令白名单、创造方块 NBT（setblock/fill）、自用物品 NBT(/give @s)、自定义指令及坐标上限",
+              "玩家常用指令白名单、创造方块 NBT（setblock/fill）、自用物品组件(/give @s)、自定义指令及坐标上限",
               "nbt 组件 配频 无线 创造 setblock fill give 指令 command 自定义 半径 方块 选择器 @a @e",
               3,
               -1,

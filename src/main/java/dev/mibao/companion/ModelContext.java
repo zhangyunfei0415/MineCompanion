@@ -501,8 +501,9 @@ public final class ModelContext {
     int reasoningChars = 0;
     int imageChars = 0;
 
-    if (stripped.has("messages") && stripped.get("messages").isJsonArray()) {
-      for (var el : stripped.getAsJsonArray("messages")) {
+    for (String listKey : List.of("messages", "input", "contents")) {
+      if (!stripped.has(listKey) || !stripped.get(listKey).isJsonArray()) continue;
+      for (var el : stripped.getAsJsonArray(listKey)) {
         if (!el.isJsonObject()) continue;
         JsonObject msg = el.getAsJsonObject();
         if (msg.has("reasoning_content")
@@ -511,9 +512,10 @@ public final class ModelContext {
           reasoningChars +=
               new JsonPrimitive(msg.get("reasoning_content").getAsString()).toString().length();
         }
-        if (msg.has("content") && msg.get("content").isJsonArray()) {
+        for (String partsKey : List.of("content", "parts")) {
+          if (!msg.has(partsKey) || !msg.get(partsKey).isJsonArray()) continue;
           JsonArray filtered = new JsonArray();
-          for (var partEl : msg.getAsJsonArray("content")) {
+          for (var partEl : msg.getAsJsonArray(partsKey)) {
             if (partEl.isJsonObject()) {
               var p = partEl.getAsJsonObject();
               String t = str(p, "type");
@@ -527,7 +529,7 @@ public final class ModelContext {
             }
             filtered.add(partEl);
           }
-          msg.add("content", filtered);
+          msg.add(partsKey, filtered);
         }
       }
     }
@@ -582,7 +584,7 @@ public final class ModelContext {
       String thinkingEffort,
       String planningEffort,
       boolean legacyNative) {
-    return prepareFinalDeepSeekWire(
+    return prepareFinalWire(
         req, model, thinkingMode, thinkingEffort, planningEffort, legacyNative, false);
   }
 
@@ -761,7 +763,7 @@ public final class ModelContext {
             legacyNative,
             false);
 
-    if (streaming && req.profile() != null) {
+    if (streaming && req.profile() != null && req.profile().deepSeekChat()) {
       wireBody = ProviderStream.request(req.profile().protocol(), wireBody);
     }
 

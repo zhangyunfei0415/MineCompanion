@@ -1,9 +1,13 @@
-# MineCompanion 0.9.3rc4（Forge 1.20.1 / NeoForge 1.21.1 · Baritone 预发布版）
+# MineCompanion 0.9.3rc4（Forge 1.20.1 / NeoForge 1.21.1 · 26.1.2 · 26.2）
 
-> 发布日期：2026-12-18 · GitHub Pre-release：[`v0.9.3rc4`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)（仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为公开 `Latest`；本版为离线编译与仿真验收通过后的预发布测试版，待实机联机验收）  
-> 源码分支：Forge 1.20.1 [`main`](https://github.com/zhangyunfei0415/MineCompanion/tree/main)（标签 `v0.9.3rc4`）· NeoForge 1.21.1 [`neoforge-1.21.1`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1)（标签 `v0.9.3rc4-neoforge`）
+> 发布日期：2026-12-18（2026-12-21 增补 NeoNavigator v2 与 26.1.2 / 26.2 移植版） · GitHub Pre-release：[`v0.9.3rc4`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)（仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为公开 `Latest`；本版为离线编译与仿真验收通过后的预发布测试版，待实机联机验收）  
+> 源码分支：
+> - Forge 1.20.1 [`main`](https://github.com/zhangyunfei0415/MineCompanion/tree/main)（标签 `v0.9.3rc4`）
+> - NeoForge 1.21.1 [`neoforge-1.21.1`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1)（标签 `v0.9.3rc4-neoforge` / `v0.9.3rc4-neoforge-1.21.1-neonav`）
+> - NeoForge 26.1.2（ATM11 预备） [`neoforge-26.1.2`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.1.2)（标签 `v0.9.3rc4-neoforge-26.1.2-neonav`）
+> - NeoForge 26.2 [`neoforge-26.2`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.2)（标签 `v0.9.3rc4-neoforge-26.2-neonav`）
 
-Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1.10.1）与 **1.21.1 NeoForge**（`neoforge-1.21.1-0.9.3rc4-baritone-03` · Java 21 · Baritone 1.11.3）双平台统一发布为 **`0.9.3rc4`** Pre-release。本轮暂不开发与打包 NeoNavigator，专注把多批合成手势、动态库存核销、三阶段酿造、账本恢复与**零硬编码通用机器执行器**直接沉淀进客户端执行器内核。每个客户端实例仅安装与加载器对应的单个运行包 JAR（跳过 `*-sources.jar`）。
+Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1.10.1）与 **1.21.1 NeoForge**（`neoforge-1.21.1-0.9.3rc4-baritone-03` · Java 21 · Baritone 1.11.3）于 2026-12-18 首发 `0.9.3rc4` Pre-release；2026-12-21 增补三个 **NeoNavigator v2** 无 Baritone 版本：**NeoForge 1.21.1**（`neoforge-1.21.1-0.9.3rc4-neonav-04` · Java 21）、**NeoForge 26.1.2 / ATM11 预备**（`neoforge-26.1.2-0.9.3rc4-neonav-01` · Java 25）与 **NeoForge 26.2**（`neoforge-26.2-0.9.3rc4-neonav-01` · Java 25）。每个客户端实例仅安装与游戏版本、加载器及导航引擎对应的单个运行包 JAR（跳过 `*-sources.jar`）。
 
 ---
 
@@ -72,7 +76,14 @@ Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1
   - Python：`test-harness-neoforge.py` `9/9`、`test-harness-lease-client.py` `28/28`、`test-harness-wake-bridge.py` `5/5` 通过；
   - 静态核查：5 个通用机器核心类 0 硬编码；内嵌 `baritone-api-neoforge-1.11.3.jar` SHA-256 `7f9f40952c49e78388e4e9ceaa6fd91a5b662238e06c997b3de5438177f99d8d` 与原件一致。
 
-### GitHub Release 附件清单（5 项）
+- **NeoForge 1.21.1 · NeoNavigator v2（`neoforge-1.21.1-0.9.3rc4-neonav-04`）**：
+  - Gradle `test --rerun`：**`314/314`** 通过（0 失败 / 0 错误 / 0 跳过）；Python `test-harness-neoforge.py` `9/9` 通过；ZIP CRC 校验通过，零 Baritone JAR / JarJar / 包 / GPL 许可。
+- **NeoForge 26.1.2 · ATM11 预备 · NeoNavigator v2（`neoforge-26.1.2-0.9.3rc4-neonav-01`）**：
+  - Gradle `test --rerun build`：**`314/314`** 通过（0 失败 / 0 错误 / 0 跳过）；Python `test-harness-neoforge.py` `9/9` 通过；7 个 Mixin / 21 个目标描述符与 MC 26.1.2 字节码逐一核验一致；ZIP CRC 校验通过，零 Baritone。
+- **NeoForge 26.2 · NeoNavigator v2（`neoforge-26.2-0.9.3rc4-neonav-01`）**：
+  - Gradle `test --rerun build`：**`314/314`** 通过（0 失败 / 0 错误 / 0 跳过）；Python `test-harness-neoforge.py` `9/9` 通过；7 个 Mixin / 21 个目标描述符与 MC 26.2 字节码逐一核验一致；ZIP CRC 校验通过，零 Baritone。
+
+### GitHub Release 附件清单（11 项）
 
 | 文件名 | 大小（字节） | SHA-256 |
 | :--- | ---: | :--- |
@@ -80,7 +91,13 @@ Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1
 | `logistics-companion-0.9.3rc4-sources.jar` | 15,315,566 | `a596021186c53ea509b4a256428c1a82eeef60b189c436bfff98b7f52a807685` |
 | `logistics-companion-neoforge-1.21.1-baritone-0.9.3rc4.jar` | 19,175,687 | `9cd893357363d6c4def9bf37e2cc903ad456b2271987dc45d6682c4a551e03af` |
 | `logistics-companion-neoforge-1.21.1-baritone-0.9.3rc4-sources.jar` | 11,948,612 | `4abc7b95df72e2d85d748a4c2d8ed96b1dce1e01530e932e772f43d42da7d9c1` |
-| `SHA256SUMS.txt` | 466 | 请见发布页校验文件 |
+| `logistics-companion-neoforge-1.21.1-neonav-0.9.3rc4.jar` | 14,408,218 | `e2656133cb7e3fe5d4f321a1e2ed154f14efc85dd1d2177a6b3e69518e734a7a` |
+| `logistics-companion-neoforge-1.21.1-neonav-0.9.3rc4-sources.jar` | 11,952,947 | `9e167f1719086fd48cf8e16096435ce1ad8244da89be52604b524130c7d15df2` |
+| `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4.jar` | 14,406,697 | `713d07338d00be0dd42c2633db302436679df54f20aa09c0c0b4ac49f8140626` |
+| `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4-sources.jar` | 11,955,208 | `1be5afb5ed9e9d0e0285ac12c0dac98a640d28734de7d13b015f67631bdabade` |
+| `logistics-companion-neoforge-26.2-neonav-0.9.3rc4.jar` | 14,411,459 | `c624fc16b3fa9ed62d46a00734e4dbe4b302a8f74346e4ab6ae2bb11ec21221f` |
+| `logistics-companion-neoforge-26.2-neonav-0.9.3rc4-sources.jar` | 11,953,001 | `cf04b3496093acc60bdf595b53ae6c429133214a8a2b634ccf6e7c77b69350f7` |
+| `SHA256SUMS.txt` | — | 请见发布页校验文件（覆盖以上 10 个 JAR） |
 
 ---
 
@@ -88,6 +105,28 @@ Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1
 
 本版当前为 **GitHub Pre-release**，目前全部自动化验证均在离线编译、单元测试与有状态确定性仿真器内完成，**尚未完成真实游戏整合包客户端联机实测**：
 - 真实整合包内陌生模组容器 / QED / 合金炉界面与服务端 `revision` 同步延迟、JEI 跨模组转移与 AE2 无线终端真实环境表现；
-- 5/8 任务中断 → `auto_isolated` → F8 核实解除 → `resume` 全链实机恢复与 Forge 客户端首次启动路径确认。
+- 5/8 任务中断 → `auto_isolated` → F8 核实解除 → `resume` 全链实机恢复与 Forge 客户端首次启动路径确认；
+- `1.21.1` / `26.1.2`（ATM11） / `26.2` 三个 **NeoNavigator v2** 包在真实客户端中的启动加载、F8 面板、配方同步、窗口焦点/按键与移动路径实测。
 
 请在独立备份测试存档中使用单一对应加载器运行包进行实机验证。
+
+---
+
+## 五、NeoNavigator v2 升级与 26.1.2 / 26.2 移植补充（2026-12-21）
+
+### 1. NeoNavigator v2 升级（`neoforge-1.21.1-0.9.3rc4-neonav-04`）
+- **规划核心与 3D 飞行启发**：clean-room 零破坏（`allowBreak=false` / `allowPlace=false`）；`NavGoal` 修复 3D 飞行垂直启发值低估（`MIN_FLY_ASCEND_Y_COST=2.3`、`MIN_FLY_DESCEND_Y_COST=2.0` 及 `yHeuristic`/`yBandHeuristic` 重载，严格保持可采纳）；`NavPlanner` 新增动态启发权重 `selectHeuristicWeight(...)`（常规/避让区 `1.001`、长距地面 >60 或飞行 >24 为 `1.08`）；`NavContext` 新增 `withYBounds(minY, maxY)` 与快照垂直窗口对齐。
+- **物理移动与地形感知**：`NavMoveModel` 支持脚手架顶层 `CLIMB_DOWN` 下降、O(1) 无分配安全软代价 `groundSafetyPenalty(...)`（熔岩/危险邻格 `+3.5`、跌落边缘 `+0.6`，不封死唯一通路）以及 1–3 格跑酷扩展（含 `FULL` 模式下带助跑格校验的 3 格冲刺跳）；`MoveAction.isCollinearSkippable()` 扩充支持 `DIAGONAL` 与 `FLY_DIAGONAL`；升级执行器控制与微脱困策略。
+- **纯净零 Baritone 构建**：`navEngine=neonav` 构建不包含任何 Baritone JAR、JarJar、包或 GPL 许可文件。
+
+### 2. Minecraft 26.2 与 26.1.2（ATM11 预备）移植
+- **工具链与依赖**：Java 25 + ModDevGradle `2.0.151`；
+  - `neoforge-26.2`：`NeoForge 26.2.0.95`（`[26.2,)`、`minecraft=[26.2,26.3)`）、`JEI 30.48.0.244`、`loaderVersion="[3,)"`；
+  - `neoforge-26.1.2`：`NeoForge 26.1.2.130`（`[26.1.2,)`、`minecraft=[26.1.2,26.2)`，兼容 `26.1.2.93`+）、`JEI 29.54.0.123`、`loaderVersion="[3,)"`。
+- **关键 API 与 Mixin 适配**：
+  - `MinecraftInputMixin` 改挂 `Window#onFocus(JZ)V`（26.x 已移除 `Minecraft#setWindowActive`）；12 个 `Screen` 子类迁移至 `extractRenderState` / `extractBackground` / `MouseButtonEvent` / `KeyEvent` / `CharacterEvent`；`DeskEditBox` / `NeoDeskEditBox` 迁移至 `addFormatter(EditBox.TextFormatter)`；`InputHooksTest` 更新为校验实际 26.x 目标签名。
+  - **GL/Vulkan 异步截图**：`HarnessController` 与 `VisualAssist.tick()` 改用异步回调直接 `writeToFile`；`VisualAssist.attach()` 改用非阻塞 `pendingPng` 缓存（不阻塞渲染线程）。
+  - **配方 / JEI / 石切机**：`ClientRecipes` 缓存 `RecipesReceivedEvent` 的 `RecipeMap` 与代际计数（并在断线时 `clear()`），配套 `OnDatapackSyncEvent` 同步原版配方类型；`JeiCompanionPlugin` 适配 JEI `30.48` / `29.54`；`VanillaMenuModel` 适配 `StonecutterMenu.getVisibleRecipes()`。
+  - **稳定性与差异修复**：修正 13 处 `WorldMemory.Inventory.items` 误替换；修复 `BedRestJob` `BED_RULE` 判定避免主世界被反向拒绝；迁移新实体/方块包名、`EnvironmentAttributes`、`Permissions.COMMANDS_GAMEMASTER`、`ServerboundMovePlayerPacket.Rot`（4 参数）、容器包记录、`FramerateLimitTracker`、`SoundManager#updateCategoryVolume` 与测试组件绑定。
+  - **26.2 → 26.1.2 增量回退**（6 处）：`.gui.screen()` → `.screen`、`.gui.setScreen(` → `.setScreen(`、`.gui.hud.isHidden()` → `.options.hideGui`、`.gameRenderer.mainRenderTarget()` → `.getMainRenderTarget()`、`Items.BED.white()` → `Items.WHITE_BED`、`EntityTypes.*` → `EntityType.*`。
+- **设置页规划**：按当前产品路线，F8 设置界面精简延后至 `1.0` 正式版进行。

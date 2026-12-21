@@ -104,7 +104,7 @@ final class MaterialPrepJob extends Actions.Job {
     this.dimensionId =
         Minecraft.getInstance().level == null
             ? "unknown"
-            : Minecraft.getInstance().level.dimension().location().toString();
+            : Minecraft.getInstance().level.dimension().identifier().toString();
     this.quantityMode = quantityMode;
     this.sources = sources;
     this.staging = staging == null ? List.of() : staging;
@@ -188,7 +188,7 @@ final class MaterialPrepJob extends Actions.Job {
     var mc = Minecraft.getInstance();
     if (Actions.job != null || mc.level == null || Store.data == null
         || Store.data.materialPrepTasks == null || Store.data.checkpoints == null) return;
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     for (var proof : Store.data.checkpoints.values()) {
       if (proof == null || !proof.has("prep_task")) continue;
       String phase = Agent.str(proof, "phase", "");
@@ -267,7 +267,7 @@ final class MaterialPrepJob extends Actions.Job {
     var preview = planned.toJson();
     if (args.has("stations")) {
       var mc = Minecraft.getInstance();
-      String dim = mc.level == null ? "unknown" : mc.level.dimension().location().toString();
+      String dim = mc.level == null ? "unknown" : mc.level.dimension().identifier().toString();
       Map<String, BlockPos> stationPos = stationPositions(args, dim);
       preview.add("stations", args.get("stations").deepCopy());
       preview.addProperty("station_preflight", "pending_live_inventory_and_menu_checks");
@@ -298,16 +298,11 @@ final class MaterialPrepJob extends Actions.Job {
             cold.addProperty("cycles", line.netDeficit());
             cold.addProperty("lamps", 5 * line.netDeficit());
             cold.addProperty("logs", 2 * line.netDeficit());
-            if (Store.config.legacyQedFallback) {
-              try {
-                QedCycle.checkRecipe();
-                cold.addProperty("recipe_available", true);
-              } catch (RuntimeException absent) {
-                cold.addProperty("recipe_available", false);
-              }
-            } else {
+            try {
+              QedCycle.checkRecipe();
               cold.addProperty("recipe_available", true);
-              cold.addProperty("execution_path", "generic_machine");
+            } catch (RuntimeException absent) {
+              cold.addProperty("recipe_available", false);
             }
             for (String name : List.of("strong_regeneration", "strong_healing"))
               cold.add(name, BrewRecipePlan.estimate(name, line.netDeficit()));
@@ -461,7 +456,7 @@ final class MaterialPrepJob extends Actions.Job {
     }
 
     var mc = Minecraft.getInstance();
-    String dim = mc.level == null ? "unknown" : mc.level.dimension().location().toString();
+    String dim = mc.level == null ? "unknown" : mc.level.dimension().identifier().toString();
     var existing = ProductionCheckpoint.findByKey(Store.data.materialPrepTasks, idKey);
     if (existing != null && !"resume".equals(act)) {
       var begin =
@@ -731,7 +726,7 @@ final class MaterialPrepJob extends Actions.Job {
 
   private static MaterialPrepPlan.PlanReport buildPlanFromArgs(JsonObject args) {
     var mc = Minecraft.getInstance();
-    String dim = mc.level == null ? "unknown" : mc.level.dimension().location().toString();
+    String dim = mc.level == null ? "unknown" : mc.level.dimension().identifier().toString();
     var dest = resolveContainer(args.get("destination"), dim);
     List<MaterialPrepPlan.PhysicalContainer> srcs = resolveSources(args.get("sources"), dim);
     List<MaterialPrepPlan.LineLedger> lines = parseLines(args, dest);
@@ -1012,7 +1007,7 @@ final class MaterialPrepJob extends Actions.Job {
     for (int i = 0; i < 36; i++) {
       var st = mc.player.getInventory().getItem(i);
       boolean protectedSlot =
-          !st.isEmpty() && (st.hasTag() || LogisticsRuntime.protectedItem(st));
+          !st.isEmpty() && (NeoItemCompat.hasTag(st) || LogisticsRuntime.protectedItem(st));
       slots.add(
           new InventoryCapacityPlanner.BagSlot(
               i,
@@ -1028,10 +1023,10 @@ final class MaterialPrepJob extends Actions.Job {
   private static int itemMaxStack(String itemId) {
     if (itemId.startsWith("minecraft:potion#")) return 1;
     try {
-      var rl = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+      var rl = net.minecraft.resources.Identifier.tryParse(itemId);
       if (rl == null) return 64;
       return Math.max(
-          1, new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl)).getMaxStackSize());
+          1, new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(rl)).getMaxStackSize());
     } catch (RuntimeException unknownItem) {
       return 64;
     }
@@ -1122,9 +1117,9 @@ final class MaterialPrepJob extends Actions.Job {
     int maxStack = 64;
     int perBatch = Math.max(1, found.amount());
     try {
-      var rl = net.minecraft.resources.ResourceLocation.tryParse(outId);
+      var rl = net.minecraft.resources.Identifier.tryParse(outId);
       if (rl != null) {
-        var output = new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl));
+        var output = new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(rl));
         outFp = WorldSense.fingerprint(output);
         maxStack = Math.max(1, output.getMaxStackSize());
       }
@@ -2280,7 +2275,7 @@ final class MaterialPrepJob extends Actions.Job {
       ItemStack st = slot.getItem();
       if (st.is(net.minecraft.world.item.Items.POTION)) {
         stock.merge(WorldSense.fingerprint(st), st.getCount(), Integer::sum);
-      } else if (!st.isEmpty() && !st.hasTag()) {
+      } else if (!st.isEmpty() && !NeoItemCompat.hasTag(st)) {
         stock.merge(BuiltInRegistries.ITEM.getKey(st.getItem()).toString(), st.getCount(), Integer::sum);
       }
     }
@@ -2477,7 +2472,7 @@ final class MaterialPrepJob extends Actions.Job {
       if (!st.isEmpty() && LogisticsRuntime.protectedItem(st)) continue;
       if (st.is(net.minecraft.world.item.Items.POTION)) {
         out.merge(WorldSense.fingerprint(st), st.getCount(), Integer::sum);
-      } else if (!st.isEmpty() && !st.hasTag()) {
+      } else if (!st.isEmpty() && !NeoItemCompat.hasTag(st)) {
         String id = BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
         if (!LogisticsRuntime.protectedId(id)) {
           out.merge(id, st.getCount(), Integer::sum);

@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
 
 /** Prepare -> normal child executor -> exact delivery receipts. Never replays a failed write. */
@@ -177,23 +178,24 @@ public final class LogisticsTask implements LocalRoutine {
         return;
       }
       var recipe =
-          mc().level.getRecipeManager().getAllRecipesFor(RecipeType.SMELTING).stream()
+          ClientRecipes.allFor(RecipeType.SMELTING).stream()
               .filter(
                   r ->
-                      r.getId().getNamespace().equals("minecraft")
-                          && Arrays.stream(r.getIngredients().get(0).getItems())
+                      r.id().identifier().getNamespace().equals("minecraft")
+                          && ClientRecipes.ingredientStacks(r.value().input()).stream()
                               .anyMatch(
                                   s ->
-                                      !s.hasTag()
+                                      !NeoItemCompat.hasTag(s)
                                           && BuiltInRegistries.ITEM
                                               .getKey(s.getItem())
                                               .toString()
                                               .equals(plan.input())))
-              .sorted(Comparator.comparing(r -> r.getId().toString()))
+              .sorted(Comparator.comparing(r -> r.id().identifier().toString()))
+              .map(RecipeHolder::value)
               .findFirst()
               .orElseThrow(() -> new IllegalArgumentException("没有匹配的普通炉配方"));
-      var result = recipe.getResultItem(mc().level.registryAccess());
-      if (result.hasTag()
+      var result = ClientRecipes.resultOf(recipe, mc().level);
+      if (NeoItemCompat.hasTag(result)
           || !BuiltInRegistries.ITEM.getKey(result.getItem()).toString().equals(plan.item()))
         throw new IllegalArgumentException("默认普通炉配方产物与委托不同，未投料");
       int each = result.getCount();
@@ -210,7 +212,7 @@ public final class LogisticsTask implements LocalRoutine {
         fetch(plan.input(), Math.min(64, inputMissing));
         return;
       }
-      int fuel = (inputCount * recipe.getCookingTime() + 1599) / 1600;
+      int fuel = (inputCount * recipe.cookingTime() + 1599) / 1600;
       int coal = usable("minecraft:coal"), charcoal = usable("minecraft:charcoal");
       if (Math.max(coal, charcoal) < fuel) {
         if (LogisticsRuntime.protectedId("minecraft:coal")) {

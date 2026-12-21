@@ -18,7 +18,7 @@ public final class ResourceTask {
   private final boolean wood;
   private final Consumer<String> done;
   private final String scope = Store.scope(),
-      dimension = mc().level.dimension().location().toString(),
+      dimension = mc().level.dimension().identifier().toString(),
       delivery;
   private int preparations, unloads;
   private boolean returnToCollection;
@@ -85,7 +85,7 @@ public final class ResourceTask {
         || block.equals("#minecraft:logs_that_burn")
         || block.matches("#minecraft:[a-z_]+_logs")) return true;
     if (block.startsWith("#")) return false;
-    var id = net.minecraft.resources.ResourceLocation.tryParse(block);
+    var id = net.minecraft.resources.Identifier.tryParse(block);
     return id != null
         && net.minecraft.core.registries.BuiltInRegistries.BLOCK
             .getOptional(id)
@@ -122,7 +122,7 @@ public final class ResourceTask {
     }
     if (epoch != Agent.epoch
         || !scope.equals(Store.scope())
-        || !dimension.equals(mc().level.dimension().location().toString())) {
+        || !dimension.equals(mc().level.dimension().identifier().toString())) {
       cancel();
       return;
     }
@@ -379,10 +379,10 @@ public final class ResourceTask {
 
   private void identifyDrops() {
     if (block.startsWith("#")) {
-      var id = net.minecraft.resources.ResourceLocation.tryParse(block.substring(1));
+      var id = net.minecraft.resources.Identifier.tryParse(block.substring(1));
       if (id != null)
         net.minecraft.core.registries.BuiltInRegistries.BLOCK
-            .getTag(
+            .get(
                 net.minecraft.tags.TagKey.create(
                     net.minecraft.core.registries.Registries.BLOCK, id))
             .ifPresent(
@@ -421,7 +421,7 @@ public final class ResourceTask {
     int n = 0;
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (!s.hasTag()
+      if (!NeoItemCompat.hasTag(s)
           && net.minecraft.core.registries.BuiltInRegistries.ITEM
               .getKey(s.getItem())
               .toString()

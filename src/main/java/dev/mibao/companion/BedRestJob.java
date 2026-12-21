@@ -13,7 +13,11 @@ final class BedRestJob extends Actions.Job {
   BedRestJob(JsonObject args, Consumer<String> done) {
     super(done);
     TaskReadiness.requireWorld(true);
-    if (!world.dimensionType().bedWorks())
+    var bedRule =
+        world.environmentAttributes().getDimensionValue(
+            net.minecraft.world.attribute.EnvironmentAttributes.BED_RULE);
+    if (bedRule.explodes()
+        || bedRule.canSleep() == net.minecraft.world.attribute.BedRule.Rule.NEVER)
       throw new IllegalArgumentException("[BED_UNSAFE_DIMENSION] 当前维度不可使用床");
     bed = Actions.target(args);
     if (!world.hasChunkAt(bed) || !(world.getBlockState(bed).getBlock() instanceof BedBlock))

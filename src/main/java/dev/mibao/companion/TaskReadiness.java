@@ -51,12 +51,14 @@ public final class TaskReadiness {
         if (i < 9)
           workSlots.add(
               new WorkSlotPolicy.Slot(
-                  BuiltInRegistries.ITEM.getKey(s.getItem()).toString(), s.isEmpty(), s.hasTag()));
+                  BuiltInRegistries.ITEM.getKey(s.getItem()).toString(),
+                  s.isEmpty(),
+                  NeoItemCompat.hasTag(s)));
         if (s.isEmpty()) {
           empty++;
           if (i < 9) hotbar++;
         } else {
-          if (!s.hasTag())
+          if (!NeoItemCompat.hasTag(s))
             stock.merge(
                 BuiltInRegistries.ITEM.getKey(s.getItem()).toString(), s.getCount(), Integer::sum);
           if (s.getItem() instanceof AxeItem
@@ -67,13 +69,13 @@ public final class TaskReadiness {
       out.addProperty("empty_hotbar_slots", hotbar);
       out.addProperty(
           "work_slot_candidate",
-          WorkSlotPolicy.choose(workSlots, mc().player.getInventory().selected));
+          WorkSlotPolicy.choose(workSlots, mc().player.getInventory().getSelectedSlot()));
       out.addProperty(
           "work_slot_semantics",
           "empty or ordinary-stack swap; existing hotbar tools need no spare slot");
       if (Set.of("craft", "wood").contains(kind)
           && hotbar == 0
-          && WorkSlotPolicy.choose(workSlots, mc().player.getInventory().selected) < 0)
+          && WorkSlotPolicy.choose(workSlots, mc().player.getInventory().getSelectedSlot()) < 0)
         issues.add("快捷栏均被保护；现有工具可直接用，新工具或工作站可能需要人工腾格");
       if (empty == 0) issues.add("背包没有空位；可先organize_inventory合并主背包相同ID/NBT堆叠，不能合并再按明确交付箱存货");
       if (kind.equals("wood") && !axe) issues.add("没有可用斧子，将先尝试用普通材料制作；材料不足就停止");
@@ -88,7 +90,7 @@ public final class TaskReadiness {
                 .anyMatch(
                     p ->
                         p.present
-                            && p.dimension.equals(mc().level.dimension().location().toString())
+                            && p.dimension.equals(mc().level.dimension().identifier().toString())
                             && p.block.equals("minecraft:crafting_table")
                             && new net.minecraft.core.BlockPos(p.x, p.y, p.z)
                                     .distSqr(mc().player.blockPosition())

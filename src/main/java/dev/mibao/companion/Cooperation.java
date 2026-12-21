@@ -83,7 +83,7 @@ public final class Cooperation {
   private static void pruneStaleHeldKeys() {
     var mc = mc();
     if (mc == null || mc.getWindow() == null || keys.isEmpty()) return;
-    long window = mc.getWindow().getWindow();
+    long window = mc.getWindow().handle();
     keys.removeIf(code -> GLFW.glfwGetKey(window, code) != GLFW.GLFW_PRESS);
   }
 
@@ -94,10 +94,10 @@ public final class Cooperation {
     }
     pruneStaleHeldKeys();
     double[] a = {0}, b = {0};
-    GLFW.glfwGetCursorPos(mc().getWindow().getWindow(), a, b);
+    GLFW.glfwGetCursorPos(mc().getWindow().handle(), a, b);
     if (haveMouse
         && mc().screen == null
-        && GLFW.glfwGetWindowAttrib(mc().getWindow().getWindow(), GLFW.GLFW_FOCUSED) == 1
+        && GLFW.glfwGetWindowAttrib(mc().getWindow().handle(), GLFW.GLFW_FOCUSED) == 1
         && (Math.abs(a[0] - x) + Math.abs(b[0] - y) > 1)) human("人工调整视角", false);
     x = a[0];
     y = b[0];
@@ -109,7 +109,7 @@ public final class Cooperation {
     if (CooperativePolicy.yield(
         active(),
         waiting,
-        !keys.isEmpty() || (active() && mc().getWindow() != null && modifierHeld(mc().getWindow().getWindow())),
+        !keys.isEmpty() || (active() && mc().getWindow() != null && modifierHeld(mc().getWindow().handle())),
         menuOwned,
         mc().screen != null,
         Store.config.cooperativeResume.equals("MANUAL"),

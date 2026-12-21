@@ -104,7 +104,7 @@ public final class CompanionIdentity {
                   : net.minecraft.client.Minecraft.getInstance()
                       .level
                       .dimension()
-                      .location()
+                      .identifier()
                       .toString(),
               kind,
               TaskTimeline.clean(text, Store.config == null ? "" : Store.config.apiKey));

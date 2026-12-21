@@ -56,14 +56,14 @@ public final class SmeltJob extends Actions.Job {
     station = CookingStation.current();
     if (recipe.getType() != station.recipes())
       throw new IllegalArgumentException("[WRONG_RECIPE_TYPE] 炉型与配方不符");
-    cookingTicks = count * recipe.getCookingTime();
-    fuel = (count * recipe.getCookingTime() + 1599) / 1600;
-    output = recipe.getResultItem(mc().level.registryAccess()).copy();
-    if (output.hasTag() || output.getCount() * count > output.getMaxStackSize() || fuel > 64)
+    cookingTicks = count * recipe.cookingTime();
+    fuel = (count * recipe.cookingTime() + 1599) / 1600;
+    output = ClientRecipes.resultOf(recipe, mc().level).copy();
+    if (NeoItemCompat.hasTag(output) || output.getCount() * count > output.getMaxStackSize() || fuel > 64)
       throw new IllegalArgumentException("一批熔炼产物须能放入一个普通产物槽");
     deadline =
         System.currentTimeMillis()
-            + Math.min(1_200_000L, 60_000L + count * recipe.getCookingTime() * 100L);
+            + Math.min(1_200_000L, 60_000L + count * recipe.cookingTime() * 100L);
   }
 
   private void refresh() {
@@ -91,7 +91,7 @@ public final class SmeltJob extends Actions.Job {
 
   private static boolean plain(ItemStack s, String id) {
     return !s.isEmpty()
-        && !s.hasTag()
+        && !NeoItemCompat.hasTag(s)
         && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(id);
   }
 
@@ -288,7 +288,7 @@ public final class SmeltJob extends Actions.Job {
     if (phase == 2) {
       if (!clicks.isEmpty()) {
         var c = clicks.removeFirst();
-        issue(c[0], c[1], ClickType.PICKUP);
+        issue(c[0], c[1], ContainerInput.PICKUP);
         return;
       }
       if (remaining == 0) {
@@ -346,7 +346,7 @@ public final class SmeltJob extends Actions.Job {
       var produced = m.getSlot(2).getItem();
       if (!incoming.isEmpty() && !plain(incoming, input)
           || !burning.isEmpty() && (!plain(burning, fuelId) || burning.getCount() > fuelLimit)
-          || !produced.isEmpty() && !ItemStack.isSameItemSameTags(output, produced)
+          || !produced.isEmpty() && !NeoItemCompat.isSameItemSameTags(output, produced)
           || !InventoryTolerance.furnaceBalance(
               count, incoming.getCount(), produced.getCount(), output.getCount())) {
         finish("部分完成：炉内输入/燃料/产物不再符合本次投料，停止且不重复投料；请重新观察");
@@ -361,15 +361,15 @@ public final class SmeltJob extends Actions.Job {
         RestockTask.latest.progress =
             "炉中已同步 " + result.getCount() + " / " + (count * output.getCount()) + " 个，尚未取出";
       }
-      if (ItemStack.isSameItemSameTags(output, result)
+      if (NeoItemCompat.isSameItemSameTags(output, result)
           && result.getCount() == count * output.getCount()
           && !m.getSlot(0).hasItem()) {
         expected.merge(WorldSense.fingerprint(output), count * output.getCount(), Integer::sum);
         phase = 4;
-        issue(2, 0, ClickType.QUICK_MOVE);
+        issue(2, 0, ContainerInput.QUICK_MOVE);
         return;
       }
-      if (!result.isEmpty() && !ItemStack.isSameItemSameTags(result, output)) {
+      if (!result.isEmpty() && !NeoItemCompat.isSameItemSameTags(result, output)) {
         finish("部分完成：熔炉出现非目标产物，停止");
         return;
       }
@@ -402,7 +402,7 @@ public final class SmeltJob extends Actions.Job {
 
   private int countItem(String id) {
     int total = 0;
-    for (var stack : mc().player.getInventory().items)
+    for (var stack : mc().player.getInventory().getNonEquipmentItems())
       if (plain(stack, id)) total += stack.getCount();
     var m = mc().player.containerMenu;
     if (m == menu)
@@ -416,7 +416,7 @@ public final class SmeltJob extends Actions.Job {
     var player = mc().player;
     var furnace = player.containerMenu;
     int inventory = 0;
-    for (var stack : player.getInventory().items)
+    for (var stack : player.getInventory().getNonEquipmentItems())
       if (plain(stack, input)) inventory += stack.getCount();
     var carried = furnace.getCarried();
     var ingredient = furnace.getSlot(0).getItem();
@@ -427,7 +427,7 @@ public final class SmeltJob extends Actions.Job {
             inventory,
             plain(carried, input) ? carried.getCount() : 0,
             plain(ingredient, input) ? ingredient.getCount() : 0,
-            ItemStack.isSameItemSameTags(output, product) ? product.getCount() : 0,
+            NeoItemCompat.isSameItemSameTags(output, product) ? product.getCount() : 0,
             confirmedTaken,
             source == null ? "furnace:menu#" + furnace.containerId
                 : "furnace@" + source.getX() + "," + source.getY() + "," + source.getZ(),
@@ -538,11 +538,11 @@ public final class SmeltJob extends Actions.Job {
   }
 
   static int burnTime(ItemStack stack, CookingStation station) {
-    if (stack.isEmpty() || stack.hasTag() || stack.isDamageableItem()) return 0;
+    if (stack.isEmpty() || NeoItemCompat.hasTag(stack) || stack.isDamageableItem()) return 0;
     // Container-returning fuels need their own inventory ledger, so keep them separate.
-    if (stack.hasCraftingRemainingItem()) return 0;
+    if (ClientRecipes.hasCraftingRemainder(stack)) return 0;
     return FieldProof.fuelTicks(
-        net.minecraftforge.common.ForgeHooks.getBurnTime(stack, station.recipes()),
+        stack.getBurnTime(station.recipes(), mc().level.fuelValues()),
         station.menu() != FurnaceMenu.class);
   }
 
@@ -550,11 +550,11 @@ public final class SmeltJob extends Actions.Job {
 
   /** Items the fuel slot can hold for this fuel id, never above 64. */
   private static int fuelCapacity(AbstractContainerMenu m, String id) {
-    var item = BuiltInRegistries.ITEM.get(new net.minecraft.resources.ResourceLocation(id));
+    var item = BuiltInRegistries.ITEM.getValue(NeoItemCompat.rl(id));
     return Math.min(64, m.getSlot(1).getMaxStackSize(new ItemStack(item)));
   }
 
-  private void issue(int slot, int button, ClickType type) {
+  private void issue(int slot, int button, ContainerInput type) {
     if (beforeBlueprintWrite != null) {
       var hook = beforeBlueprintWrite;
       beforeBlueprintWrite = null;

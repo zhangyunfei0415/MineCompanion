@@ -18,10 +18,15 @@ public final class MeleeOps {
   }
 
   public static boolean weapon(ItemStack s) {
-    return !s.isEmpty()
-        && !(s.getItem() instanceof ProjectileWeaponItem)
-        && s.getAttributeModifiers(EquipmentSlot.MAINHAND).containsKey(Attributes.ATTACK_DAMAGE)
-        && (!s.isDamageableItem() || s.getMaxDamage() - s.getDamageValue() > 2);
+    if (s.isEmpty() || s.getItem() instanceof ProjectileWeaponItem) return false;
+    if (s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() <= 2) return false;
+    boolean[] hasDamage = {false};
+    s.forEachModifier(
+        EquipmentSlot.MAINHAND,
+        (attr, mod) -> {
+          if (attr.equals(Attributes.ATTACK_DAMAGE)) hasDamage[0] = true;
+        });
+    return hasDamage[0];
   }
 
   public static int bestWeapon(boolean hotbarOnly) {
@@ -30,12 +35,14 @@ public final class MeleeOps {
     for (int i = 0; i < (hotbarOnly ? 9 : 36); i++) {
       var s = mc().player.getInventory().getItem(i);
       if (!weapon(s)) continue;
-      double damage = 1, speed = 4;
-      for (var a : s.getAttributeModifiers(EquipmentSlot.MAINHAND).get(Attributes.ATTACK_DAMAGE))
-        damage += a.getAmount();
-      for (var a : s.getAttributeModifiers(EquipmentSlot.MAINHAND).get(Attributes.ATTACK_SPEED))
-        speed += a.getAmount();
-      double value = damage * Math.max(.1, speed) + (s.getItem() instanceof SwordItem ? 2 : 0);
+      double[] stats = {1, 4};
+      s.forEachModifier(
+          EquipmentSlot.MAINHAND,
+          (attr, mod) -> {
+            if (attr.equals(Attributes.ATTACK_DAMAGE)) stats[0] += mod.amount();
+            else if (attr.equals(Attributes.ATTACK_SPEED)) stats[1] += mod.amount();
+          });
+      double value = stats[0] * Math.max(.1, stats[1]) + (s.is(net.minecraft.tags.ItemTags.SWORDS) ? 2 : 0);
       if (value > score) {
         score = value;
         best = i;
@@ -68,7 +75,7 @@ public final class MeleeOps {
   }
 
   public static double reach() {
-    return Math.max(0, Math.min(3, mc().player.getEntityReach()) - .15);
+    return Math.max(0, Math.min(3, NeoItemCompat.entityReach()) - .15);
   }
 
   public static Vec3 aim(LivingEntity e) {

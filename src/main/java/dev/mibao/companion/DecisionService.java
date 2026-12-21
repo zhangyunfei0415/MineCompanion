@@ -110,7 +110,7 @@ public final class DecisionService {
     position.addProperty("z", mc.player.getBlockZ());
     snapshot.add("position", position);
     snapshot.addProperty("scope", Store.scope());
-    snapshot.addProperty("dimension", mc.level.dimension().location().toString());
+    snapshot.addProperty("dimension", mc.level.dimension().identifier().toString());
     snapshot.addProperty("epoch", Agent.epoch);
     snapshot.addProperty("observed_at", System.currentTimeMillis());
     snapshot.addProperty("health", mc.player.getHealth());

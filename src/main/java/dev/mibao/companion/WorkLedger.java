@@ -15,7 +15,7 @@ public final class WorkLedger {
     if (Store.data.workLedger == null) Store.data.workLedger = new ArrayList<>();
     Entry e = new Entry();
     e.at = System.currentTimeMillis();
-    e.dimension = mc.level.dimension().location().toString();
+    e.dimension = mc.level.dimension().identifier().toString();
     e.kind = kind;
     e.text = Rules.clean(text, 1500);
     Store.data.workLedger.add(e);

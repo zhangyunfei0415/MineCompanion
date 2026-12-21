@@ -8,12 +8,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.*;
-import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Monster;
-import net.minecraft.world.entity.npc.AbstractVillager;
+import net.minecraft.world.entity.npc.villager.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.GameType;
@@ -118,7 +118,7 @@ public final class DutyScheduler {
       nextFollowRetryAt = 0L;
       runtimeState = "值守中";
       detail = reason == null || reason.isBlank() ? duty().modeEnum().label : reason;
-      if (mc().level != null) lastDimension = mc().level.dimension().location().toString();
+      if (mc().level != null) lastDimension = mc().level.dimension().identifier().toString();
       if (duty().modeEnum() == CompanionDuty.Mode.ESCORT_GUARD)
         FollowControl.ensureFollowingSaved();
     } else {
@@ -165,7 +165,7 @@ public final class DutyScheduler {
     BlockPos cell = Navigator.standingCell();
     var d = duty();
     d.hasHome = true;
-    d.homeDimension = mc.level.dimension().location().toString();
+    d.homeDimension = mc.level.dimension().identifier().toString();
     d.homeX = cell.getX();
     d.homeY = cell.getY();
     d.homeZ = cell.getZ();
@@ -258,7 +258,7 @@ public final class DutyScheduler {
   public static void tick() {
     var mc = mc();
     if (mc.player == null || mc.level == null) return;
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     if (!lastDimension.isEmpty() && !lastDimension.equals(dim)) {
       if (armed && duty().modeEnum() != CompanionDuty.Mode.ESCORT_GUARD) {
         disarmForSafety("维度切换，值守进入安全待命");
@@ -351,8 +351,8 @@ public final class DutyScheduler {
               : Store.config.owner == null ? "" : Store.config.owner.trim();
       for (var info : mc.getConnection().getOnlinePlayers()) {
         var prof = info.getProfile();
-        if ((followId != null && followId.equals(prof.getId()))
-            || (!ownerName.isBlank() && ownerName.equalsIgnoreCase(prof.getName()))) {
+        if ((followId != null && followId.equals(prof.id()))
+            || (!ownerName.isBlank() && ownerName.equalsIgnoreCase(prof.name()))) {
           ownerOnline = true;
           break;
         }
@@ -382,7 +382,7 @@ public final class DutyScheduler {
     BlockPos homePos = new BlockPos(d.homeX, d.homeY, d.homeZ);
     boolean homeReachable =
         d.hasHome
-            && mc.level.dimension().location().toString().equals(d.homeDimension)
+            && mc.level.dimension().identifier().toString().equals(d.homeDimension)
             && mc.level.hasChunkAt(homePos)
             && mc.player.blockPosition().distSqr(homePos) <= 96.0 * 96.0;
     var tr =
@@ -410,7 +410,7 @@ public final class DutyScheduler {
         && loadedOwner != null) {
       FollowControl.select(
           new FollowControl.Target(
-              loadedOwner.getUUID(), loadedOwner.getGameProfile().getName(), loadedOwner));
+              loadedOwner.getUUID(), loadedOwner.getGameProfile().name(), loadedOwner));
     }
     WorkLedger.add("duty", "自主切档：" + tr.reason());
     Companion.notifyUser(tr.reason());
@@ -422,7 +422,7 @@ public final class DutyScheduler {
     var mc = mc();
     for (int i = 0; i < 36; i++) {
       var s = mc.player.getInventory().getItem(i);
-      if (s.isEmpty() || s.getFoodProperties(mc.player) == null) continue;
+      if (s.isEmpty() || s.get(net.minecraft.core.component.DataComponents.FOOD) == null) continue;
       String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
       if (!ControlPolicy.FOOD.contains(id)) continue;
       autoEatRefilling = true;
@@ -676,7 +676,7 @@ public final class DutyScheduler {
                 || m instanceof AbstractHorse horse && horse.isTamed();
         boolean friendlyNpc =
             m instanceof AbstractVillager
-                || m instanceof net.minecraft.world.entity.animal.IronGolem;
+                || m instanceof net.minecraft.world.entity.animal.golem.IronGolem;
         boolean boss = m instanceof WitherBoss || m instanceof EnderDragon;
         var decision =
             d.evaluateGuardTarget(
@@ -1150,7 +1150,7 @@ public final class DutyScheduler {
     for (int i = 0; i < 36; i++) {
       var s = mc.player.getInventory().getItem(i);
       if (s.is(Items.BOW) && s.getMaxDamage() - s.getDamageValue() > 2) bow = true;
-      if (s.is(Items.ARROW) && !s.hasTag()) arrow = true;
+      if (s.is(Items.ARROW) && !NeoItemCompat.hasTag(s)) arrow = true;
     }
     return bow && arrow;
   }
@@ -1166,15 +1166,16 @@ public final class DutyScheduler {
       var stack = p.getInventory().getItem(slot);
       if (stack.isEmpty()) continue;
       // NBT stacks (filled shulkers, enchanted books, named items...) are never auto-deposited.
-      if (stack.hasTag()) continue;
+      if (NeoItemCompat.hasTag(stack)) continue;
       String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
       counts.merge(id, stack.getCount(), Integer::sum);
       firstSlot.putIfAbsent(id, slot);
       plainFilter.putIfAbsent(id, WorldSense.fingerprint(stack));
       Item item = stack.getItem();
       boolean equipment =
-          item instanceof TieredItem
-              || item instanceof ArmorItem
+          stack.has(net.minecraft.core.component.DataComponents.TOOL)
+              || stack.has(net.minecraft.core.component.DataComponents.WEAPON)
+              || stack.has(net.minecraft.core.component.DataComponents.EQUIPPABLE)
               || item instanceof ProjectileWeaponItem
               || item instanceof ShieldItem
               || item instanceof TridentItem
@@ -1184,7 +1185,7 @@ public final class DutyScheduler {
       boolean protectedOrMandatory =
           Store.data.bag.protectedItems.contains(id) || Store.data.bag.mandatory.contains(id);
       if (stack.isDamageableItem()
-          || stack.isEdible()
+          || NeoItemCompat.isEdible(stack)
           || equipment
           || protectedOrMandatory) {
         blocked.put(id, true);

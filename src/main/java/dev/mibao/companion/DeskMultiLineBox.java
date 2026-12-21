@@ -1,14 +1,19 @@
 package dev.mibao.companion;
 
 import java.util.function.Consumer;
-import net.minecraft.SharedConstants;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractScrollWidget;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractScrollArea;
+import net.minecraft.client.gui.components.AbstractTextAreaWidget;
 import net.minecraft.client.gui.components.MultilineTextField;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.StringUtil;
 
 /**
  * Theme-adaptive scrollable multi-line text editor wrapping {@link MultilineTextField}.
@@ -16,7 +21,7 @@ import net.minecraft.network.chat.Component;
  * borders, text, placeholders, selections, and carets follow {@link UiTheme} with zero drop shadow
  * blur under light themes.
  */
-public final class DeskMultiLineBox extends AbstractScrollWidget {
+public final class DeskMultiLineBox extends AbstractTextAreaWidget {
   private final Font boxFont;
   private final Component placeholder;
   private final MultilineTextField textField;
@@ -36,7 +41,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
       int height,
       Component placeholder,
       Component message) {
-    super(x, y, width, height, message);
+    super(x, y, width, height, message, AbstractScrollArea.defaultSettings(font.lineHeight));
     this.boxFont = font;
     this.placeholder = placeholder == null ? Component.empty() : placeholder;
     int innerW = Math.max(20, width - totalInnerPadding() - 6);
@@ -85,12 +90,21 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
     return inClip(my) && super.isMouseOver(mx, my);
   }
 
+  private boolean withinContentPoint(double mx, double my) {
+    return mx >= getInnerLeft()
+        && mx < getInnerLeft() + getWidth() - totalInnerPadding()
+        && my >= getInnerTop()
+        && my < getInnerTop() + getHeight() - totalInnerPadding();
+  }
+
   @Override
-  public boolean mouseClicked(double mx, double my, int button) {
+  public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+    double mx = event.x(), my = event.y();
+    int button = event.button();
     if (!visible || !inClip(my)) return false;
     int sbLeft = getX() + getWidth() - 8;
     int sbRight = getX() + getWidth();
-    if (scrollbarVisible()
+    if (scrollable()
         && button == 0
         && mx >= sbLeft
         && mx <= sbRight
@@ -102,9 +116,9 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
       setFocused(true);
       return true;
     }
-    if (super.mouseClicked(mx, my, button)) {
-      if (withinContentAreaPoint(mx, my) && button == 0) {
-        boolean shift = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+    if (super.mouseClicked(event, doubleClick)) {
+      if (withinContentPoint(mx, my) && button == 0) {
+        boolean shift = Minecraft.getInstance().hasShiftDown();
         if (shift && selAnchor < 0) selAnchor = textField.cursor();
         textField.setSelecting(shift);
         seekCursorScreen(mx, my);
@@ -116,9 +130,11 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
   }
 
   @Override
-  public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+  public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+    double mx = event.x(), my = event.y();
+    int button = event.button();
     if (button == 0 && draggingBar) {
-      int ms = Math.max(1, getMaxScrollAmount());
+      int ms = Math.max(1, maxScrollAmount());
       int trackH = Math.max(12, getHeight() - 6);
       int viewH = Math.max(1, getHeight() - totalInnerPadding());
       int thumbH = Math.max(12, Math.min(trackH, (int) ((long) trackH * viewH / Math.max(1L, viewH + ms))));
@@ -127,48 +143,48 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
       setScrollAmount(Math.max(0.0, Math.min(ms, next)));
       return true;
     }
-    if (super.mouseDragged(mx, my, button, dx, dy)) return true;
-    if (visible && isFocused() && withinContentAreaPoint(mx, my) && button == 0) {
+    if (super.mouseDragged(event, dx, dy)) return true;
+    if (visible && isFocused() && withinContentPoint(mx, my) && button == 0) {
       if (selAnchor < 0) selAnchor = textField.cursor();
       textField.setSelecting(true);
       seekCursorScreen(mx, my);
-      textField.setSelecting(net.minecraft.client.gui.screens.Screen.hasShiftDown());
+      textField.setSelecting(Minecraft.getInstance().hasShiftDown());
       return true;
     }
     return false;
   }
 
   @Override
-  public boolean mouseReleased(double mx, double my, int button) {
-    if (button == 0 && draggingBar) {
+  public boolean mouseReleased(MouseButtonEvent event) {
+    if (event.button() == 0 && draggingBar) {
       draggingBar = false;
       return true;
     }
-    return super.mouseReleased(mx, my, button);
+    return super.mouseReleased(event);
   }
 
   @Override
-  public boolean mouseScrolled(double mx, double my, double delta) {
-    if (!inClip(my) || !isMouseOver(mx, my) || !scrollbarVisible()) return false;
-    return super.mouseScrolled(mx, my, delta);
+  public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
+    if (!inClip(my) || !isMouseOver(mx, my) || !scrollable()) return false;
+    return super.mouseScrolled(mx, my, scrollX, scrollY);
   }
 
-  public boolean tryScrollInside(double mx, double my, double delta) {
-    if (!visible || !inClip(my) || !isMouseOver(mx, my) || !scrollbarVisible()) return false;
-    if (delta > 0 && scrollAmount() <= 0.001) return false;
-    if (delta < 0 && scrollAmount() >= getMaxScrollAmount() - 0.001) return false;
-    return super.mouseScrolled(mx, my, delta);
+  public boolean tryScrollInside(double mx, double my, double scrollX, double scrollY) {
+    if (!visible || !inClip(my) || !isMouseOver(mx, my) || !scrollable()) return false;
+    if (scrollY > 0 && scrollAmount() <= 0.001) return false;
+    if (scrollY < 0 && scrollAmount() >= maxScrollAmount() - 0.001) return false;
+    return super.mouseScrolled(mx, my, scrollX, scrollY);
   }
 
   @Override
-  public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+  public boolean keyPressed(KeyEvent event) {
     if (!visible || !isFocused()) return false;
-    boolean shift = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+    boolean shift = Minecraft.getInstance().hasShiftDown();
     if (shift && selAnchor < 0) selAnchor = textField.cursor();
-    if (keyCode == 65 && net.minecraft.client.gui.screens.Screen.hasControlDown()) {
+    if (event.key() == 65 && Minecraft.getInstance().hasControlDown()) {
       selAnchor = 0;
     }
-    boolean handled = textField.keyPressed(keyCode);
+    boolean handled = textField.keyPressed(event);
     if (!textField.hasSelection()) {
       selAnchor = textField.cursor();
     }
@@ -176,9 +192,9 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
   }
 
   @Override
-  public boolean charTyped(char ch, int modifiers) {
-    if (visible && isFocused() && SharedConstants.isAllowedChatCharacter(ch)) {
-      textField.insertText(Character.toString(ch));
+  public boolean charTyped(CharacterEvent event) {
+    if (visible && isFocused() && event.isAllowedChatCharacter()) {
+      textField.insertText(event.codepointAsString());
       selAnchor = textField.cursor();
       return true;
     }
@@ -186,7 +202,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
   }
 
   @Override
-  protected void renderBackground(GuiGraphics g) {
+  protected void extractBackground(GuiGraphicsExtractor g) {
     UiTheme t = UiTheme.current();
     int fill = isFocused() ? t.cardBg() : isHovered() ? t.cardHover() : t.inputBg();
     int border =
@@ -200,15 +216,15 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
   }
 
   @Override
-  protected void renderBorder(GuiGraphics g, int x, int y, int w, int h) {
-    // Border already rendered cleanly inside renderBackground.
+  protected void extractBorder(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    // Border already rendered cleanly inside extractBackground.
   }
 
   @Override
-  protected void renderDecorations(GuiGraphics g) {
-    if (scrollbarVisible()) {
+  protected void extractDecorations(GuiGraphicsExtractor g) {
+    if (scrollable()) {
       UiTheme t = UiTheme.current();
-      int maxScr = Math.max(1, getMaxScrollAmount());
+      int maxScr = Math.max(1, maxScrollAmount());
       int viewH = Math.max(1, getHeight() - totalInnerPadding());
       UiDraw.drawScrollbar(
           g,
@@ -247,7 +263,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
   }
 
   @Override
-  protected void renderContents(GuiGraphics g, int mx, int my, float delta) {
+  protected void extractContents(GuiGraphicsExtractor g, int mx, int my, float delta) {
     UiTheme t = UiTheme.current();
     String value = textField.value();
     int pad = innerPadding();
@@ -255,7 +271,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
     int lineY = getY() + pad;
 
     if (value.isEmpty() && !isFocused()) {
-      g.drawWordWrap(
+      g.textWithWordWrap(
           boxFont,
           placeholder,
           startX,
@@ -316,7 +332,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
               lineY + boxFont.lineHeight,
               UiTheme.withAlpha(t.accent(), t.light() ? 68 : 88));
         }
-        g.drawString(boxFont, lineText, startX, lineY, t.text(), false);
+        g.text(boxFont, lineText, startX, lineY, t.text(), false);
       }
       if (!cursorDrawn && cursor >= line.begin() && cursor <= line.end()) {
         cursorX = startX + boxFont.width(value.substring(line.begin(), cursor));
@@ -327,7 +343,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
     }
 
     if (value.isEmpty() && !placeholder.getString().isEmpty()) {
-      g.drawString(
+      g.text(
           boxFont,
           boxFont.plainSubstrByWidth(placeholder.getString(), Math.max(20, getWidth() - 16)),
           startX,
@@ -347,7 +363,7 @@ public final class DeskMultiLineBox extends AbstractScrollWidget {
   }
 
   @Override
-  protected boolean scrollbarVisible() {
+  protected boolean scrollable() {
     return getInnerHeight() > Math.max(1, getHeight() - totalInnerPadding());
   }
 

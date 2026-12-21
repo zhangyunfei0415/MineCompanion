@@ -4,9 +4,11 @@ import com.google.gson.*;
 import java.util.*;
 import net.minecraft.client.*;
 import net.minecraft.client.gui.screens.inventory.*;
-import net.minecraft.client.player.Input;
+import net.minecraft.client.player.ClientInput;
+import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraftforge.client.settings.KeyModifier;
+import net.neoforged.neoforge.client.settings.KeyModifier;
 
 public final class PlayerControls {
   private static final InputOwnership<KeyMapping> held = new InputOwnership<>();
@@ -41,7 +43,8 @@ public final class PlayerControls {
     return mc != null && mc.player != null && mc.level != null && mc.player.isAlive()
         && Agent.enabled && !Agent.paused && mc.screen == null && !mc.isPaused()
         && !LocalDialogue.editing && Companion.inputFocusPermitted()
-        && !BaritoneNavigation.externalActive()
+        && !NavigationEngine.anyExternalActive()
+        && !dev.mibao.companion.neo.input.InputControl.isArmed()
         && !Cooperation.yielding();
   }
 
@@ -83,42 +86,64 @@ public final class PlayerControls {
     ticks++;
   }
 
-  static long vanillaTicks() {
-    return ticks;
-  }
-
   static boolean mergedSneak(boolean vanilla, boolean ai) {
     return vanilla || ai;
   }
 
-  public static void applyMovementOverlay(LocalPlayer player, Input input) {
+  public static void setMoveVector(ClientInput input, float leftImpulse, float forwardImpulse) {
+    float lenSq = leftImpulse * leftImpulse + forwardImpulse * forwardImpulse;
+    Vec2 v =
+        lenSq > 1.0f
+            ? new Vec2(leftImpulse, forwardImpulse).normalized()
+            : new Vec2(leftImpulse, forwardImpulse);
+    ((dev.mibao.companion.neo.mixin.ClientInputAccessor) input).minecompanion$setMoveVector(v);
+  }
+
+  public static void applyMovementOverlay(LocalPlayer player, ClientInput input) {
     var mc = mc();
     if (mc == null || mc.player != player || mc.screen != null) return;
-    boolean external = BaritoneNavigation.externalActive();
+    boolean external = NavigationEngine.anyExternalActive()
+        || dev.mibao.companion.neo.input.InputControl.isArmed();
+    Input k = input.keyPresses == null ? Input.EMPTY : input.keyPresses;
+    boolean up = k.forward();
+    boolean down = k.backward();
+    boolean left = k.left();
+    boolean right = k.right();
+    boolean jump = k.jump();
+    boolean shift = k.shift();
+    boolean sprint = k.sprint();
+    float forwardImpulse = (up ? 1 : 0) - (down ? 1 : 0);
+    float leftImpulse = (left ? 1 : 0) - (right ? 1 : 0);
     if (LocalDialogue.editing || (WatchMode.active() && !external)) {
-      input.up = input.down = input.left = input.right = input.jumping = input.shiftKeyDown = false;
-      input.forwardImpulse = input.leftImpulse = 0;
+      up = down = left = right = jump = shift = sprint = false;
+      forwardImpulse = leftImpulse = 0;
     }
-    if (!authorized() || !movementCurrent()) return;
+    if (!authorized() || !movementCurrent()) {
+      input.keyPresses = new Input(up, down, left, right, jump, shift, sprint);
+      setMoveVector(input, leftImpulse, forwardImpulse);
+      return;
+    }
     var o = mc.options;
     boolean directional = held.contains(o.keyUp) || held.contains(o.keyDown)
         || held.contains(o.keyLeft) || held.contains(o.keyRight);
     if (directional) {
-      input.up |= held.contains(o.keyUp);
-      input.down |= held.contains(o.keyDown);
-      input.left |= held.contains(o.keyLeft);
-      input.right |= held.contains(o.keyRight);
-      input.forwardImpulse = (input.up ? 1 : 0) - (input.down ? 1 : 0);
-      input.leftImpulse = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+      up |= held.contains(o.keyUp);
+      down |= held.contains(o.keyDown);
+      left |= held.contains(o.keyLeft);
+      right |= held.contains(o.keyRight);
+      forwardImpulse = (up ? 1 : 0) - (down ? 1 : 0);
+      leftImpulse = (left ? 1 : 0) - (right ? 1 : 0);
     }
-    input.jumping |= held.contains(o.keyJump);
+    jump |= held.contains(o.keyJump);
     boolean aiSneak = sneakToken != 0 && !player.isPassenger();
-    input.shiftKeyDown = mergedSneak(input.shiftKeyDown, aiSneak);
+    shift = mergedSneak(shift, aiSneak);
     if (aiSneak && sneakSampleToken != sneakToken) {
       sneakSampleToken = sneakToken;
       sneakSampleTick = ticks;
     }
-    if (sprintRequested && input.forwardImpulse > 0 && !input.shiftKeyDown && !player.isPassenger()) {
+    input.keyPresses = new Input(up, down, left, right, jump, shift, sprint);
+    setMoveVector(input, leftImpulse, forwardImpulse);
+    if (sprintRequested && forwardImpulse > 0 && !shift && !player.isPassenger()) {
       if (!player.isSprinting()) player.setSprinting(true);
     }
   }
@@ -304,8 +329,8 @@ public final class PlayerControls {
     if (key.isDown() || WatchMode.forwardedPhysical(key)) return false;
     try {
       if (clicks == null) {
-        clicks = net.minecraftforge.fml.util.ObfuscationReflectionHelper.findField(
-            KeyMapping.class, "f_90818_");
+        clicks = KeyMapping.class.getDeclaredField("clickCount");
+        clicks.setAccessible(true);
       }
       clicks.setInt(key, clicks.getInt(key) + 1);
       clicked.add(key);
@@ -317,9 +342,9 @@ public final class PlayerControls {
   }
 
   static boolean conflictsInContext(
-      net.minecraftforge.client.settings.IKeyConflictContext selected,
-      net.minecraftforge.client.settings.IKeyConflictContext other) {
-    return InputPolicy.conflictsInContext(selected.conflicts(other), other.conflicts(selected), other.isActive());
+      net.neoforged.neoforge.client.settings.IKeyConflictContext selected,
+      net.neoforged.neoforge.client.settings.IKeyConflictContext other) {
+    return selected.conflicts(other) || other.conflicts(selected) || other.isActive();
   }
 
   static boolean holdMod(String name) {
@@ -355,13 +380,13 @@ public final class PlayerControls {
     o.addProperty("screen_class", mc().screen == null ? "" : mc().screen.getClass().getName());
     o.addProperty("cursor_occupied", !p.containerMenu.getCarried().isEmpty());
     o.addProperty("can_close_safely", InventorySession.canClose());
-    o.addProperty("selected_hotbar", p.getInventory().selected);
+    o.addProperty("selected_hotbar", p.getInventory().getSelectedSlot());
     o.addProperty("inventory_full_receipt", InventoryEvidence.fullRevision);
     o.addProperty("held_controls", held.size());
     o.addProperty(
         "foreground_physical",
         org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(
-                mc().getWindow().getWindow(), org.lwjgl.glfw.GLFW.GLFW_FOCUSED)
+                mc().getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_FOCUSED)
             == 1);
     o.addProperty("background_input", Store.config.backgroundInput);
     o.addProperty("key_poll_bridge", VirtualInput.keyHookSeen);
@@ -378,12 +403,12 @@ public final class PlayerControls {
     JsonArray out = new JsonArray();
     for (var key : mc().options.keyMappings) {
       if (out.size() >= 256) break;
-      if (!query.isBlank() && !key.getName().contains(query) && !key.getCategory().contains(query))
+      if (!query.isBlank() && !key.getName().contains(query) && !key.getCategory().id().toString().contains(query))
         continue;
       JsonObject o = new JsonObject();
       o.addProperty("name", key.getName());
       o.addProperty("label", net.minecraft.client.resources.language.I18n.get(key.getName()));
-      o.addProperty("category", key.getCategory());
+      o.addProperty("category", key.getCategory().id().toString());
       o.addProperty("bound_key", key.getTranslatedKeyMessage().getString());
       o.addProperty("unbound", key.isUnbound());
       o.addProperty("context_active", key.getKeyConflictContext().isActive());

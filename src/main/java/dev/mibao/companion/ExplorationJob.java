@@ -152,7 +152,7 @@ final class ExplorationJob extends Actions.Job {
         Navigator.release();
         if (escorted != null) Actions.look(escorted.getEyePosition());
         guideWaitTicks++;
-        String pName = escorted == null ? (guidePlayerName.isBlank() ? "主人" : guidePlayerName) : escorted.getGameProfile().getName();
+        String pName = escorted == null ? (guidePlayerName.isBlank() ? "主人" : guidePlayerName) : escorted.getGameProfile().name();
         Actions.status =
             escorted == null
                 ? "带玩家回家 · 暂未看到 " + pName
@@ -168,7 +168,7 @@ final class ExplorationJob extends Actions.Job {
         return;
       }
       if (ga == ExplorationRoamPolicy.GuideAction.REGROUP_STEP_BACK && escorted != null) {
-        Actions.status = "带玩家回家 · 回头接应 " + escorted.getGameProfile().getName();
+        Actions.status = "带玩家回家 · 回头接应 " + escorted.getGameProfile().name();
         if (!regrouping) {
           if (navigator.startLocal(escorted.blockPosition())) {
             regrouping = true;
@@ -255,7 +255,7 @@ final class ExplorationJob extends Actions.Job {
           Actions.look(escorted.getEyePosition());
           return;
         }
-        String who = escorted == null ? "玩家" : escorted.getGameProfile().getName();
+        String who = escorted == null ? "玩家" : escorted.getGameProfile().name();
         finish("成功：已带领 " + who + " 安全回到 " + here.id() + "（" + targetLabel + "），共走 " + steps + " 格");
         return;
       }

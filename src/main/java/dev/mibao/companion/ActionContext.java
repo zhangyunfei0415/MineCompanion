@@ -7,7 +7,7 @@ record ActionContext(Object world, String scope, String dimension, long epoch) {
   static ActionContext capture() {
     var world = Minecraft.getInstance().level;
     if (world == null) throw new IllegalArgumentException("[WORLD_REQUIRED] 请先进入世界");
-    return new ActionContext(world, Store.scope(), world.dimension().location().toString(), Agent.epoch);
+    return new ActionContext(world, Store.scope(), world.dimension().identifier().toString(), Agent.epoch);
   }
 
   boolean current() {

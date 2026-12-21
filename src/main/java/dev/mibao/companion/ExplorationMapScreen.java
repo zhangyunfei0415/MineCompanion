@@ -7,12 +7,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Height slices and multi-floor overview built from the same evidence used by route planning. */
-final class ExplorationMapScreen extends Screen {
+final class ExplorationMapScreen extends Screen implements Panel.ManagedScreen {
   enum ViewMode {
     ALL_Y("全景"),
     BAND("±2层"),
@@ -261,7 +261,10 @@ final class ExplorationMapScreen extends Screen {
   }
 
   @Override
-  public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
     UiTheme theme = UiTheme.current();
     g.fill(0, 0, width, height, theme.backdrop());
     UiDraw.fillRounded(g, 8, 6, width - 16, height - 12, theme.windowBg(), theme.border());
@@ -270,11 +273,11 @@ final class ExplorationMapScreen extends Screen {
     var map = ExplorationMemory.graph();
     String sliceDesc = viewMode == ViewMode.ALL_Y ? "全景" : viewMode == ViewMode.BAND ? "Y " + (layer - 2) + ".." + (layer + 2) : "Y " + layer;
     String title = "探索地图 · " + sliceDesc + (autoHeight ? " · 跟随" : "");
-    g.drawString(font, title, 14, 14, theme.text(), false);
+    g.text(font, title, 14, 14, theme.text(), false);
     if (map != null) {
       long fronts = map.nodes().stream().filter(n -> n.kind() == Kind.FRONTIER).count();
       String summary = "节点 " + map.nodes().size() + " · 岔口 " + fronts + " · " + zoom + "x";
-      g.drawString(
+      g.text(
           font,
           summary,
           Math.max(160, mapRight - font.width(summary) - 2),
@@ -429,7 +432,7 @@ final class ExplorationMapScreen extends Screen {
           String lbl = font.plainSubstrByWidth(n.name(), 88);
           int lw = font.width(lbl);
           g.fill(nx + 5, nz - 5, nx + 9 + lw, nz + 6, UiTheme.withAlpha(theme.windowBg(), 210));
-          g.drawString(font, lbl, nx + 7, nz - 3, theme.text(), false);
+          g.text(font, lbl, nx + 7, nz - 3, theme.text(), false);
         }
       }
 
@@ -474,17 +477,17 @@ final class ExplorationMapScreen extends Screen {
         long wz = Math.round(centerZ + (mouseY - (mapTop + mapBottom) / 2.0) / zoom);
         coordInfo += " · (" + wx + ", " + wz + ")";
       }
-      g.drawString(font, coordInfo, barX + scalePx + 6, barY - 6, theme.textSecondary(), false);
+      g.text(font, coordInfo, barX + scalePx + 6, barY - 6, theme.textSecondary(), false);
 
       g.disableScissor();
     } else {
-      g.drawCenteredString(font, "进入世界后自动采集并展示探索记忆", (mapLeft + mapRight) / 2, (mapTop + mapBottom) / 2 - 4, theme.textMuted());
+      g.centeredText(font, "进入世界后自动采集并展示探索记忆", (mapLeft + mapRight) / 2, (mapTop + mapBottom) / 2 - 4, theme.textMuted());
     }
 
     renderLegend(g, theme);
     renderRightInspector(g, theme, map);
 
-    super.render(g, mouseX, mouseY, delta);
+    super.extractRenderState(g, mouseX, mouseY, delta);
   }
 
   private void detectHover(Cell c, int nx, int nz, int mouseX, int mouseY) {
@@ -515,7 +518,7 @@ final class ExplorationMapScreen extends Screen {
     return cachedRoute;
   }
 
-  private void drawStroke(GuiGraphics g, int x0, int z0, int x1, int z1, int pad, int color) {
+  private void drawStroke(GuiGraphicsExtractor g, int x0, int z0, int x1, int z1, int pad, int color) {
     g.fill(
         Math.min(x0, x1) - pad,
         Math.min(z0, z1) - pad,
@@ -524,12 +527,12 @@ final class ExplorationMapScreen extends Screen {
         color);
   }
 
-  private void renderRightInspector(GuiGraphics g, UiTheme theme, ExplorationGraph map) {
+  private void renderRightInspector(GuiGraphicsExtractor g, UiTheme theme, ExplorationGraph map) {
     floorChips.clear();
     anchorChips.clear();
 
     // Floor chips section
-    g.drawString(font, "楼层切片", panelX, floorsTop - 2, theme.textMuted(), false);
+    g.text(font, "楼层切片", panelX, floorsTop - 2, theme.textMuted(), false);
     if (map != null && !map.nodes().isEmpty()) {
       List<Integer> layers = map.layers();
       int curIdx = layers.indexOf(layer);
@@ -569,7 +572,7 @@ final class ExplorationMapScreen extends Screen {
 
     // Landmark quick-jump chips (when height allows)
     if (map != null && anchorsTop + 26 <= ctrlTop) {
-      g.drawString(font, "快捷定位", panelX, anchorsTop, theme.textMuted(), false);
+      g.text(font, "快捷定位", panelX, anchorsTop, theme.textMuted(), false);
       Cell here = ExplorationMemory.current();
       List<Node> anchors =
           map.nodes().stream()
@@ -618,14 +621,14 @@ final class ExplorationMapScreen extends Screen {
                 + (infoNode.landmark_hints().isEmpty()
                     ? ""
                     : " · " + String.join("、", infoNode.landmark_hints()));
-    g.drawString(font, font.plainSubstrByWidth(line1, panelW), panelX, ctrlTop + 2, theme.text(), false);
-    g.drawString(font, font.plainSubstrByWidth(line2, panelW), panelX, ctrlTop + 13, theme.textSecondary(), false);
+    g.text(font, font.plainSubstrByWidth(line1, panelW), panelX, ctrlTop + 2, theme.text(), false);
+    g.text(font, font.plainSubstrByWidth(line2, panelW), panelX, ctrlTop + 13, theme.textSecondary(), false);
     if (!message.isEmpty()) {
-      g.drawString(font, font.plainSubstrByWidth(message, panelW), panelX, ctrlTop + 90, theme.warning(), false);
+      g.text(font, font.plainSubstrByWidth(message, panelW), panelX, ctrlTop + 90, theme.warning(), false);
     }
   }
 
-  private void renderLegend(GuiGraphics g, UiTheme theme) {
+  private void renderLegend(GuiGraphicsExtractor g, UiTheme theme) {
     int y = mapBottom + 6;
     int x = mapLeft;
     x = legendSwatch(g, x, y, theme.success(), "已走通/入口", theme);
@@ -635,11 +638,11 @@ final class ExplorationMapScreen extends Screen {
     legendSwatch(g, x, y, theme.danger(), "受阻/危险", theme);
   }
 
-  private int legendSwatch(GuiGraphics g, int x, int y, int color, String label, UiTheme t) {
+  private int legendSwatch(GuiGraphicsExtractor g, int x, int y, int color, String label, UiTheme t) {
     int lw = font.width(label);
     if (x + 12 + lw > mapRight) return x;
     g.fill(x, y + 1, x + 6, y + 7, color);
-    g.drawString(font, label, x + 8, y, t.textSecondary(), false);
+    g.text(font, label, x + 8, y, t.textSecondary(), false);
     return x + 16 + lw;
   }
 
@@ -668,8 +671,10 @@ final class ExplorationMapScreen extends Screen {
   }
 
   @Override
-  public boolean mouseClicked(double x, double y, int button) {
-    if (super.mouseClicked(x, y, button)) return true;
+  public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean isDoubleClick) {
+    double x = event.x(), y = event.y();
+    int button = event.button();
+    if (super.mouseClicked(event, isDoubleClick)) return true;
     if (button == 0) {
       for (MapChip chip : floorChips) {
         if (chip.contains(x, y)) {
@@ -719,22 +724,24 @@ final class ExplorationMapScreen extends Screen {
   }
 
   @Override
-  public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+  public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dx, double dy) {
+    double x = event.x(), y = event.y();
+    int button = event.button();
     if (button == 0 && onMap(x, y)) {
       centerX -= dx / zoom;
       centerZ -= dy / zoom;
       return true;
     }
-    return super.mouseDragged(x, y, button, dx, dy);
+    return super.mouseDragged(event, dx, dy);
   }
 
   @Override
-  public boolean mouseScrolled(double x, double y, double delta) {
+  public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
     if (onMap(x, y)) {
-      zoom = Math.max(2, Math.min(20, zoom + (delta > 0 ? 1 : -1)));
+      zoom = Math.max(2, Math.min(20, zoom + (scrollY > 0 ? 1 : -1)));
       return true;
     }
-    return super.mouseScrolled(x, y, delta);
+    return super.mouseScrolled(x, y, scrollX, scrollY);
   }
 
   @Override

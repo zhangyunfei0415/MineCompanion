@@ -69,27 +69,6 @@ public final class TransferAttribution {
   public record ConflictMatch(
       boolean blocked, String conflictKey, String operation, String reason, JsonObject record) {}
 
-  /**
-   * Distinguishes the expected step gain from unrelated pickup or a second increase of the target.
-   * Any unrelated positive delta makes the whole observation ambiguous.
-   */
-  static boolean hasUnexpectedConcurrentGain(
-      Map<String, Integer> before, Map<String, Integer> after, String targetFp, int expectedStep) {
-    if (after == null || after.isEmpty()) return false;
-    Map<String, Integer> prev = before == null ? Map.of() : before;
-    for (var e : after.entrySet()) {
-      String fp = e.getKey();
-      int gain = e.getValue() - prev.getOrDefault(fp, 0);
-      if (gain <= 0) continue;
-      if (fp.equals(targetFp)) {
-        if (gain > Math.max(0, expectedStep)) return true;
-      } else {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private TransferAttribution() {}
 
   public static String normalizeResourceId(String fingerprintOrItem) {

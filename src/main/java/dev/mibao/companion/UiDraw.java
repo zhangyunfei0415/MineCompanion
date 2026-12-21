@@ -1,13 +1,13 @@
 package dev.mibao.companion;
 
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** Crisp 1px-notched rounded surfaces, gradients, pills, switches, keycaps, and scrollbars. */
 public final class UiDraw {
   private UiDraw() {}
 
-  public static void fillRounded(GuiGraphics g, int x, int y, int w, int h, int fill, int border) {
+  public static void fillRounded(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill, int border) {
     if (w <= 0 || h <= 0) return;
     if (w < 4 || h < 4) {
       g.fill(x, y, x + w, y + h, fill);
@@ -24,7 +24,7 @@ public final class UiDraw {
     }
   }
 
-  public static void fillCard(GuiGraphics g, int x, int y, int w, int h, UiTheme t) {
+  public static void fillCard(GuiGraphicsExtractor g, int x, int y, int w, int h, UiTheme t) {
     if (w > 6 && h > 4) {
       g.fill(x + 2, y + h, x + w - 2, y + h + 1, t.light() ? 0x1a0b1528 : 0x38000000);
     }
@@ -36,7 +36,7 @@ public final class UiDraw {
   }
 
   /** Draws a 3-stop accent header bar plus a subtle soft glow strip underneath. */
-  public static void fillAuroraBar(GuiGraphics g, int x, int y, int w, int h, UiTheme t) {
+  public static void fillAuroraBar(GuiGraphicsExtractor g, int x, int y, int w, int h, UiTheme t) {
     if (w <= 0 || h <= 0) return;
     int midX = w / 2;
     int mid = t.auroraMid();
@@ -53,7 +53,7 @@ public final class UiDraw {
   }
 
   public static void fillHGradient(
-      GuiGraphics g, int x, int y, int w, int h, int leftColor, int rightColor) {
+      GuiGraphicsExtractor g, int x, int y, int w, int h, int leftColor, int rightColor) {
     if (w <= 0 || h <= 0) return;
     int steps = Math.max(1, Math.min(w, 32));
     for (int i = 0; i < steps; i++) {
@@ -70,15 +70,15 @@ public final class UiDraw {
   }
 
   public static int drawBadge(
-      GuiGraphics g, Font font, int x, int y, String text, int fg, int bg, int border) {
+      GuiGraphicsExtractor g, Font font, int x, int y, String text, int fg, int bg, int border) {
     int w = badgeWidth(font, text);
     fillRounded(g, x, y, w, 13, bg, border);
-    g.drawString(font, text, x + 5, y + 3, fg, false);
+    g.text(font, text, x + 5, y + 3, fg, false);
     return w;
   }
 
   public static void drawSwitch(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       int x,
       int y,
       boolean on,
@@ -103,16 +103,16 @@ public final class UiDraw {
     fillRounded(g, knobX, y + 2, 10, 10, knobColor, 0);
   }
 
-  public static int drawKeycap(GuiGraphics g, Font font, int x, int y, String keyText, UiTheme t) {
+  public static int drawKeycap(GuiGraphicsExtractor g, Font font, int x, int y, String keyText, UiTheme t) {
     int w = Math.max(20, font.width(keyText) + 12);
     fillRounded(g, x, y + 1, w, 15, t.border(), 0);
     fillRounded(g, x, y, w, 14, t.inputBg(), t.borderStrong());
-    g.drawString(font, keyText, x + (w - font.width(keyText)) / 2, y + 3, t.accent(), false);
+    g.text(font, keyText, x + (w - font.width(keyText)) / 2, y + 3, t.accent(), false);
     return w;
   }
 
   public static void drawScrollbar(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       int x,
       int y,
       int h,

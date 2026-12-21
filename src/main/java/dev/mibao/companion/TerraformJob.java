@@ -8,7 +8,7 @@ import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.Items;
@@ -123,7 +123,7 @@ public final class TerraformJob extends Actions.Job {
     }
     TerraformSpec spec = TerraformSpec.parse(rawArgs, false);
     spec.box()
-        .validateWorldHeight(mc.level.getMinBuildHeight(), mc.level.getMaxBuildHeight() - 1);
+        .validateWorldHeight(mc.level.getMinY(), mc.level.getMaxY());
     if (spec instanceof TerraformSpec.FarmGrid fg && fg.poolMin() != null) {
       validatePoolHeight(fg.poolMin(), mc.level);
     }
@@ -153,7 +153,7 @@ public final class TerraformJob extends Actions.Job {
     }
     TerraformSpec spec = TerraformSpec.parse(rawArgs, true);
     spec.box()
-        .validateWorldHeight(mc.level.getMinBuildHeight(), mc.level.getMaxBuildHeight() - 1);
+        .validateWorldHeight(mc.level.getMinY(), mc.level.getMaxY());
     if (spec instanceof TerraformSpec.FarmGrid fg && fg.poolMin() != null) {
       validatePoolHeight(fg.poolMin(), mc.level);
     }
@@ -254,7 +254,7 @@ public final class TerraformJob extends Actions.Job {
     }
     TerraformSpec spec = TerraformSpec.parse(cp.getAsJsonObject("spec"), true);
     spec.box()
-        .validateWorldHeight(mc().level.getMinBuildHeight(), mc().level.getMaxBuildHeight() - 1);
+        .validateWorldHeight(mc().level.getMinY(), mc().level.getMaxY());
     enforcePermission(spec);
 
     int savedCompletedCount =
@@ -329,7 +329,7 @@ public final class TerraformJob extends Actions.Job {
   }
 
   private static void validatePoolHeight(TerraformSpec.Pos poolMin, Level level) {
-    if (poolMin.y() < level.getMinBuildHeight() || poolMin.y() >= level.getMaxBuildHeight()) {
+    if (poolMin.y() < level.getMinY() || poolMin.y() >= (level.getMaxY() + 1)) {
       throw new IllegalArgumentException("[WORLD_BOUNDS] pool_y 超出世界高度范围");
     }
   }
@@ -440,7 +440,7 @@ public final class TerraformJob extends Actions.Job {
     BlockPos solidFloor = null;
     for (int dy = 1; dy <= LAND_MAX_DROP; dy++) {
       int y = feetFloor - dy;
-      if (y < level.getMinBuildHeight()) return false;
+      if (y < level.getMinY()) return false;
       int minX = (int) Math.floor(box.minX), maxX = (int) Math.floor(box.maxX);
       int minZ = (int) Math.floor(box.minZ), maxZ = (int) Math.floor(box.maxZ);
       boolean allEmpty = true;
@@ -458,7 +458,7 @@ public final class TerraformJob extends Actions.Job {
           if (!st.getCollisionShape(level, p).isEmpty()) {
             anySolid = true;
             allEmpty = false;
-            if (st.getBlock() instanceof FarmBlock || st.getBlock() instanceof ScaffoldingBlock)
+            if (st.getBlock() instanceof FarmlandBlock || st.getBlock() instanceof ScaffoldingBlock)
               return false;
             if (solidFloor == null) solidFloor = p;
           }
@@ -964,7 +964,7 @@ public final class TerraformJob extends Actions.Job {
       pendingSeedPos = null;
       return;
     }
-    Block cropBlock = BuiltInRegistries.BLOCK.get(ResourceLocation.tryParse(fg.crop().block()));
+    Block cropBlock = BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(fg.crop().block()));
     TerraformPlanner.WorkOp matched = null;
     int cropY = soilPos.getY() + 1;
     for (var candidate : plan.ops()) {
@@ -1017,7 +1017,7 @@ public final class TerraformJob extends Actions.Job {
           case SEED -> {
             Block cropBlk =
                 (spec instanceof TerraformSpec.FarmGrid fg && fg.crop() != null)
-                    ? BuiltInRegistries.BLOCK.get(ResourceLocation.tryParse(fg.crop().block()))
+                    ? BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(fg.crop().block()))
                     : Blocks.WHEAT;
             yield new FixedStanceOp.Use(
                 FixedStanceOp.Use.Kind.SEED, tp.below(), op.itemId(), cropBlk);
@@ -1154,7 +1154,7 @@ public final class TerraformJob extends Actions.Job {
     BlockPos below = standCell.below();
     if (!level.hasChunkAt(below)) return false;
     BlockState st = level.getBlockState(below);
-    if (st.getBlock() instanceof FarmBlock) return false;
+    if (st.getBlock() instanceof FarmlandBlock) return false;
     if (!st.getFluidState().isEmpty() && !(st.getBlock() instanceof SlabBlock)) return false;
     return true;
   }
@@ -1176,7 +1176,7 @@ public final class TerraformJob extends Actions.Job {
         BlockPos p = new BlockPos(x, fy, z);
         if (!level.hasChunkAt(p)) return false;
         BlockState st = level.getBlockState(p);
-        if (st.getBlock() instanceof FarmBlock) return false;
+        if (st.getBlock() instanceof FarmlandBlock) return false;
         if (!st.getFluidState().isEmpty() && !(st.getBlock() instanceof SlabBlock)) return false;
       }
     }
@@ -1353,7 +1353,7 @@ public final class TerraformJob extends Actions.Job {
     }
     o.add("verified_by_phase", vp);
 
-    String dim = mc().level != null ? mc().level.dimension().location().toString() : "";
+    String dim = mc().level != null ? mc().level.dimension().identifier().toString() : "";
     int retained =
         Store.data != null
             ? RollbackJournal.countRetained(Store.rollbackLog(), dim, jobId)
@@ -1421,7 +1421,7 @@ public final class TerraformJob extends Actions.Job {
         || st.is(Blocks.END_PORTAL)
         || !BreakPolicy.denial(id, st.hasBlockEntity(), false, false, false, false).isBlank()) {
       kind = TerraformPlanner.BlockKind.PROTECTED;
-    } else if (st.getBlock() instanceof FarmBlock) {
+    } else if (st.getBlock() instanceof FarmlandBlock) {
       kind = TerraformPlanner.BlockKind.FARMLAND;
     } else if (st.getBlock() instanceof FallingBlock) {
       kind = TerraformPlanner.BlockKind.FALLING_SOLID;

@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 
@@ -95,7 +95,13 @@ public final class InventorySession {
     // Only menu 0 is allowed. Never issue outside-drop clicks or change the local state id.
     conn.send(
         new ServerboundContainerClickPacket(
-            0, -1, -1, 0, ClickType.PICKUP, ItemStack.EMPTY, new Int2ObjectOpenHashMap<>()));
+            0,
+            -1,
+            (short) -1,
+            (byte) 0,
+            ContainerInput.PICKUP,
+            new Int2ObjectOpenHashMap<>(),
+            net.minecraft.network.HashedStack.EMPTY));
   }
 
   public static String diagnoseMismatch() {

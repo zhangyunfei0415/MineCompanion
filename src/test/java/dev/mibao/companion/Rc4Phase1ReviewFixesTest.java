@@ -102,8 +102,8 @@ class Rc4Phase1ReviewFixesTest {
 
   @Test
   void craftBatchOutcomeAndCapacityPlannerStayExact() {
-    CraftBatchPolicy.CraftOutcome outcome =
-        CraftBatchPolicy.evaluateOutcome(
+    CraftBatchJob.CraftOutcome outcome =
+        CraftBatchJob.evaluateOutcome(
             16,
             4,
             Map.of("minecraft:oak_planks#", 2),
@@ -168,7 +168,7 @@ class Rc4Phase1ReviewFixesTest {
     assertTrue(enoughRoom.ready());
     assertEquals(3, enoughRoom.fillCount());
 
-    String waterKey = BrewRecipePlan.offlineBottleKey("water");
+    String waterKey = BrewJob.bottleKey("water");
     assertNotNull(waterKey);
     assertFalse(waterKey.isBlank());
     assertTrue(waterKey.contains("minecraft:potion"));
@@ -176,39 +176,147 @@ class Rc4Phase1ReviewFixesTest {
 
   @Test
   void approvalBindingStationTicketRevocationAndNotFoundContracts() {
-    var argsWithStation =
-        JsonParser.parseString(
-                """
-                {
-                  "action": "start",
-                  "items": [{"item": "minecraft:iron_ingot", "target": 4}],
-                  "destination": {"x": 0, "y": 64, "z": 0},
-                  "stations": [{"kind": "machine", "x": 12, "y": 70, "z": -5}]
-                }
-                """)
-            .getAsJsonObject();
-    var movedStation = argsWithStation.deepCopy();
-    movedStation.getAsJsonArray("stations").get(0).getAsJsonObject().addProperty("x", 13);
+    var savedCfg = Store.config;
+    var savedData = Store.data;
+    long savedEpoch = Agent.epoch;
+    try {
+      var argsWithStation =
+          JsonParser.parseString(
+                  """
+                  {
+                    "action": "start",
+                    "items": [{"item": "minecraft:iron_ingot", "target": 4}],
+                    "destination": {"x": 0, "y": 64, "z": 0},
+                    "stations": [{"kind": "machine", "x": 12, "y": 70, "z": -5}]
+                  }
+                  """)
+              .getAsJsonObject();
+      var movedStation = argsWithStation.deepCopy();
+      movedStation.getAsJsonArray("stations").get(0).getAsJsonObject().addProperty("x", 13);
 
-    var b =
-        ApprovalBindingPolicy.bind(
-            "world|s", "minecraft:overworld", 10L, "material_prep", argsWithStation, 1000L);
-    assertEquals("", ApprovalBindingPolicy.check(b, "world|s", "minecraft:overworld", 10L, "material_prep", argsWithStation, 2000L));
-    assertEquals("APPROVAL_ARGS_CHANGED", ApprovalBindingPolicy.check(b, "world|s", "minecraft:overworld", 10L, "material_prep", movedStation, 2000L));
-    assertEquals("APPROVAL_EPOCH_CHANGED", ApprovalBindingPolicy.check(b, "world|s", "minecraft:overworld", 11L, "material_prep", argsWithStation, 2000L));
+      var b =
+          ApprovalBindingPolicy.bind(
+              "world|s", "minecraft:overworld", 10L, "material_prep", argsWithStation, 1000L);
+      assertEquals("", ApprovalBindingPolicy.check(b, "world|s", "minecraft:overworld", 10L, "material_prep", argsWithStation, 2000L));
+      assertEquals("APPROVAL_ARGS_CHANGED", ApprovalBindingPolicy.check(b, "world|s", "minecraft:overworld", 10L, "material_prep", movedStation, 2000L));
+      assertEquals("APPROVAL_EPOCH_CHANGED", ApprovalBindingPolicy.check(b, "world|s", "minecraft:overworld", 11L, "material_prep", argsWithStation, 2000L));
 
-    // Forge unit tests intentionally run without Minecraft classes. Exercise the pure ticket
-    // policy that Agent's recordStationApproval/allowsStationWrite/revokeTaskApproval delegate to.
-    var ticket = StationApprovalPolicy.issue(argsWithStation, "ctx-a", "world|s", 10L);
-    assertTrue(StationApprovalPolicy.matches(ticket, argsWithStation, "ctx-a", "world|s", 10L));
-    assertFalse(StationApprovalPolicy.matches(ticket, movedStation, "ctx-a", "world|s", 10L));
-    assertFalse(StationApprovalPolicy.matches(ticket, argsWithStation, "ctx-a", "world|s", 11L));
-    assertFalse(StationApprovalPolicy.matches(ticket, argsWithStation, "ctx-b", "world|s", 10L));
-    assertFalse(StationApprovalPolicy.matches(ticket, argsWithStation, "ctx-a", "world|other", 10L));
-    assertFalse(StationApprovalPolicy.matches(StationApprovalPolicy.NONE, argsWithStation, "ctx-a", "world|s", 10L));
+      Store.config = new Store.Config();
+      Store.config.permission = "ASK";
+      Store.config.approvalPreset = "request_each";
+      Store.config.allowContainers = true;
+      Store.config.allowGui = true;
+      Store.config.fullGameControl = false;
+      Store.data = new Store.Data();
+      if (Store.data.materialPrepTasks == null) Store.data.materialPrepTasks = new LinkedHashMap<>();
+      if (Store.data.machineSkills == null) Store.data.machineSkills = new LinkedHashMap<>();
+      Agent.epoch = 42L;
+      Agent.revokeTaskApproval();
 
-    var statusResp = PrepTaskSummary.summarize(null, false);
-    assertEquals("not_found", statusResp.get("status").getAsString());
+      PreDispatchGate.Env gateEnv =
+          new PreDispatchGate.Env() {
+            final CommandProfile commands = new CommandProfile();
+
+            @Override
+            public boolean enabled() {
+              return true;
+            }
+
+            @Override
+            public boolean inputFocusPermitted() {
+              return true;
+            }
+
+            @Override
+            public boolean respondingToThreat() {
+              return false;
+            }
+
+            @Override
+            public boolean recovering() {
+              return false;
+            }
+
+            @Override
+            public Store.Config config() {
+              return Store.config;
+            }
+
+            @Override
+            public CommandProfile commands() {
+              return commands;
+            }
+
+            @Override
+            public boolean recoveryAllows(String tool) {
+              return false;
+            }
+
+            @Override
+            public boolean needsInputPermission(String tool) {
+              return false;
+            }
+
+            @Override
+            public boolean playerCommand(String command, CommandProfile profile) {
+              return false;
+            }
+
+            @Override
+            public boolean askApproved() {
+              return false;
+            }
+          };
+
+      assertFalse(Agent.allowsStationWrite(argsWithStation, gateEnv));
+      Agent.recordStationApproval(argsWithStation);
+      assertTrue(Agent.allowsStationWrite(argsWithStation, gateEnv));
+      assertFalse(Agent.allowsStationWrite(movedStation, gateEnv));
+
+      Agent.epoch = 43L;
+      assertFalse(Agent.allowsStationWrite(argsWithStation, gateEnv));
+
+      Agent.recordStationApproval(argsWithStation);
+      assertTrue(Agent.allowsStationWrite(argsWithStation, gateEnv));
+      Agent.revokeTaskApproval();
+      assertFalse(Agent.allowsStationWrite(argsWithStation, gateEnv));
+
+      var statusReq = new JsonObject();
+      statusReq.addProperty("action", "status");
+      statusReq.addProperty("task_id", "missing_task_99");
+      JsonObject statusResp = JsonParser.parseString(MaterialPrepJob.handleReadOnly(statusReq)).getAsJsonObject();
+      assertEquals("not_found", statusResp.get("status").getAsString());
+
+      var listReq = new JsonObject();
+      listReq.addProperty("action", "list_machine_skills");
+      JsonObject listResp = JsonParser.parseString(MaterialPrepJob.handleReadOnly(listReq)).getAsJsonObject();
+      assertEquals(0, listResp.get("total").getAsInt());
+      assertEquals(0, listResp.getAsJsonArray("skills").size());
+
+      for (String act : List.of("pause", "stop", "resume", "reconcile")) {
+        var req = new JsonObject();
+        req.addProperty("action", act);
+        req.addProperty("task_id", "missing_task_99");
+        var out = new StringBuilder();
+        assertNull(MaterialPrepJob.startOrControl(req, out::append));
+        JsonObject resp = JsonParser.parseString(out.toString()).getAsJsonObject();
+        assertEquals("not_found", resp.get("status").getAsString());
+      }
+
+      Store.data = null;
+      var saveReq = new JsonObject();
+      saveReq.addProperty("action", "save_machine_skill");
+      saveReq.add("machine_process", new JsonObject());
+      var saveOut = new StringBuilder();
+      assertNull(MaterialPrepJob.startOrControl(saveReq, saveOut::append));
+      JsonObject saveResp = JsonParser.parseString(saveOut.toString()).getAsJsonObject();
+      assertEquals("PERSISTENCE_FAILED", saveResp.get("reason_code").getAsString());
+    } finally {
+      Agent.revokeTaskApproval();
+      Agent.epoch = savedEpoch;
+      Store.config = savedCfg;
+      Store.data = savedData;
+    }
   }
 
   @Test

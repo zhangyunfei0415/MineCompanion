@@ -37,7 +37,7 @@ public final class GameInputPolicy {
   /**
    * Virtual key codes for the modifier bitmask only (SHIFT=340, CTRL=341, ALT=342).
    *
-   * <p>Wheel scrolling reads live modifier state through {@code Screen.hasControlDown()}, so scroll
+   * <p>Wheel scrolling reads live modifier state through {@code Minecraft.getInstance().hasControlDown()}, so scroll
    * paths need the modifiers held as virtual keys without any main key.
    */
   public static Set<Integer> modifierKeys(int mods) {

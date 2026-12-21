@@ -104,7 +104,10 @@ public final class BagTask implements LocalRoutine {
     if ((phase == 1 || phase == 3) && policy.unload && !policy.destination.isBlank()) {
       for (int i = 9; i < 36; i++) {
         ItemStack s = mc().player.getInventory().getItem(i);
-        if (s.isEmpty() || s.hasTag() || s.isDamageableItem() || LogisticsRuntime.protectedItem(s))
+        if (s.isEmpty()
+            || NeoItemCompat.hasTag(s)
+            || s.isDamageableItem()
+            || LogisticsRuntime.protectedItem(s))
           continue;
         String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
         String fingerprint = LogisticsRuntime.filter(id);

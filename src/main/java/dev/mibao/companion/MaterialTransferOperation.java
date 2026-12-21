@@ -49,7 +49,7 @@ final class MaterialTransferOperation {
         || op.epoch() != Agent.epoch
         || !Store.scope().equals(op.scope())
         || System.nanoTime() - op.started() > 120_000_000_000L
-        || !mc.level.dimension().location().toString().equals(Agent.str(record, "dimension", ""))
+        || !mc.level.dimension().identifier().toString().equals(Agent.str(record, "dimension", ""))
         || !op.fingerprint().equals(Agent.str(record, "fingerprint", ""))
         || !record.has("deposit")
         || !record.get("deposit").isJsonPrimitive()

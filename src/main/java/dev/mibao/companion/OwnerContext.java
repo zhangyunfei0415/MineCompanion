@@ -27,7 +27,7 @@ final class OwnerContext {
         if (p != mc.player
             && p.isAlive()
             && !p.isSpectator()
-            && p.getGameProfile().getName().equalsIgnoreCase(explicitName.trim())) return p;
+            && p.getGameProfile().name().equalsIgnoreCase(explicitName.trim())) return p;
       }
       return null;
     }
@@ -43,7 +43,7 @@ final class OwnerContext {
         if (p != mc.player
             && p.isAlive()
             && !p.isSpectator()
-            && p.getGameProfile().getName().equalsIgnoreCase(ownerName)) return p;
+            && p.getGameProfile().name().equalsIgnoreCase(ownerName)) return p;
       }
     }
     return null;
@@ -63,7 +63,7 @@ final class OwnerContext {
       return out;
     }
     out.addProperty("online", true);
-    out.addProperty("name", owner.getGameProfile().getName());
+    out.addProperty("name", owner.getGameProfile().name());
     out.addProperty("uuid", owner.getUUID().toString());
     out.addProperty("distance", Math.round(mc.player.distanceTo(owner) * 100.0) / 100.0);
     var pos = new JsonObject();

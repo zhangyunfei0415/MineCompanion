@@ -47,13 +47,13 @@ public final class SoundSense {
     return lastPhantomCueMs;
   }
 
-  private static void onPlaySound(SoundInstance sound, WeighedSoundEvents accessor) {
+  private static void onPlaySound(SoundInstance sound, WeighedSoundEvents accessor, float range) {
     if (!Store.config.soundSense || sound == null) return;
     var mc = Minecraft.getInstance();
     var player = mc.player;
     var level = mc.level;
     if (player == null || level == null) return;
-    String id = sound.getLocation() == null ? "" : sound.getLocation().toString();
+    String id = sound.getIdentifier() == null ? "" : sound.getIdentifier().toString();
     if (id.isBlank()) return;
     String source = sound.getSource() == null ? "MASTER" : sound.getSource().name();
     boolean directionless =
@@ -98,7 +98,7 @@ public final class SoundSense {
         } else if (id.equals("minecraft:block.lava.pop") && dist <= 5.5) {
           SoundReflex.triggerMiningLavaStop(id, position.x, position.y, position.z, dist);
         } else if (tier == SoundPolicy.Tier.WARN && dist <= 12
-            && (source.equals("HOSTILE") || SoundPolicy.isAttackCue(id))) {
+            && (source.equals("HOSTILE") || SoundReflex.isAttackCue(id))) {
           SoundReflex.warn(id, bearing, position.x, position.y, position.z);
         }
       };

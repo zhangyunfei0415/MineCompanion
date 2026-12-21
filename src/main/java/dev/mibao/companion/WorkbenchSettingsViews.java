@@ -68,8 +68,7 @@ final class WorkbenchSettingsViews {
               "待核实订单与物料 (" + recCount + ")",
               () -> {
                 if (recCount > 0) {
-                  Minecraft.getInstance()
-                      .setScreen(
+                  Minecraft.getInstance().setScreen(
                           new WorkbenchRecoveryScreen(
                               ui, recSnap.actionable().get(0).review().operation(), true));
                 } else {
@@ -94,7 +93,7 @@ final class WorkbenchSettingsViews {
                         : "已关闭仅绕行；仍受下方破坏/搭路开关与权限模式约束");
                 ui.rebuild();
               },
-              hasCreative ? "一键撤销创造 NBT 授权" : "指令与创造授权",
+              hasCreative ? "一键撤销创造 NBT/组件" : "指令与创造授权",
               () -> {
                 if (ui.hasAnyDirtyDraft()) {
                   draftCheck.run();
@@ -104,7 +103,7 @@ final class WorkbenchSettingsViews {
                   cmdProf.creativeBlockNbt = false;
                   cmdProf.creativeItemComponents = false;
                   Store.save();
-                  ui.setStatus("已撤销本世界创造方块 NBT 与自用物品 NBT 授权");
+                  ui.setStatus("已撤销本世界创造方块 NBT 与自用物品组件授权");
                   ui.rebuild();
                 } else {
                   ui.openSettingsTarget(
@@ -205,7 +204,7 @@ final class WorkbenchSettingsViews {
           ui.field(mainPrefix + "endpoint", "API 地址（远程 HTTPS / 本机回环 HTTP）", Store.config.endpoint, v -> {});
           ui.field(mainPrefix + "model", "模型名", Store.config.model, v -> {});
           var mainKeyBox = ui.field(mainPrefix + "key", "API Key（按站点绑定，变更站点自动隔离）", Store.config.apiKey, v -> {});
-          mainKeyBox.setFormatter(
+          mainKeyBox.addFormatter(
               (s, i) ->
                   net.minecraft.util.FormattedCharSequence.forward(
                       "•".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
@@ -370,7 +369,7 @@ final class WorkbenchSettingsViews {
                     "判断 API Key（本地回环服务可留空）",
                     local ? Store.config.decisionLocalKey : Store.config.decisionCloudKey,
                     v -> {});
-            key.setFormatter(
+            key.addFormatter(
                 (s, i) ->
                     net.minecraft.util.FormattedCharSequence.forward(
                         "•".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
@@ -745,7 +744,7 @@ final class WorkbenchSettingsViews {
                   "唤醒 Bearer Token（可选，仅本机）",
                   Store.config.harnessWakeToken,
                   v -> {});
-          wakeTok.setFormatter(
+          wakeTok.addFormatter(
               (s, i) ->
                   net.minecraft.util.FormattedCharSequence.forward(
                       "•".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
@@ -897,7 +896,7 @@ final class WorkbenchSettingsViews {
   private void personaAndCharacter() {
     UiTheme t = ui.theme();
     var mc = Minecraft.getInstance();
-    String gamePlayerName = mc.player == null ? "" : mc.player.getGameProfile().getName();
+    String gamePlayerName = mc.player == null ? "" : mc.player.getGameProfile().name();
 
     String draftBotName = ui.value("persona/name", Store.config.name);
     String draftAliases = ui.value("mention/aliases", Store.config.mentionAliases);
@@ -1086,7 +1085,7 @@ final class WorkbenchSettingsViews {
             ui.row(
                 "打开人设文件夹",
                 () -> {
-                  net.minecraft.Util.getPlatform().openFile(CompanionIdentity.directory().toFile());
+                  net.minecraft.util.Util.getPlatform().openFile(CompanionIdentity.directory().toFile());
                   ui.setStatus("已打开 companion 人设目录，可直接编辑后点右侧重载");
                   ui.rebuild();
                 },
@@ -1163,7 +1162,7 @@ final class WorkbenchSettingsViews {
             ui.row(
                 "打开人设文件夹",
                 () -> {
-                  net.minecraft.Util.getPlatform().openFile(CompanionIdentity.directory().toFile());
+                  net.minecraft.util.Util.getPlatform().openFile(CompanionIdentity.directory().toFile());
                   ui.setStatus("已打开 companion 人设目录");
                   ui.rebuild();
                 },
@@ -1773,19 +1772,19 @@ final class WorkbenchSettingsViews {
               commands.creativeBlockNbt ? "限定生效" : "",
               t.warning());
           ui.worldToggleRow(
-              "允许创造自用物品 NBT（仅 /give @s，不授予 OP）",
+              "允许创造自用物品组件（仅 /give @s，不授予 OP）",
               () -> commands.creativeItemComponents,
               v -> commands.creativeItemComponents = v,
               true,
               commands.creativeItemComponents ? "限定生效" : "",
               t.warning());
           ui.row(
-              "一键撤销创造 NBT 授权",
+              "一键撤销创造 NBT/组件授权",
               () -> {
                 commands.creativeBlockNbt = false;
                 commands.creativeItemComponents = false;
                 Store.save();
-                ui.setStatus("已撤销本世界创造方块 NBT 与自用物品 NBT 授权");
+                ui.setStatus("已撤销本世界创造方块 NBT 与自用物品组件授权");
                 ui.rebuild();
               },
               "查看创造权限清单",

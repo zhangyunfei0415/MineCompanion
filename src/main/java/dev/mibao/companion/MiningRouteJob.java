@@ -62,7 +62,7 @@ final class MiningRouteJob extends Actions.Job {
     var value = new JsonObject();
     value.addProperty("preset", r.preset().id());
     value.addProperty("label", r.preset().label);
-    value.addProperty("dimension", mc().level.dimension().location().toString());
+    value.addProperty("dimension", mc().level.dimension().identifier().toString());
     value.add("entry", coords(r.entry()));
     value.add("return_anchor", coords(r.entry()));
     value.addProperty("planned_clearance", r.route().plannedClearance());
@@ -165,7 +165,7 @@ final class MiningRouteJob extends Actions.Job {
     var level = mc().level;
     var entry = new BlockPos(
         SkillCatalog.bounded(args, "x", 0, -30_000_000, 30_000_000),
-        SkillCatalog.bounded(args, "y", 0, level.getMinBuildHeight(), level.getMaxBuildHeight() - 1),
+        SkillCatalog.bounded(args, "y", 0, level.getMinY(), level.getMaxY()),
         SkillCatalog.bounded(args, "z", 0, -30_000_000, 30_000_000));
     if (!valid(entry))
       throw new IllegalArgumentException("[ROUTE_BOUNDS] 指定入口超出建筑高度或世界边界");
@@ -476,7 +476,7 @@ final class MiningRouteJob extends Actions.Job {
 
   private static boolean valid(BlockPos p) {
     var level = mc().level;
-    return p.getY() >= level.getMinBuildHeight() && p.getY() < level.getMaxBuildHeight()
+    return p.getY() >= level.getMinY() && p.getY() < (level.getMaxY() + 1)
         && level.getWorldBorder().isWithinBounds(p);
   }
 

@@ -7,7 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
@@ -557,7 +557,7 @@ public final class ScaffoldJob extends Actions.Job {
           return;
         }
         if (r == 0) return;
-        p.getInventory().selected = prepare.readySlot;
+        p.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
       } else {
         int slot = findHotbarBlock(mc, blockId);
@@ -565,7 +565,7 @@ public final class ScaffoldJob extends Actions.Job {
           finishSafely("失败：[NEED_SCAFFOLD] 快捷栏找不到 " + blockId);
           return;
         }
-        p.getInventory().selected = slot;
+        p.getInventory().setSelectedSlot(slot);
       }
 
       BlockPos feet = p.blockPosition();
@@ -757,7 +757,7 @@ public final class ScaffoldJob extends Actions.Job {
       BlockState cur = mc.level.getBlockState(pos);
       if (cur.isAir()) {
         ledger.remove(i);
-        String dim = mc.level.dimension().location().toString();
+        String dim = mc.level.dimension().identifier().toString();
         if (Store.data != null) {
           TemporaryFacilityRecord.markReclaimed(
               Store.data.temporaryFacilities, dim, pos.getX(), pos.getY(), pos.getZ(), java.time.Instant.now());
@@ -969,7 +969,7 @@ public final class ScaffoldJob extends Actions.Job {
         if (lvl != null && Store.data != null) {
           TemporaryFacilityRecord.markReclaimed(
               Store.data.temporaryFacilities,
-              lvl.dimension().location().toString(),
+              lvl.dimension().identifier().toString(),
               wx,
               wy,
               wz,
@@ -1039,7 +1039,7 @@ public final class ScaffoldJob extends Actions.Job {
       TemporaryFacilityRecord.record(
           Store.data.temporaryFacilities,
           "scaffold",
-          level.dimension().location().toString(),
+          level.dimension().identifier().toString(),
           cell.wx(),
           cell.wy(),
           cell.wz(),

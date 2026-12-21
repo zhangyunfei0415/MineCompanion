@@ -1,8 +1,10 @@
 package dev.mibao.companion;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.input.InputWithModifiers;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /** Multi-variant interactive control used across the G4Neon Workbench and screens. */
@@ -84,12 +86,7 @@ public final class DeskButton extends Button {
   }
 
   @Override
-  protected boolean clicked(double mx, double my) {
-    return inClip(my) && super.clicked(mx, my);
-  }
-
-  @Override
-  protected void renderWidget(GuiGraphics g, int mx, int my, float delta) {
+  protected void extractContents(GuiGraphicsExtractor g, int mx, int my, float delta) {
     UiTheme t = UiTheme.current();
     var f = Minecraft.getInstance().font;
     boolean hovered = isHoveredOrFocused() && active && inClip(my);
@@ -106,7 +103,7 @@ public final class DeskButton extends Button {
   }
 
   private void renderNav(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       net.minecraft.client.gui.Font f,
       UiTheme t,
       int x,
@@ -123,11 +120,11 @@ public final class DeskButton extends Button {
     if (selected) g.fill(x, y + 4, x + 3, y + h - 4, t.accent());
     int fg = !active ? t.textMuted() : selected ? t.text() : hovered ? t.text() : t.textSecondary();
     String s = f.plainSubstrByWidth(getMessage().getString(), Math.max(8, w - 16));
-    g.drawString(f, s, x + 10, y + (h - 8) / 2, fg, false);
+    g.text(f, s, x + 10, y + (h - 8) / 2, fg, false);
   }
 
   private void renderToggle(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       net.minecraft.client.gui.Font f,
       UiTheme t,
       int x,
@@ -161,16 +158,16 @@ public final class DeskButton extends Button {
     int fg = !active ? t.textMuted() : t.text();
     String s = f.plainSubstrByWidth(getMessage().getString(), Math.max(12, w - rightReserve - 12));
     if (subtext.isEmpty() || h < 30) {
-      g.drawString(f, s, x + 8, y + (h - 8) / 2, fg, false);
+      g.text(f, s, x + 8, y + (h - 8) / 2, fg, false);
     } else {
-      g.drawString(f, s, x + 8, y + 5, fg, false);
+      g.text(f, s, x + 8, y + 5, fg, false);
       String sub = f.plainSubstrByWidth(subtext, Math.max(12, w - rightReserve - 12));
-      g.drawString(f, sub, x + 8, y + 17, t.textMuted(), false);
+      g.text(f, sub, x + 8, y + 17, t.textMuted(), false);
     }
   }
 
   private void renderSegment(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       net.minecraft.client.gui.Font f,
       UiTheme t,
       int x,
@@ -184,11 +181,11 @@ public final class DeskButton extends Button {
     int fg = !active ? t.textMuted() : selected ? t.textOnAccent() : t.textSecondary();
     String s = f.plainSubstrByWidth(getMessage().getString(), Math.max(8, w - 10));
     int tx = x + Math.max(4, (w - f.width(s)) / 2);
-    g.drawString(f, s, tx, y + (h - 8) / 2, fg, false);
+    g.text(f, s, tx, y + (h - 8) / 2, fg, false);
   }
 
   private void renderSwatch(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       net.minecraft.client.gui.Font f,
       UiTheme t,
       int x,
@@ -217,7 +214,7 @@ public final class DeskButton extends Button {
     String modeTag = preview.light() ? "亮" : "暗";
     int modeW = UiDraw.badgeWidth(f, modeTag);
     int rightSpace = (selected ? 38 : 6) + modeW + 6;
-    g.drawString(
+    g.text(
         f,
         f.plainSubstrByWidth(title, Math.max(12, w - 42 - rightSpace)),
         px + pw + 7,
@@ -241,7 +238,7 @@ public final class DeskButton extends Button {
   }
 
   private void renderCollapse(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       net.minecraft.client.gui.Font f,
       UiTheme t,
       int x,
@@ -268,11 +265,11 @@ public final class DeskButton extends Button {
       rightReserve += bw + 8;
     }
     String s = f.plainSubstrByWidth(getMessage().getString(), Math.max(10, w - rightReserve - 10));
-    g.drawString(f, s, x + 8, y + (h - 8) / 2, active ? t.text() : t.textMuted(), false);
+    g.text(f, s, x + 8, y + (h - 8) / 2, active ? t.text() : t.textMuted(), false);
   }
 
   private void renderButton(
-      GuiGraphics g,
+      GuiGraphicsExtractor g,
       net.minecraft.client.gui.Font f,
       UiTheme t,
       int x,
@@ -327,6 +324,6 @@ public final class DeskButton extends Button {
             getMessage().getString(),
             badge.isEmpty() && w <= 34 ? Math.max(10, w - 8) : Math.max(8, w - rightReserve - 8));
     int tx = badge.isEmpty() && w <= 34 ? x + Math.max(2, (w - f.width(s)) / 2) : x + 8;
-    g.drawString(f, s, tx, y + (h - 8) / 2, fg, false);
+    g.text(f, s, tx, y + (h - 8) / 2, fg, false);
   }
 }

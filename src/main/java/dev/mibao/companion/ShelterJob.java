@@ -8,7 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DoorBlock;
@@ -74,8 +74,8 @@ final class ShelterJob extends Actions.Job {
   }
 
   private static Block blockItem(String id) {
-    var key = ResourceLocation.tryParse(id);
-    if (key != null && BuiltInRegistries.ITEM.get(key) instanceof BlockItem item)
+    var key = Identifier.tryParse(id);
+    if (key != null && BuiltInRegistries.ITEM.getValue(key) instanceof BlockItem item)
       return item.getBlock();
     throw new IllegalArgumentException("[INVALID_ARGUMENT] 需要有效的方块物品 ID：" + id);
   }

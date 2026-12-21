@@ -4,6 +4,7 @@ import com.google.gson.*;
 import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.FishingRodItem;
@@ -33,6 +34,8 @@ final class FishingJob extends Actions.Job {
   private Vec3 reelOrigin;
   private int phase, wait, caught, attempts, hookId = -1;
   private String biteSignal = "not_observed";
+  private boolean voidMode;
+  private String activeRodId = "";
 
   FishingJob(JsonObject args, Consumer<String> done) {
     super(done);
@@ -48,9 +51,18 @@ final class FishingJob extends Actions.Job {
   }
 
   private boolean usable(ItemStack stack) {
-    return stack.getItem() instanceof FishingRodItem
-        && (Minecraft.getInstance().player.isCreative()
-            || stack.getMaxDamage() - stack.getDamageValue() > 3);
+    return VoidFishingCompat.isUsableFishingRod(stack, Minecraft.getInstance().player.isCreative());
+  }
+
+  private static int freeInventorySlots() {
+    var player = Minecraft.getInstance().player;
+    if (player == null) return 0;
+    int free = 0;
+    var inv = player.getInventory();
+    for (int i = 0; i < inv.getNonEquipmentItems().size(); i++) {
+      if (inv.getNonEquipmentItems().get(i).isEmpty()) free++;
+    }
+    return free;
   }
 
   void pickup(int entityId, int playerId, int amount) {
@@ -63,15 +75,20 @@ final class FishingJob extends Actions.Job {
 
   void observeLoot(int entityId) {
     var level = Minecraft.getInstance().level;
+    var player = Minecraft.getInstance().player;
     if (phase != 3
         || wait > 10
         || level == null
         || preexisting.contains(entityId)
         || candidates.size() >= 32) return;
-    if (level.getEntity(entityId) instanceof ItemEntity item
-        && !item.getItem().isEmpty()
-        && item.position().distanceToSqr(reelOrigin) <= 16)
-      candidates.putIfAbsent(entityId, item.getItem().copy());
+    if (level.getEntity(entityId) instanceof ItemEntity item && !item.getItem().isEmpty()) {
+      boolean nearReel = reelOrigin != null && item.position().distanceToSqr(reelOrigin) <= 16;
+      boolean nearPlayer =
+          voidMode && player != null && item.position().distanceToSqr(player.position()) <= 16;
+      if (nearReel || nearPlayer) {
+        candidates.putIfAbsent(entityId, item.getItem().copy());
+      }
+    }
   }
 
   @Override
@@ -89,10 +106,14 @@ final class FishingJob extends Actions.Job {
         return;
       }
       if (state == 0) return;
-      if (hand == InteractionHand.MAIN_HAND) mc.player.getInventory().selected = prepare.readySlot;
+      if (hand == InteractionHand.MAIN_HAND) mc.player.getInventory().setSelectedSlot(prepare.readySlot);
       prepare = null;
     }
     if (mc.screen != null) {
+      if ((phase == 2 || phase == 3) && VoidFishingCompat.isFishingMinigameScreen(mc.screen)) {
+        Actions.status = "自动钓鱼 · 等待钓鱼小游戏完成";
+        return;
+      }
       complete("界面改变，钓鱼结束");
       return;
     }
@@ -103,50 +124,73 @@ final class FishingJob extends Actions.Job {
               : new InventoryMove(this::usable, "offhand", -1);
       return;
     }
+    ItemStack activeRod = mc.player.getItemInHand(hand);
+    if (!activeRod.isEmpty()) {
+      voidMode = VoidFishingCompat.isVoidFishingRod(activeRod);
+      activeRodId = BuiltInRegistries.ITEM.getKey(activeRod.getItem()).toString();
+    }
     if (phase == 0 && autoPrepare && !siteReady) {
       if (mc.player.fishing != null) {
         complete("已有浮漂，先观察当前钓鱼");
         return;
       }
-      Actions.status = "钓鱼准备 · 搜索已加载水面和安全岸边";
-      if (site == null) site = new FishingSite();
+      Actions.status = voidMode ? "钓鱼准备 · 搜索水面或安全虚空边缘" : "钓鱼准备 · 搜索已加载水面和安全岸边";
+      if (site == null) site = new FishingSite(voidMode);
       if (!site.advance()) return;
       if (site.water == null) {
-        complete("附近8格内没有可见水面与安全岸边组合");
-        return;
-      }
-      if (!navigating) {
-        if (!nav.startExact(site.shore)) {
-          complete(nav.error());
+        Vec3 forwardVoid = voidMode ? FishingSite.findForwardVoidTarget(mc.player) : null;
+        if (forwardVoid != null) {
+          if (!aim.ready(forwardVoid)) return;
+          siteReady = true;
+        } else {
+          complete(
+              voidMode
+                  ? "附近8格内没有可见水面或安全虚空边缘，请移动到虚空或水面旁"
+                  : "附近8格内没有可见水面与安全岸边组合");
           return;
         }
-        navigating = true;
-      }
-      if (!arrived) {
-        int moved = nav.tick();
-        if (moved < 0) {
-          complete(nav.error());
-          return;
+      } else {
+        if (!navigating) {
+          if (!nav.startExact(site.shore)) {
+            complete(nav.error());
+            return;
+          }
+          navigating = true;
         }
-        if (moved == 0) return;
-        arrived = true;
+        if (!arrived) {
+          int moved = nav.tick();
+          if (moved < 0) {
+            complete(nav.error());
+            return;
+          }
+          if (moved == 0) return;
+          arrived = true;
+        }
+        if (!aim.ready(site.water)) return;
+        siteReady = true;
       }
-      if (!aim.ready(site.water)) return;
-      siteReady = true;
     }
-    Actions.status = "自动钓鱼 · " + caught + " / " + target + " · 阶段 " + phase;
+    Actions.status = (voidMode ? "虚空钓鱼 · " : "自动钓鱼 · ") + caught + " / " + target + " · 阶段 " + phase;
     var hook = mc.player.fishing;
     wait++;
     if (phase == 0) {
       if (mc.player.getInventory().getFreeSlot() < 0) {
         if (!delivery.isBlank() && pendingCargo() != null) unload(false);
-        else complete("未知钓获需要背包空位；本次没有可交付的已核实钓获");
+        else
+          complete(
+              caught > 0
+                  ? "背包已满且已保留现有钓获；未配置存箱或无待交付货物，停止抛竿"
+                  : "未知钓获需要背包空位；背包已满，已停止抛竿");
         return;
       }
       if (hook != null) {
         complete("已有浮漂，请先完成或收回当前钓鱼");
         return;
       }
+      baseline = PlayerEvidence.actual("*");
+      preexisting.clear();
+      candidates.clear();
+      pickedUp.clear();
       mc.gameMode.useItem(mc.player, hand);
       phase = 1;
       wait = 0;
@@ -154,26 +198,39 @@ final class FishingJob extends Actions.Job {
     } else if (phase == 1) {
       if (hook != null && hook.getOwner() == mc.player) {
         hookId = hook.getId();
+        reelOrigin = hook.position();
         phase = 2;
         wait = 0;
-      } else if (wait > 60) complete("抛竿后未确认自己的浮漂，请检查朝向和水域");
+      } else if (wait > 60)
+        complete(voidMode ? "抛竿后未确认自己的浮漂，请检查是否朝向虚空或水域" : "抛竿后未确认自己的浮漂，请检查朝向和水域");
     } else if (phase == 2) {
       if (hook == null || hook.getId() != hookId) {
-        complete("自己的浮漂已改变");
+        if (voidMode) {
+          biteSignal = "void_hook_closed_or_auto_reeled";
+          sync.refresh();
+          phase = 3;
+          wait = 0;
+        } else {
+          complete("自己的浮漂已改变");
+        }
         return;
       }
+      reelOrigin = hook.position();
       Boolean synchronizedBite = FishingSignal.biting(hook);
+      boolean inWater =
+          mc.level.getFluidState(hook.blockPosition()).is(net.minecraft.tags.FluidTags.WATER);
+      boolean validMedium = VoidFishingCompat.isValidFishingMedium(hook, voidMode);
+      boolean motionBite =
+          hook.getDeltaMovement().y < -.04
+              && Math.abs(hook.getDeltaMovement().x) < .01
+              && Math.abs(hook.getDeltaMovement().z) < .01;
       boolean bite =
-          synchronizedBite != null
-              ? synchronizedBite
-              : hook.getDeltaMovement().y < -.04
-                  && Math.abs(hook.getDeltaMovement().x) < .01
-                  && Math.abs(hook.getDeltaMovement().z) < .01;
+          inWater
+              ? (synchronizedBite != null ? synchronizedBite : motionBite)
+              : (voidMode && Boolean.TRUE.equals(synchronizedBite));
       biteSignal =
           synchronizedBite == null ? "client_motion_fallback" : "client_synced_DATA_BITING";
-      if (wait > 20
-          && mc.level.getFluidState(hook.blockPosition()).is(net.minecraft.tags.FluidTags.WATER)
-          && bite) {
+      if (wait > 20 && validMedium && bite) {
         if (!(mc.player.getItemInHand(hand).getItem() instanceof FishingRodItem)) {
           complete("收线前手持已改变，请观察当前浮漂");
           return;
@@ -186,17 +243,33 @@ final class FishingJob extends Actions.Job {
             mc.level.getEntitiesOfClass(
                 ItemEntity.class, new AABB(reelOrigin, reelOrigin).inflate(4)))
           preexisting.add(item.getId());
-        baseline = PlayerEvidence.actual("*");
+        if (voidMode) {
+          for (var item :
+              mc.level.getEntitiesOfClass(
+                  ItemEntity.class,
+                  new AABB(mc.player.position(), mc.player.position()).inflate(4)))
+            preexisting.add(item.getId());
+        }
         mc.gameMode.useItem(mc.player, hand);
         sync.refresh();
         phase = 3;
         wait = 0;
-      } else if (wait > 2400) complete("等待咬钩超时，请更换水域");
+      } else if (wait > 2400) complete(voidMode ? "等待咬钩超时，请检查浮漂是否悬停虚空或水域" : "等待咬钩超时，请更换水域");
     } else if (phase == 3) {
-      for (var item :
-          mc.level.getEntitiesOfClass(
-              ItemEntity.class, new AABB(reelOrigin, reelOrigin).inflate(4))) {
-        observeLoot(item.getId());
+      if (reelOrigin != null) {
+        for (var item :
+            mc.level.getEntitiesOfClass(
+                ItemEntity.class, new AABB(reelOrigin, reelOrigin).inflate(4))) {
+          observeLoot(item.getId());
+        }
+      }
+      if (voidMode) {
+        for (var item :
+            mc.level.getEntitiesOfClass(
+                ItemEntity.class,
+                new AABB(mc.player.position(), mc.player.position()).inflate(4))) {
+          observeLoot(item.getId());
+        }
       }
       if (wait < 40) return;
       int ready = sync.tick();
@@ -205,7 +278,9 @@ final class FishingJob extends Actions.Job {
         complete("收线后背包同步未确认");
         return;
       }
-      var proven = FieldProof.caught(baseline, PlayerEvidence.actual("*"), pickedUp);
+      var proven =
+          FieldProof.caughtDirect(
+              baseline, PlayerEvidence.actual("*"), pickedUp, voidMode, activeRodId);
       sync.close();
       if (proven.isEmpty()) {
         complete("已收线，尚未取得钓获物拾取及库存共同证据");
@@ -216,6 +291,11 @@ final class FishingJob extends Actions.Job {
       if (caught >= target) {
         if (!delivery.isBlank()) unload(true);
         else complete("钓获目标完成");
+        return;
+      }
+      if (mc.player.getInventory().getFreeSlot() < 0) {
+        if (!delivery.isBlank() && pendingCargo() != null) unload(false);
+        else complete("背包已满，已保留本批核实钓获并停止钓鱼");
         return;
       }
       phase = 4;
@@ -232,6 +312,8 @@ final class FishingJob extends Actions.Job {
     facts.addProperty("catches_correlated", caught);
     facts.addProperty("own_hook_id", hookId);
     facts.addProperty("bite_signal", biteSignal);
+    facts.addProperty("void_fishing", voidMode);
+    facts.addProperty("free_inventory_slots", freeInventorySlots());
     facts.add("inventory_added", Store.GSON.toJsonTree(gained));
     facts.add("delivered_verified", Store.GSON.toJsonTree(delivered));
     facts.addProperty(

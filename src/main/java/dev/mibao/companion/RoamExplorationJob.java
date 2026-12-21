@@ -73,7 +73,7 @@ public final class RoamExplorationJob extends Actions.Job {
   private RoamExplorationJob(JsonObject args, Consumer<String> done) {
     super(done);
     var mc = Minecraft.getInstance();
-    String key = Store.scope() + "|" + mc.level.dimension().location();
+    String key = Store.scope() + "|" + mc.level.dimension().identifier();
     if (!key.equals(cacheScopeDim)) {
       cacheScopeDim = key;
       NEGATIVE_SECTORS.clear();

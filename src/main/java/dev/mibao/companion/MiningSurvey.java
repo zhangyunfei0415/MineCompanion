@@ -6,7 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -25,11 +25,11 @@ final class MiningSurvey {
   MiningSurvey(MiningSpec spec, BlockPos origin) {
     this.spec = spec;
     this.origin = origin;
-    var id = ResourceLocation.tryParse(spec.block().replaceFirst("^#", ""));
+    var id = Identifier.tryParse(spec.block().replaceFirst("^#", ""));
     if (spec.block().startsWith("#")) {
       tag = TagKey.create(Registries.BLOCK, id);
       block = null;
-      if (BuiltInRegistries.BLOCK.getTag(tag).isEmpty())
+      if (BuiltInRegistries.BLOCK.get(tag).isEmpty())
         throw new IllegalArgumentException("[UNKNOWN_BLOCK_TAG] 当前客户端没有该方块标签");
     } else {
       block =
@@ -51,7 +51,7 @@ final class MiningSurvey {
 
   List<Block> types() {
     if (tag == null) return List.of(block);
-    return BuiltInRegistries.BLOCK.getTag(tag).orElseThrow().stream().map(h -> h.value()).toList();
+    return BuiltInRegistries.BLOCK.get(tag).orElseThrow().stream().map(h -> h.value()).toList();
   }
 
   boolean advance() {

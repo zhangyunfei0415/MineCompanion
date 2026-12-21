@@ -262,7 +262,7 @@ final class WorkbenchMemoryView {
     String goalText = Store.config.goal == null ? "" : Store.config.goal;
     String avatarKey = Store.config.avatar == null ? "DEEPSEEK" : Store.config.avatar;
     String avatarStyle = Store.config.avatarStyle == null ? "MOE" : Store.config.avatarStyle;
-    String gameName = mc.player == null ? "" : mc.player.getGameProfile().getName();
+    String gameName = mc.player == null ? "" : mc.player.getGameProfile().name();
     var triggers =
         PersonaPresets.activeMentionTriggers(botName, gameName, Store.config.mentionAliases);
     var badges = new ArrayList<WorkbenchScreen.BadgeItem>();

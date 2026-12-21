@@ -7,7 +7,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.FallingBlock;
@@ -315,7 +315,7 @@ public final class BlueprintBuildJob extends Actions.Job {
     if (steps.isEmpty()) throw new IllegalArgumentException("[EMPTY_RANGE] 选定范围没有蓝图目标");
     if (saveInitialCheckpoint) {
       for (var step : steps) {
-        var block = ResourceLocation.tryParse(step.blockId());
+        var block = Identifier.tryParse(step.blockId());
         if (block == null || !BuiltInRegistries.BLOCK.containsKey(block)) {
           throw new IllegalArgumentException("[BLUEPRINT_BLOCK_UNAVAILABLE] 当前版本缺少蓝图方块 " + step.blockId());
         }
@@ -407,8 +407,8 @@ public final class BlueprintBuildJob extends Actions.Job {
     if (BlueprintPlanner.isUnsupportedDirect(target.blockId(), target.targetState())
         || !isItemPlaceable(target.itemId())) return false;
     if (!BlueprintPlanner.doubleSlab(target)) return true;
-    ResourceLocation block = ResourceLocation.tryParse(target.blockId());
-    return block != null && BuiltInRegistries.BLOCK.get(block) instanceof SlabBlock
+    Identifier block = Identifier.tryParse(target.blockId());
+    return block != null && BuiltInRegistries.BLOCK.getValue(block) instanceof SlabBlock
         && !"true".equals(target.targetState().get("waterlogged"));
   }
 
@@ -1308,9 +1308,9 @@ public final class BlueprintBuildJob extends Actions.Job {
 
   private static boolean scaffoldMaterialSafe(String item, BlockPos pos) {
     if (BlueprintScaffoldPlanner.FORBIDDEN_SCAFFOLD_BLOCKS.contains(item)) return false;
-    var key = ResourceLocation.tryParse(item);
+    var key = Identifier.tryParse(item);
     var level = mc().level;
-    if (key == null || level == null || !(BuiltInRegistries.ITEM.get(key) instanceof BlockItem blockItem)) {
+    if (key == null || level == null || !(BuiltInRegistries.ITEM.getValue(key) instanceof BlockItem blockItem)) {
       return false;
     }
     if (item.equals("minecraft:scaffolding")) return true;
@@ -2353,8 +2353,8 @@ public final class BlueprintBuildJob extends Actions.Job {
   static Map<String, String> extractProperties(BlockState state) {
     Map<String, String> out = new LinkedHashMap<>();
     if (state == null) return out;
-    for (var entry : state.getValues().entrySet()) {
-      putProp(out, (net.minecraft.world.level.block.state.properties.Property) entry.getKey(), entry.getValue());
+    for (var pv : state.getValues().toList()) {
+      putProp(out, (net.minecraft.world.level.block.state.properties.Property) pv.property(), pv.value());
     }
     return out;
   }
@@ -2369,9 +2369,9 @@ public final class BlueprintBuildJob extends Actions.Job {
 
   private static boolean isItemPlaceable(String itemId) {
     if (itemId == null || itemId.isBlank()) return false;
-    ResourceLocation rl = ResourceLocation.tryParse(itemId);
+    Identifier rl = Identifier.tryParse(itemId);
     if (rl == null || !BuiltInRegistries.ITEM.containsKey(rl)) return false;
-    return BuiltInRegistries.ITEM.get(rl) instanceof BlockItem;
+    return BuiltInRegistries.ITEM.getValue(rl) instanceof BlockItem;
   }
 
   private void stopChild() {

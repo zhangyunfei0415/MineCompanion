@@ -8,7 +8,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-/** Optional public AE2 15.x client menus. No grid access and no fabricated pattern NBT. */
+/** Optional public AE2 19.x client menus. No grid access and no fabricated pattern NBT. */
 final class AeWorkflowBridge {
   private static long counter, observedView, observedEpoch;
   private static AbstractContainerMenu observedMenu;
@@ -136,10 +136,13 @@ final class AeWorkflowBridge {
             row.addProperty("role", role);
             row.addProperty("active", slot.isActive());
             var item = Actions.item(slot.getItem());
-            if (role.equals("ENCODED_PATTERN") && slot.getItem().hasTag()) {
-              String nbt = slot.getItem().getTag().toString();
-              item.addProperty("nbt", nbt.length() <= 65536 ? nbt : nbt.substring(0, 65536));
-              item.addProperty("nbt_truncated", nbt.length() > 65536);
+            if (role.equals("ENCODED_PATTERN") && NeoItemCompat.hasTag(slot.getItem())) {
+              var tag = NeoItemCompat.tagOf(slot.getItem());
+              if (tag != null) {
+                String nbt = tag.toString();
+                item.addProperty("nbt", nbt.length() <= 65536 ? nbt : nbt.substring(0, 65536));
+                item.addProperty("nbt_truncated", nbt.length() > 65536);
+              }
             }
             row.add("item", item);
             slots.add(row);
@@ -243,7 +246,11 @@ final class AeWorkflowBridge {
                 ((Number) inputApi.getMethod("getMultiplier").invoke(input)).longValue()));
     }
     Object result = api.getMethod("getOutputs").invoke(details);
-    for (int i = 0; i < Array.getLength(result); i++) outputs.add(stack(Array.get(result, i), 1));
+    if (result instanceof Collection<?> list) {
+      for (Object entry : list) outputs.add(stack(entry, 1));
+    } else if (result != null && result.getClass().isArray()) {
+      for (int i = 0; i < Array.getLength(result); i++) outputs.add(stack(Array.get(result, i), 1));
+    }
     out.add("inputs", inputs);
     out.add("outputs", outputs);
     return out;

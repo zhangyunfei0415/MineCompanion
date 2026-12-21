@@ -65,7 +65,7 @@ final class LandingSafety {
                       "minecraft:end_portal")
                   .contains(id);
     }
-    o.addProperty("safe", clear && supported && !hazard && y >= mc.level.getMinBuildHeight());
+    o.addProperty("safe", clear && supported && !hazard && y >= mc.level.getMinY());
     o.addProperty("at_current_position", currentPosition);
     o.addProperty("position_context", currentPosition ? "AT_CURRENT_POSITION" : "TARGET_POSITION");
     o.addProperty("clear_body", clear);

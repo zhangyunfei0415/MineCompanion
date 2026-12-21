@@ -1,5 +1,8 @@
 package dev.mibao.companion;
 
+import dev.mibao.companion.neo.nav.client.ChunkNavSnapshotBuilder;
+import dev.mibao.companion.neo.nav.client.NeoNavController;
+import dev.mibao.companion.neo.nav.core.NavGoal;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -9,19 +12,18 @@ import net.minecraft.world.phys.*;
 
 /** Surface-aware client walking, bounded search and stable arrival. Never modifies terrain. */
 public final class Navigator {
-  static boolean motionAllowed() {
-    var client = mc();
-    return client != null && client.player != null && client.level != null
-        && client.player.isAlive() && !client.player.isPassenger() && !client.isPaused()
-        && !LocalDialogue.editing && !Agent.paused && Companion.inputFocusPermitted();
-  }
   private List<BlockPos> path = List.of();
   private byte[] pathActions = new byte[0];
   private int index, stuck, ticks, replans, settling;
   private Vec3 last;
   private BlockPos target, requestedTarget;
   private String error = "";
-  private boolean baritone, exact, topFace, localOnly, interaction, fallbackTargetUsed, baritoneFallbackUsed;
+  private boolean baritone, flightNav, exact, topFace, localOnly, interaction, fallbackTargetUsed, baritoneFallbackUsed;
+  private static final java.util.concurrent.atomic.AtomicLong SESSIONS =
+      new java.util.concurrent.atomic.AtomicLong();
+  private long session;
+  private long externalSession;
+  private long flightSession;
   private java.util.function.Predicate<BlockPos> allowedCell;
   private GridSearch search;
   private Set<BlockPos> goals = Set.of();
@@ -39,7 +41,35 @@ public final class Navigator {
   private SwimRecovery water;
   private int waterRecoveries;
   private boolean ownsInput;
-  private final BaritoneNavigation external = new BaritoneNavigation();
+  private static final Map<String, java.util.function.Supplier<NavigationEngine>> ENGINES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  public static void registerEngine(
+      String id, java.util.function.Supplier<NavigationEngine> factory) {
+    if (id == null || id.isBlank() || factory == null) return;
+    ENGINES.put(id.trim().toLowerCase(Locale.ROOT), factory);
+  }
+
+  public static String configuredEngine() {
+    return NavigationEngine.configured();
+  }
+
+  public static NavigationEngine createExternalEngine() {
+    String id = configuredEngine();
+    var factory = ENGINES.get(id);
+    if (factory != null) {
+      NavigationEngine engine = factory.get();
+      if (engine != null) return engine;
+    }
+    return switch (id) {
+      case "baritone" -> new BaritoneNavigation();
+      case "neonav" -> NeoNavController.shared();
+      default -> NavigationEngine.NONE;
+    };
+  }
+
+  private final NavigationEngine external = createExternalEngine();
+  private final NeoNavController flightEngine = NeoNavController.shared();
   private NavigationPassage passage = new NavigationPassage();
   private JumpCycle jump = new JumpCycle();
   private ArrivalGate arrival = new ArrivalGate();
@@ -198,9 +228,90 @@ public final class Navigator {
     return begin(goal, false);
   }
 
+  private static final Map<String, Integer> STANCE_FAILURES =
+      Collections.synchronizedMap(
+          new LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+              return size() > 64;
+            }
+          });
+
+  private static int stanceFailuresFor(BlockPos goal, BlockPos stance) {
+    if (mc().level == null || goal == null || stance == null) return 0;
+    String key =
+        mc().level.dimension().identifier() + "|" + goal.asLong() + "|" + stance.asLong();
+    return STANCE_FAILURES.getOrDefault(key, 0);
+  }
+
+  private static void recordStanceFailure(BlockPos goal, BlockPos stance) {
+    if (mc().level == null || goal == null || stance == null) return;
+    String key =
+        mc().level.dimension().identifier() + "|" + goal.asLong() + "|" + stance.asLong();
+    STANCE_FAILURES.merge(key, 1, Integer::sum);
+  }
+
+  private boolean targetVisible(BlockPos goal, Vec3 eye) {
+    return visible(goal, eye)
+        || (!placement && requiredFace == null && !topFace && sideHitUsed && visibleByFace(goal, eye));
+  }
+
+  private boolean startFlightNav(BlockPos goal, boolean use) {
+    var p = mc().player;
+    var level = mc().level;
+    if (p == null || level == null || !level.hasChunkAt(goal)) return false;
+    if (!ChunkNavSnapshotBuilder.hasFlightCapability(p) || NavigationEngine.isAerialAbortActive()) return false;
+    NavGoal navGoal;
+    if (use) {
+      var ig =
+          ChunkNavSnapshotBuilder.buildInteractStandGoal(
+              level, p, goal, NeoItemCompat.blockReach(), true);
+      var filtered =
+          ig.candidates().stream()
+              .filter(c -> !stanceDirectHazard(new BlockPos(c.x(), c.y(), c.z())))
+              .filter(
+                  c ->
+                      (!placement && requiredFace == null && !topFace)
+                          || visible(
+                              goal,
+                              new Vec3(
+                                  c.x() + 0.5,
+                                  c.y() + p.getEyeHeight(p.getPose()),
+                                  c.z() + 0.5)))
+              .toList();
+      if (filtered.isEmpty()) return false;
+      navGoal =
+          filtered.size() == ig.candidates().size()
+              ? ig
+              : new NavGoal.InteractStand(ig.targetX(), ig.targetY(), ig.targetZ(), ig.reach(), filtered);
+    } else if (exact) {
+      navGoal =
+          stand(goal)
+              ? new NavGoal.GroundedExactBlock(goal.getX(), goal.getY(), goal.getZ())
+              : new NavGoal.ExactBlock(goal.getX(), goal.getY(), goal.getZ());
+    } else {
+      navGoal =
+          stand(goal)
+              ? new NavGoal.GroundedNearBlock(goal.getX(), goal.getY(), goal.getZ(), 1, 0)
+              : new NavGoal.NearBlock(goal.getX(), goal.getY(), goal.getZ(), 1, 0);
+    }
+    if (ownsInput) {
+      release();
+      ownsInput = false;
+    }
+    if (!flightEngine.startFlight(goal, navGoal)) return false;
+    flightSession = flightEngine.session();
+    flightNav = true;
+    baritone = false;
+    externalSession = 0L;
+    last = p.position();
+    return true;
+  }
+
   private boolean fallbackToLocal(BlockPos goal) {
     baritoneFallbackUsed = true;
-    external.stop();
+    external.stopIfSession(externalSession, "fallback_to_local");
+    externalSession = 0L;
     baritone = false;
     localOnly = true;
     return begin(goal, false);
@@ -425,41 +536,18 @@ public final class Navigator {
     return shape.isEmpty() ? 1.0 : shape.max(net.minecraft.core.Direction.Axis.Y);
   }
 
-  private static final Map<String, Integer> STANCE_FAILURES =
-      Collections.synchronizedMap(
-          new LinkedHashMap<>(64, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
-              return size() > 64;
-            }
-          });
-
-  private static int stanceFailuresFor(BlockPos goal, BlockPos stance) {
-    if (mc().level == null || goal == null || stance == null) return 0;
-    String key =
-        mc().level.dimension().location() + "|" + goal.asLong() + "|" + stance.asLong();
-    return STANCE_FAILURES.getOrDefault(key, 0);
-  }
-
-  private static void recordStanceFailure(BlockPos goal, BlockPos stance) {
-    if (mc().level == null || goal == null || stance == null) return;
-    String key =
-        mc().level.dimension().location() + "|" + goal.asLong() + "|" + stance.asLong();
-    STANCE_FAILURES.merge(key, 1, Integer::sum);
-  }
-
-  private boolean targetVisible(BlockPos goal, Vec3 eye) {
-    return visible(goal, eye)
-        || (!placement && requiredFace == null && !topFace && sideHitUsed && visibleByFace(goal, eye));
-  }
-
   private boolean begin(BlockPos goal, boolean use) {
     stop();
-    BaritoneNavigation.clearAerialAbort();
     if (CrosshairContext.isSubspaceCoordinate(goal.getX(), goal.getY(), goal.getZ())) {
       error = CrosshairContext.guardMessage("导航", goal.getX(), goal.getY(), goal.getZ());
       return false;
     }
+    if (!motionAllowed()) {
+      error = "[INPUT_BLOCKED] Navigation suspended while input is unavailable";
+      return false;
+    }
+    NavigationEngine.clearAerialAbort();
+    session = SESSIONS.incrementAndGet();
     goals = Set.of();
     search = null;
     error = "";
@@ -492,12 +580,35 @@ public final class Navigator {
       }
       mc().player.closeContainer();
     }
+    // Flight authorization is decided BEFORE the long-distance external (Baritone) delegation, so
+    // an authorized flyer gets the 3D flight engine on every build instead of a ground path.
+    if (!interaction
+        && !exact
+        && !localOnly
+        && pickupBox == null
+        && mc().level.hasChunkAt(goal)
+        && mc().player.blockPosition().distSqr(goal) <= 96 * 96
+        && mc().player.blockPosition().distSqr(goal) > 24 * 24
+        && ChunkNavSnapshotBuilder.hasFlightCapability(mc().player)) {
+      var flyer = mc().player;
+      boolean airborne = flyer.getAbilities().flying && !flyer.onGround();
+      boolean needFlight =
+          airborne
+              || !stand(standingCell())
+              || !stand(goal)
+              || Math.abs(goal.getY() - flyer.blockPosition().getY()) >= 3;
+      if (needFlight && startFlightNav(goal, false)) {
+        return true;
+      }
+    }
     if (!interaction
         && !exact
         && !localOnly
         && (!mc().level.hasChunkAt(goal) || mc().player.blockPosition().distSqr(goal) > 24 * 24)
+        && external.available()
         && external.start(goal)) {
       baritone = true;
+      externalSession = external.session();
       last = mc().player.position();
       return true;
     }
@@ -509,7 +620,10 @@ public final class Navigator {
       error = "[TARGET_TOO_FAR] 内置导航目标超过96格，先设置中间点";
       return false;
     }
-    if (isDeepWaterStart(mc().player)) {
+    var player = mc().player;
+    boolean canFly = ChunkNavSnapshotBuilder.hasFlightCapability(player);
+    boolean currentlyFlying = player.getAbilities().flying && !player.onGround();
+    if (!canFly && isDeepWaterStart(player)) {
       if (++waterRecoveries > 2) {
         error = "[WATER_ESCAPE_FAILED] 本次导航两次脱水恢复预算已用完";
         return false;
@@ -518,11 +632,24 @@ public final class Navigator {
       return true;
     }
     BlockPos start = standingCell();
-    if (interaction && !exactStance && grounded() && !stanceDirectHazard(start)
-        && targetVisible(goal, mc().player.getEyePosition())) {
+    if (interaction
+        && !exactStance
+        && (grounded() || (canFly && player.getAbilities().flying))
+        && !stanceDirectHazard(start)
+        && targetVisible(goal, player.getEyePosition())) {
       goals = Set.of(start);
-      last = mc().player.position();
+      last = player.position();
       return true;
+    }
+    if (canFly && pickupBox == null && mc().level.hasChunkAt(goal)) {
+      boolean needFlightStart =
+          currentlyFlying
+              || !stand(start)
+              || (!interaction && !stand(goal))
+              || (!localOnly && Math.abs(goal.getY() - player.blockPosition().getY()) >= 3);
+      if (needFlightStart && startFlightNav(goal, interaction)) {
+        return true;
+      }
     }
     if (!stand(start)) {
       error =
@@ -541,7 +668,6 @@ public final class Navigator {
       error = "内置寻路单次限制96格，请设置中间点";
       return false;
     }
-    var player = mc().player;
     tightPickup = false;
     Set<BlockPos> options = new HashSet<>();
     if (pickupBox != null) {
@@ -659,6 +785,9 @@ public final class Navigator {
     }
     goals = Set.copyOf(options);
     if (goals.isEmpty()) {
+      if (canFly && pickupBox == null && startFlightNav(goal, use)) {
+        return true;
+      }
       String why =
           pickupBox != null
               ? "没有可站立且位于拾取范围的候选：请检查上盖、地面高差或碰撞；不自动拆障碍"
@@ -734,14 +863,28 @@ public final class Navigator {
   }
 
   public int tick() {
+    String aerialAbort = NavigationEngine.consumeAerialAbort();
+    if (!aerialAbort.isEmpty()) {
+      return fail(aerialAbort);
+    }
+    if (!motionAllowed() || mc().screen != null
+        || (!flightNav && !baritone && dev.mibao.companion.neo.input.InputControl.isArmed())) {
+      return fail("[INPUT_BLOCKED] Navigation stopped while input is unavailable");
+    }
+    if (NavigationEngine.anyExternalActive() && !ownsActiveExternal()) {
+      return fail("[NAVIGATION_REPLACED] Another navigation owns movement");
+    }
     var p = mc().player;
-    if (p == null) return -1;
     ownsInput = true;
-    String aerialAbort = BaritoneNavigation.consumeAerialAbort();
-    if (!aerialAbort.isEmpty()) return fail(aerialAbort);
-    if (baritone && external.consumeCancelled()) {
+    if (baritone && external.consumeCancelledIfSession(externalSession)) {
       // Baritone was cancelled by pause/takeover/self-defense: re-plan instead of NO_PATH.
       baritone = false;
+      externalSession = 0L;
+      return begin(requestedTarget != null ? requestedTarget : target, interaction) ? 0 : -1;
+    }
+    if (flightNav && flightEngine.consumeCancelledIfSession(flightSession)) {
+      flightNav = false;
+      flightSession = 0L;
       return begin(requestedTarget != null ? requestedTarget : target, interaction) ? 0 : -1;
     }
     if (water != null) {
@@ -783,17 +926,26 @@ public final class Navigator {
                     exact);
     boolean allowClimbableArrival =
         interaction || pickupBox != null || isClimbable(target, !strictWalk);
+    boolean hoverArrival =
+        pickupBox == null
+            && p.getAbilities().flying
+            && ChunkNavSnapshotBuilder.hasFlightCapability(p)
+            && (interaction
+                ? range
+                : !stand(target));
     boolean safelyStanding =
-        grounded()
-            && ClimbRules.canAcceptClimbableArrival(
-                Store.config.allowClimb && p.onClimbable(),
-                p.onGround(),
-                allowClimbableArrival);
-    if (arrival.step(range, safelyStanding, p.getDeltaMovement().y)) {
+        hoverArrival
+            || (grounded()
+                && ClimbRules.canAcceptClimbableArrival(
+                    Store.config.allowClimb && p.onClimbable(),
+                    p.onGround(),
+                    allowClimbableArrival));
+    if ((!flightNav || !flightEngine.active())
+        && arrival.step(range, safelyStanding, p.getDeltaMovement().y)) {
       stop();
       return 1;
     }
-    if (range && safelyStanding) {
+    if (!flightNav && range && safelyStanding) {
       if (ClimbRules.shouldSneakToStabilizeClimb(
           Store.config.allowClimb && p.onClimbable(),
           p.onGround(),
@@ -826,6 +978,11 @@ public final class Navigator {
             search = createSearch(standingCell());
             return 0;
           }
+        }
+        if (pickupBox == null
+            && ChunkNavSnapshotBuilder.hasFlightCapability(p)
+            && startFlightNav(requestedTarget != null ? requestedTarget : target, interaction)) {
+          return 0;
         }
         String gapNote =
             ladderTopGaps.isEmpty()
@@ -899,14 +1056,53 @@ public final class Navigator {
       last = p.position();
       lastDistSqToNext = curDistSq;
     }
-    if (stuck > 40 && !baritone) {
+    if (stuck > 40 && !baritone && !flightNav) {
       if (!replan(standingCell())) return -1;
       return 0;
     }
-    if (stuck > 100 && !baritone) return fail("路线受阻或尚未到达目标高度，请检查地形");
+    if (stuck > 100 && !baritone && !flightNav) return fail("路线受阻或尚未到达目标高度，请检查地形");
+    if (flightNav) {
+      if (!flightEngine.active()) {
+        NeoNavController.Phase fPhase = flightEngine.phase();
+        if (fPhase == NeoNavController.Phase.ARRIVED && range && safelyStanding) {
+          stop();
+          return 1;
+        }
+        if (fPhase == NeoNavController.Phase.ARRIVED && ticks <= 80
+            && startFlightNav(requestedTarget != null ? requestedTarget : target, interaction)) {
+          return 0;
+        }
+        if (fPhase == NeoNavController.Phase.FAILED) {
+          return fail("[FLIGHT_NAV_FAILED] 3D飞行导航失败：" + flightEngine.detail());
+        }
+        if (ticks > 80) {
+          return fail(
+              "[NO_PATH] 3D飞行导航已停止但未到达目标（"
+                  + fPhase
+                  + ":"
+                  + flightEngine.detail()
+                  + "）");
+        }
+      }
+      if (stuck > 160) {
+        return fail("[FLIGHT_NAV_STUCK] 3D飞行连续受阻，请观察前方障碍与目标");
+      }
+      return 0;
+    }
     if (baritone) {
-      if (BaritoneNavigation.isAerialAbortActive()) {
-        return fail(BaritoneNavigation.consumeAerialAbort());
+      if (NavigationEngine.isAerialAbortActive()) {
+        return fail(NavigationEngine.consumeAerialAbort());
+      }
+      if (external instanceof NeoNavController neo
+          && !neo.active()
+          && neo.phase() == NeoNavController.Phase.FAILED) {
+        if (!baritoneFallbackUsed
+            && mc().level.hasChunkAt(target)
+            && p.blockPosition().distSqr(target) <= 96 * 96) {
+          return fallbackToLocal(requestedTarget != null ? requestedTarget : target) ? 0 : -1;
+        }
+        recordStanceFailure(target, standingCell());
+        return fail("[NO_PATH] neonav 规划失败（" + neo.detail() + "）；请观察路径与目标");
       }
       if ((stuck > 100 || (ticks > 40 && !external.active()))
           && !baritoneFallbackUsed
@@ -916,7 +1112,10 @@ public final class Navigator {
       }
       if (stuck > 200 || (ticks > 100 && !external.active())) {
         recordStanceFailure(target, standingCell());
-        return fail("[NO_PATH] Baritone 已停止或连续十秒没有位移；请观察路径与目标");
+        return fail(
+            "baritone".equals(external.id())
+                ? "[NO_PATH] Baritone 已停止或连续十秒没有位移；请观察路径与目标"
+                : "[NO_PATH] " + external.id() + " 已停止或连续十秒没有位移；请观察路径与目标");
       }
       return 0;
     }
@@ -1272,7 +1471,56 @@ public final class Navigator {
     return false;
   }
 
+  /** Shared gate for autonomous world movement; never spoof physical focus. */
+  public static boolean motionAllowed() {
+    var mc = mc();
+    return mc != null && mc.player != null && mc.level != null
+        && mc.player.isAlive() && !mc.player.isPassenger()
+        && acceptsWorldMovement(LocalDialogue.editing, !Agent.paused && !mc.isPaused(),
+            Companion.inputFocusPermitted());
+  }
+
+  /** Adds AI sneak without erasing the movement sample from physical input or Toggle Sneak. */
+  public static void addSneakIntent(net.minecraft.client.player.ClientInput input, boolean sneak) {
+    if (sneak) {
+      var k = input.keyPresses;
+      input.keyPresses =
+          new net.minecraft.world.entity.player.Input(
+              k.forward(), k.backward(), k.left(), k.right(), k.jump(), true, k.sprint());
+    }
+  }
+
+  public static boolean acceptsWorldMovement(boolean editing, boolean unpaused, boolean focusPermitted) {
+    return !editing && unpaused && focusPermitted;
+  }
+
+  public long session() {
+    return session;
+  }
+
+  public boolean stopIfSession(long expectedSession, String reason) {
+    if (expectedSession != 0L && session != expectedSession) {
+      return false;
+    }
+    stop();
+    return true;
+  }
+
+  boolean ownsActiveExternal() {
+    NavigationEngine active = NavigationEngine.activeEngine();
+    if (active == null) return false;
+    if (baritone
+        && active == external
+        && (externalSession == 0L || active.session() == externalSession)) {
+      return true;
+    }
+    return flightNav
+        && active == flightEngine
+        && (flightSession == 0L || flightEngine.session() == flightSession);
+  }
+
   public void stop() {
+    session = SESSIONS.incrementAndGet();
     boolean owned = ownsInput;
     ownsInput = false;
     resetParkour();
@@ -1287,8 +1535,12 @@ public final class Navigator {
       search = null;
     }
     probeCache.clear();
-    if (baritone) external.stop();
+    if (baritone) external.stopIfSession(externalSession, "navigator_stop");
     baritone = false;
+    externalSession = 0L;
+    if (flightNav) flightEngine.stopIfSession(flightSession, "navigator_stop");
+    flightNav = false;
+    flightSession = 0L;
   }
 
   public static void release() {

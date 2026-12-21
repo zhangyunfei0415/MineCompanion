@@ -154,7 +154,7 @@ final class BlueprintFinishingJob extends Actions.Job {
     }
     BlockPos support = safeWaterSupport(p);
     if (support == null) { halt("WATER_CONTAINMENT_UNKNOWN"); return; }
-    Direction face = Direction.fromDelta(p.getX()-support.getX(), p.getY()-support.getY(), p.getZ()-support.getZ());
+    Direction face = directionFromDelta(p.getX()-support.getX(), p.getY()-support.getY(), p.getZ()-support.getZ());
     if (face == null) { halt("WATER_SUPPORT_CHANGED"); return; }
     pouring = true;
     use(p, support, face, BUCKET);
@@ -189,8 +189,19 @@ final class BlueprintFinishingJob extends Actions.Job {
 
   // An open middle or a half-slab can let water escape. Require a second, dry containment
   // barrier in those cases. The player owns the basin; never build or remove one implicitly.
+  private static Direction directionFromDelta(int dx, int dy, int dz) {
+    if (dx == 1 && dy == 0 && dz == 0) return Direction.EAST;
+    if (dx == -1 && dy == 0 && dz == 0) return Direction.WEST;
+    if (dx == 0 && dy == 1 && dz == 0) return Direction.UP;
+    if (dx == 0 && dy == -1 && dz == 0) return Direction.DOWN;
+    if (dx == 0 && dy == 0 && dz == 1) return Direction.SOUTH;
+    if (dx == 0 && dy == 0 && dz == -1) return Direction.NORTH;
+    return null;
+  }
+
   private BlockPos safeWaterSupport(BlockPos p) {
-    if (world.dimensionType().ultraWarm() || mc.player.getBoundingBox().intersects(new AABB(p)))
+    if (Boolean.TRUE.equals(world.environmentAttributes().getDimensionValue(net.minecraft.world.attribute.EnvironmentAttributes.WATER_EVAPORATES))
+        || mc.player.getBoundingBox().intersects(new AABB(p)))
       return null;
     int depth = 1;
     BlockPos bottom = p;

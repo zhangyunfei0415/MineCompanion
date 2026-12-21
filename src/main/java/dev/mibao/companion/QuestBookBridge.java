@@ -482,27 +482,27 @@ public final class QuestBookBridge {
     // rather than silently applying CTRL to a panel that does not read it.
     boolean ctrl = zoom && !chapters;
     boolean ignoredZoom = zoom && chapters;
-    try (var modifiers = ctrl
-        ? VirtualInput.modifierScope(screen, java.util.Set.of(341))
-        : VirtualInput.modifierScope(screen, java.util.Set.of())) {
-      // FTB chooses the receiving panel from mouse-over flags, so aim the virtual pointer first.
-      ScreenInput.position(plan.x, plan.y);
-      boolean handled = screen.mouseScrolled(plan.x, plan.y, direction);
-      view++;
-      observedScreen = null;
-      return (handled ? "已发送一次" : "已发送一次但目标面板未处理")
-          + (ctrl ? "Ctrl+滚轮" : "滚轮")
-          + (ignoredZoom ? "（zoom 仅对 area=tree 生效，本次按普通滚轮发送）" : "")
-          + "（area="
-          + (chapters ? "chapters" : "tree")
-          + ", direction="
-          + direction
-          + ", x="
-          + plan.x
-          + ", y="
-          + plan.y
-          + "）；可见内容请重新 quest_book_state 核对，不自动重放。";
+    // FTB selects the receiving panel from mouse-over flags; aim the pointer first.
+    ScreenInput.position(plan.x, plan.y);
+    boolean handled;
+    try (var scope = VirtualInput.modifierScope(
+        screen, ctrl ? java.util.Set.of(341) : java.util.Set.<Integer>of())) {
+      handled = screen.mouseScrolled(plan.x, plan.y, 0.0, direction);
     }
+    view++;
+    observedScreen = null;
+    return (handled ? "已发送一次" : "已发送一次但目标面板未处理")
+        + (ctrl ? "Ctrl+滚轮" : "滚轮")
+        + (ignoredZoom ? "（zoom 仅对 area=tree 生效，本次按普通滚轮发送）" : "")
+        + "（area="
+        + (chapters ? "chapters" : "tree")
+        + ", direction="
+        + direction
+        + ", x="
+        + plan.x
+        + ", y="
+        + plan.y
+        + "）；可见内容请重新 quest_book_state 核对，不自动重放。";
   }
 
   /**
@@ -1085,6 +1085,18 @@ public final class QuestBookBridge {
   }
 
   private static void send(Object packet) throws ReflectiveOperationException {
+    if (packet instanceof net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+      try {
+        Class.forName("dev.architectury.networking.NetworkManager")
+            .getMethod(
+                "sendToServer",
+                net.minecraft.network.protocol.common.custom.CustomPacketPayload.class)
+            .invoke(null, payload);
+        return;
+      } catch (ClassNotFoundException ignored) {
+        // Fall through to legacy sendToServer() if an older FTB build is present.
+      }
+    }
     for (Class<?> c = packet.getClass(); c != null; c = c.getSuperclass())
       try {
         var method = c.getDeclaredMethod("sendToServer");

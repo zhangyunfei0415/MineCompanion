@@ -28,7 +28,7 @@ public final class EnvironmentKey {
       try {
         cached =
             of(
-                net.minecraftforge.fml.ModList.get().getMods().stream()
+                net.neoforged.fml.ModList.get().getMods().stream()
                     .map(m -> m.getModId() + "@" + m.getVersion())
                     .toList());
       } catch (RuntimeException | LinkageError ignored) {

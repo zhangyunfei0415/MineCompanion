@@ -206,7 +206,7 @@ public final class BlueprintCapture {
           if (!world.hasChunkAt(new BlockPos(x << 4, pos.getY(), z << 4))) return false;
       if (visiblePoint(eye, center, pos)) return true;
       for (var face : net.minecraft.core.Direction.values()) {
-        var offset = face.getNormal();
+        var offset = face.getUnitVec3i();
         if (visiblePoint(eye, center.add(offset.getX() * .47, offset.getY() * .47, offset.getZ() * .47), pos))
           return true;
       }
@@ -301,7 +301,7 @@ public final class BlueprintCapture {
         var root = Store.ROOT.resolve("blueprints");
         var library = BlueprintLibrary.searchDirectories();
         var spec = preview.spec();
-        int version = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
+        int version = SharedConstants.getCurrentVersion().dataVersion().version();
         result = CompletableFuture.supplyAsync(() -> {
           try {
             String hash = BlueprintCaptureFiles.write(gameDir, root, library, name, spec, version,

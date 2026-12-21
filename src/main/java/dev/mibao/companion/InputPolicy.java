@@ -4,9 +4,6 @@ import java.util.*;
 
 /** One source of truth for effective permissions, modifiers and bounded input. */
 public final class InputPolicy {
-  static boolean conflictsInContext(boolean selectedConflicts, boolean otherConflicts, boolean otherActive) {
-    return selectedConflicts || otherConflicts || otherActive;
-  }
   public static int ticks(int value) {
     if (value < 1 || value > 200)
       throw new IllegalArgumentException("[INVALID_DURATION] 输入时长须为1..200游戏刻");

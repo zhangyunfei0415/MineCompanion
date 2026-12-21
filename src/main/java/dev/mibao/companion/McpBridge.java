@@ -7,7 +7,7 @@ import net.minecraft.client.Minecraft;
 
 /** Optional authenticated stateless MCP endpoint, with full local harness tools. */
 public final class McpBridge {
-  public static final String PLATFORM = "forge-1.20.1";
+  public static final String PLATFORM = "neoforge-1.21.1";
   public static final int CONTRACT_VERSION = 2;
   private static HarnessHttp server;
   private static volatile String serverInstanceId = "";
@@ -27,7 +27,7 @@ public final class McpBridge {
     connection.addProperty("version", BuildInfo.VERSION);
     connection.addProperty("build", BuildInfo.ID);
     connection.addProperty("platform", PLATFORM);
-    connection.addProperty("nav_engine", "baritone");
+    connection.addProperty("nav_engine", NavigationEngine.configured());
     connection.addProperty("server_instance", serverInstance == null ? "" : serverInstance);
     connection.addProperty("contract_version", CONTRACT_VERSION);
     return connection;

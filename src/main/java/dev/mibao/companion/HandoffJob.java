@@ -42,7 +42,7 @@ public final class HandoffJob extends Actions.Job {
 
   private boolean authorized(Player target) {
     if (target == null) return false;
-    String name = target.getGameProfile().getName();
+    String name = target.getGameProfile().name();
     if (Store.config.owner != null && name.equalsIgnoreCase(Store.config.owner.trim())) return true;
     if (target.getUUID().equals(FollowControl.currentTargetUuid())) return true;
     return CommunityTasks.member(target.getUUID().toString(), name) != null;
@@ -113,7 +113,7 @@ public final class HandoffJob extends Actions.Job {
       finish("失败：[TARGET_UNAVAILABLE] 未在附近找到已授权的主人或跟随玩家。");
       return;
     }
-    targetDisplay = target.getGameProfile().getName();
+    targetDisplay = target.getGameProfile().name();
     Actions.status = "递交物品给 " + targetDisplay + " · " + itemFilter;
 
     if (stage == 0) {
@@ -127,7 +127,7 @@ public final class HandoffJob extends Actions.Job {
         return;
       }
       if (r == 0) return;
-      mc.player.getInventory().selected = prepare.readySlot;
+      mc.player.getInventory().setSelectedSlot(prepare.readySlot);
       double dist = mc.player.distanceTo(target);
       if (dist <= 3.6 && dist >= 1.5 && mc.player.hasLineOfSight(target)) {
         stage = 3;
@@ -167,10 +167,10 @@ public final class HandoffJob extends Actions.Job {
       }
       Vec3 aimPoint = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.65, target.getZ());
       if (!aim.ready(aimPoint)) return;
-      if (mc.player.getInventory().selected != prepare.readySlot) {
+      if (mc.player.getInventory().getSelectedSlot() != prepare.readySlot) {
         // drop() only sends a player-action packet; the carried-slot packet is sent by the next
         // tick's gameMode.tick(). Switch now and drop next tick so the server drops this stack.
-        mc.player.getInventory().selected = prepare.readySlot;
+        mc.player.getInventory().setSelectedSlot(prepare.readySlot);
         return;
       }
       ItemStack hand = mc.player.getMainHandItem();

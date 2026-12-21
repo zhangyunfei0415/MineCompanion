@@ -20,7 +20,8 @@ final class MiningPlanner {
         input.has("block") ? "collect" : input.has("target_y") ? "descend" : "tunnel");
     var plan = new JsonObject();
     plan.addProperty("objective", objective);
-    plan.addProperty("dimension", mc.level.dimension().location().toString());
+    plan.addProperty("dimension", mc.level.dimension().identifier().toString());
+    plan.add("available_mining_modes", Store.GSON.toJsonTree(MiningExpedition.availableMiningModes()));
     boolean canExcavate = NavigationPermissions.canBreak()
         && mc.gameMode != null && mc.gameMode.getPlayerMode() == GameType.SURVIVAL;
     plan.addProperty("excavation_available", canExcavate);
@@ -56,7 +57,7 @@ final class MiningPlanner {
     int remaining = requestedLength - length;
     if (objective.equals("descend") && input.has("target_y")) {
       int y = SkillCatalog.bounded(input, "target_y", entry.getY(),
-          mc.level.getMinBuildHeight() + 1, mc.level.getMaxBuildHeight() - 1);
+          mc.level.getMinY() + 1, mc.level.getMaxY());
       if (y > entry.getY())
         throw new IllegalArgumentException("[ROUTE_BOUNDS] 目标脚底Y须低于当前位置且留出地板");
       int drop = entry.getY() - y;

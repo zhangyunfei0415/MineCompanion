@@ -45,7 +45,7 @@ public final class Perception {
 
   public static long refresh(int requested) {
     var mc = Minecraft.getInstance();
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     if (!dim.equals(dimension)) {
       reset();
       dimension = dim;
@@ -102,7 +102,7 @@ public final class Perception {
     if (mc.level == null || mc.player == null) return;
     long now = System.currentTimeMillis();
     if (!Agent.enabled && now > wantedUntil) return;
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     if (!dim.equals(dimension)) {
       long wanted = wantedUntil;
       reset();

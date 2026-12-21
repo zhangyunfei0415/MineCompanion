@@ -15,7 +15,7 @@ public final class WorkSession {
   private final Consumer<String> done;
   private final long epoch = Agent.epoch;
   private final String scope = Store.scope(),
-      dimension = mc().level.dimension().location().toString();
+      dimension = mc().level.dimension().identifier().toString();
   private final long deadline;
   private final TaskCard card = new TaskCard();
   private SupplyWait supply;
@@ -84,7 +84,7 @@ public final class WorkSession {
     if (finished) return;
     if (epoch != Agent.epoch
         || !scope.equals(Store.scope())
-        || !dimension.equals(mc().level.dimension().location().toString())) {
+        || !dimension.equals(mc().level.dimension().identifier().toString())) {
       cancel();
       return;
     }
@@ -174,7 +174,7 @@ public final class WorkSession {
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
       if (!s.isEmpty()
-          && !s.hasTag()
+          && !NeoItemCompat.hasTag(s)
           && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(id))
         count += s.getCount();
     }

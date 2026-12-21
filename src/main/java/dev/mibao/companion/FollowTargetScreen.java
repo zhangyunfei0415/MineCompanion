@@ -1,11 +1,11 @@
 package dev.mibao.companion;
 
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 
-final class FollowTargetScreen extends Screen {
+final class FollowTargetScreen extends Screen implements Panel.ManagedScreen {
   private final Screen previous;
   private int page;
   private String message = "";
@@ -84,7 +84,7 @@ final class FollowTargetScreen extends Screen {
                       && p != minecraft.player
                       && p.distanceToSqr(minecraft.player) <= 144) {
                     FollowControl.select(
-                        new FollowControl.Target(p.getUUID(), p.getGameProfile().getName(), p));
+                        new FollowControl.Target(p.getUUID(), p.getGameProfile().name(), p));
                     onClose();
                   } else message = "先把准星对准附近的其他玩家";
                 })
@@ -93,7 +93,10 @@ final class FollowTargetScreen extends Screen {
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float partial) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partial) {
     UiTheme t = UiTheme.current();
     g.fill(0, 0, width, height, t.backdrop());
     int cardX = width / 2 - 126, top = height < 270 ? 44 : height / 2 - 90;
@@ -101,10 +104,10 @@ final class FollowTargetScreen extends Screen {
     int cardH = Math.min(height - 24, 240);
     UiDraw.fillCard(g, cardX, cardY, 252, cardH, t);
     UiDraw.fillAuroraBar(g, cardX + 1, cardY, 250, 2, t);
-    g.drawCenteredString(font, title, width / 2, cardY + 10, t.accent());
+    g.centeredText(font, title, width / 2, cardY + 10, t.accent());
     if (!message.isEmpty())
-      g.drawCenteredString(font, message, width / 2, cardY + 23, t.warning());
-    super.render(g, mx, my, partial);
+      g.centeredText(font, message, width / 2, cardY + 23, t.warning());
+    super.extractRenderState(g, mx, my, partial);
   }
 
   @Override

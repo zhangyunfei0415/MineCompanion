@@ -25,11 +25,6 @@ final class BrewRecipePlan {
     return (int) Math.min(3, Math.max(0L, (long) needed - Math.max(0, held) - Math.max(0, available)));
   }
 
-  static String offlineBottleKey(String kind) {
-    String id = "water".equals(kind) ? "minecraft:water" : of(kind).result();
-    return "minecraft:potion#offline:" + id;
-  }
-
   static com.google.gson.JsonObject estimate(String recipe, int bottles) {
     var stages = of(recipe).stages();
     int batches = (bottles + 2) / 3;

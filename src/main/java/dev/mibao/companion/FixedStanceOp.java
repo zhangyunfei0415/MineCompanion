@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -253,7 +253,7 @@ interface FixedStanceOp {
             return deny("TOOL_PREP_FAILED", err);
           }
           if (r == 0) return Status.RUNNING;
-          player.getInventory().selected = prepare.readySlot;
+          player.getInventory().setSelectedSlot(prepare.readySlot);
           FixedStanceOp.closeManagedInventoryIfOpen();
           prepare = null;
           toolReady = true;
@@ -274,13 +274,13 @@ interface FixedStanceOp {
             return deny("TOOL_PREP_FAILED", err);
           }
           if (r == 0) return Status.RUNNING;
-          player.getInventory().selected = prepare.readySlot;
+          player.getInventory().setSelectedSlot(prepare.readySlot);
           FixedStanceOp.closeManagedInventoryIfOpen();
           prepare = null;
           toolReady = true;
           return Status.RUNNING;
         } else if (sel >= 0) {
-          player.getInventory().selected = sel;
+          player.getInventory().setSelectedSlot(sel);
           toolReady = true;
         } else {
           toolReady = true;
@@ -302,7 +302,7 @@ interface FixedStanceOp {
       if (player.connection != null) {
         player.connection.send(
             new ServerboundMovePlayerPacket.Rot(
-                player.getYRot(), player.getXRot(), player.onGround()));
+                player.getYRot(), player.getXRot(), player.onGround(), player.horizontalCollision));
       }
       mc().gameMode.startDestroyBlock(target, liveHit.getDirection());
       player.swing(InteractionHand.MAIN_HAND);
@@ -455,13 +455,13 @@ interface FixedStanceOp {
       }
 
       if (block == null) {
-        ResourceLocation key = ResourceLocation.tryParse(itemId);
+        Identifier key = Identifier.tryParse(itemId);
         if (key == null || !BuiltInRegistries.ITEM.containsKey(key)) {
           reason = "UNKNOWN_ITEM";
           detailMsg = "未知物品ID：" + itemId;
           return Status.DENIED;
         }
-        Item it = BuiltInRegistries.ITEM.get(key);
+        Item it = BuiltInRegistries.ITEM.getValue(key);
         if (!(it instanceof BlockItem bi)) {
           reason = "INVALID_BLOCK_ITEM";
           detailMsg = "不是可放置方块物品：" + itemId;
@@ -523,7 +523,7 @@ interface FixedStanceOp {
           return Status.DENIED;
         }
         if (r == 0) return Status.RUNNING;
-        player.getInventory().selected = prepare.readySlot;
+        player.getInventory().setSelectedSlot(prepare.readySlot);
         FixedStanceOp.closeManagedInventoryIfOpen();
         prepare = null;
         return Status.RUNNING;
@@ -539,12 +539,17 @@ interface FixedStanceOp {
         }
       }
       if (hotbarSlot >= 0) {
-        player.getInventory().selected = hotbarSlot;
+        player.getInventory().setSelectedSlot(hotbarSlot);
       } else if (creative) {
         for (int i = 9; i < 36; i++) {
           ItemStack s = player.getInventory().getItem(i);
           if (!s.isEmpty() && s.getItem() instanceof BlockItem && Actions.match(s, itemId)) {
-            mc().gameMode.handlePickItem(i);
+            mc().gameMode.handleContainerInput(
+                mc().player.inventoryMenu.containerId,
+                i,
+                mc().player.getInventory().getSelectedSlot(),
+                net.minecraft.world.inventory.ContainerInput.SWAP,
+                mc().player);
             return Status.RUNNING;
           }
         }
@@ -565,7 +570,7 @@ interface FixedStanceOp {
           return Status.DENIED;
         }
         if (r == 0) return Status.RUNNING;
-        player.getInventory().selected = prepare.readySlot;
+        player.getInventory().setSelectedSlot(prepare.readySlot);
         FixedStanceOp.closeManagedInventoryIfOpen();
         prepare = null;
         return Status.RUNNING;
@@ -625,7 +630,7 @@ interface FixedStanceOp {
       if (player.connection != null) {
         player.connection.send(
             new ServerboundMovePlayerPacket.Rot(
-                player.getYRot(), player.getXRot(), player.onGround()));
+                player.getYRot(), player.getXRot(), player.onGround(), player.horizontalCollision));
       }
       sent = true;
       waitTicks = 0;
@@ -787,7 +792,7 @@ interface FixedStanceOp {
           return Status.DENIED;
         }
         if (r == 0) return Status.RUNNING;
-        player.getInventory().selected = prepare.readySlot;
+        player.getInventory().setSelectedSlot(prepare.readySlot);
         FixedStanceOp.closeManagedInventoryIfOpen();
         prepare = null;
         return Status.RUNNING;
@@ -796,11 +801,16 @@ interface FixedStanceOp {
       // Prepare required tool/item in hotbar
       int hotbarSlot = findHotbarItem();
       if (hotbarSlot >= 0) {
-        player.getInventory().selected = hotbarSlot;
+        player.getInventory().setSelectedSlot(hotbarSlot);
       } else if (creative) {
         for (int i = 9; i < 36; i++) {
           if (matchesRequiredItem(player.getInventory().getItem(i))) {
-            mc().gameMode.handlePickItem(i);
+            mc().gameMode.handleContainerInput(
+                mc().player.inventoryMenu.containerId,
+                i,
+                mc().player.getInventory().getSelectedSlot(),
+                net.minecraft.world.inventory.ContainerInput.SWAP,
+                mc().player);
             return Status.RUNNING;
           }
         }
@@ -819,7 +829,7 @@ interface FixedStanceOp {
           return Status.DENIED;
         }
         if (r == 0) return Status.RUNNING;
-        player.getInventory().selected = prepare.readySlot;
+        player.getInventory().setSelectedSlot(prepare.readySlot);
         FixedStanceOp.closeManagedInventoryIfOpen();
         prepare = null;
         return Status.RUNNING;
@@ -857,7 +867,7 @@ interface FixedStanceOp {
           return Status.DENIED;
         }
         aimPoint = new Vec3(target.getX() + 0.5, target.getY() + 0.8, target.getZ() + 0.5);
-        if (eye.distanceTo(aimPoint) > mc().gameMode.getPickRange() - 0.1) {
+        if (eye.distanceTo(aimPoint) > NeoItemCompat.blockReach() - 0.1) {
           reason = "OUT_OF_REACH";
           detailMsg = "距离取水池过远";
           return Status.NEED_STANCE;
@@ -913,7 +923,7 @@ interface FixedStanceOp {
       if (player.connection != null) {
         player.connection.send(
             new ServerboundMovePlayerPacket.Rot(
-                player.getYRot(), player.getXRot(), player.onGround()));
+                player.getYRot(), player.getXRot(), player.onGround(), player.horizontalCollision));
       }
       sent = true;
       waitTicks = 0;

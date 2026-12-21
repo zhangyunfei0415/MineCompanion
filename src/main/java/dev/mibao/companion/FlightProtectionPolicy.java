@@ -4,8 +4,8 @@ package dev.mibao.companion;
  * Pure aerial safety policy. It may release our own path and virtual inputs, but it never changes
  * the player's flight state, equipment, sneaking or manual input.
  */
-final class FlightProtectionPolicy {
-  record Observation(
+public final class FlightProtectionPolicy {
+  public record Observation(
       boolean flying,
       boolean fallFlying,
       boolean onGround,
@@ -15,17 +15,17 @@ final class FlightProtectionPolicy {
       int airborneTicks,
       boolean inWaterOrClimbable) {}
 
-  record Decision(
+  public record Decision(
       boolean releaseOwnInputs,
       boolean cancelPath,
       boolean changeFlightState,
       String reason) {
-    static final Decision NONE = new Decision(false, false, false, "");
+    public static final Decision NONE = new Decision(false, false, false, "");
   }
 
   private FlightProtectionPolicy() {}
 
-  static Decision evaluate(Observation o) {
+  public static Decision evaluate(Observation o) {
     if (o == null || !o.aiNavigationActive() || o.startedAirborne()) return Decision.NONE;
     if (o.onGround()) return Decision.NONE;
     if (o.flying()) {

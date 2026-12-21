@@ -1,22 +1,25 @@
 package dev.mibao.companion;
 
 import com.google.gson.*;
+import com.mojang.brigadier.StringReader;
+import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import com.mojang.brigadier.StringReader;
 import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.commands.arguments.item.ItemParser;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 
 /** Sends once through the normal client. No integrated-server reads or implicit cheat enabling. */
 public final class CommandJob extends Actions.Job {
   private final GameCommandPolicy.Plan plan;
   private final GiveOutcome.Expected give;
-  private final ItemStack giveStack;
-  private int giveCountBefore;
+  private final ItemStack expectedGiveStack;
+  private final int exactGiveBefore;
+  private final Set<Integer> existingDropIds = new HashSet<>();
   private final ItemReplaceCheck.Expected replacement;
   private final int freeSlotsBefore;
   private InteractionOutcome outcome;
@@ -42,25 +45,56 @@ public final class CommandJob extends Actions.Job {
   private CommandJob(GameCommandPolicy.Plan plan, Consumer<String> done) {
     super(done);
     this.plan = plan;
-    var giveSpec = GiveOutcome.selfItemSpec(plan.command(), mc().player.getGameProfile().getName());
-    if (giveSpec == null) {
-      give = null;
-      giveStack = ItemStack.EMPTY;
-    } else {
-      var reader = new StringReader(giveSpec.argument());
-      try {
-        var registry = mc().level.registryAccess().registryOrThrow(Registries.ITEM).asLookup();
-        var parsed = ItemParser.parseForItem(registry, reader);
-        if (reader.canRead()) throw new IllegalArgumentException("[INVALID_GIVE_SYNTAX] 1.20.1 使用物品 ID 加可选 SNBT");
-        giveStack = new ItemInput(parsed.item(), parsed.nbt()).createItemStack(1, false);
-      } catch (com.mojang.brigadier.exceptions.CommandSyntaxException invalid) {
-        throw new IllegalArgumentException("[INVALID_GIVE_SYNTAX] 无法解析 1.20.1 物品或 SNBT", invalid);
+    String playerName = mc().player.getGameProfile().name();
+    GiveOutcome.Expected initialGive = GiveOutcome.parse(plan.command(), playerName);
+    ItemStack parsedGive = ItemStack.EMPTY;
+    int beforeExact = 0;
+    if (initialGive != null) {
+      int itemMaxStack = GiveOutcome.DEFAULT_MAX_STACK_SIZE;
+      if (initialGive.hasComponents()) {
+        try {
+          var registries = NeoItemCompat.liveRegistryAccess().orElse(NeoItemCompat.registryAccess());
+          var parsed =
+              new ItemParser(registries)
+                  .parse(new StringReader(initialGive.itemId() + initialGive.rawComponents()));
+          parsedGive = new ItemInput(parsed.item(), parsed.components()).createItemStack(1);
+          itemMaxStack = Math.max(1, parsedGive.getMaxStackSize());
+          for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
+            ItemStack slotStack = mc().player.getInventory().getItem(i);
+            if (!slotStack.isEmpty() && ItemStack.isSameItemSameComponents(slotStack, parsedGive)) {
+              beforeExact += slotStack.getCount();
+            }
+          }
+          if (mc().level != null) {
+            for (ItemEntity e :
+                mc().level.getEntitiesOfClass(
+                    ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
+              if (!e.isRemoved()) {
+                existingDropIds.add(e.getId());
+              }
+            }
+          }
+        } catch (Exception invalidComp) {
+          throw new IllegalArgumentException(
+              "[INVALID_GIVE_SYNTAX] 1.21.1 /give 组件语法无效或未注册："
+                  + Rules.clean(String.valueOf(invalidComp.getMessage()), 140));
+        }
+      } else {
+        Identifier itemLoc = Identifier.tryParse(initialGive.itemId());
+        if (itemLoc != null) {
+          itemMaxStack =
+              BuiltInRegistries.ITEM
+                  .getOptional(itemLoc)
+                  .map(it -> Math.max(1, new ItemStack(it).getMaxStackSize()))
+                  .orElse(GiveOutcome.DEFAULT_MAX_STACK_SIZE);
+        }
       }
-      if (giveSpec.count() > giveStack.getMaxStackSize() * 100)
-        throw new IllegalArgumentException("[INVALID_GIVE_COUNT] 超出该物品的原版给予上限");
-      give = new GiveOutcome.Expected(BuiltInRegistries.ITEM.getKey(giveStack.getItem()).toString(), giveSpec.count());
+      initialGive = GiveOutcome.parse(plan.command(), playerName, itemMaxStack);
     }
-    replacement = ItemReplaceCheck.parse(plan.command(), mc().player.getGameProfile().getName());
+    this.give = initialGive;
+    this.expectedGiveStack = parsedGive;
+    this.exactGiveBefore = beforeExact;
+    replacement = ItemReplaceCheck.parse(plan.command(), mc().player.getGameProfile().name());
     int free = 0;
     for (int i = 0; i < 36; i++) if (mc().player.getInventory().getItem(i).isEmpty()) free++;
     freeSlotsBefore = free;
@@ -159,7 +193,6 @@ public final class CommandJob extends Actions.Job {
       }
       outcome = InteractionOutcome.begin();
       feedbackStart = feedbackRevision;
-      if (give != null) giveCountBefore = countGivenVariant();
       mc().getConnection().sendCommand(plan.command());
       recordRecentCommandWrite();
       sent = true;
@@ -174,10 +207,12 @@ public final class CommandJob extends Actions.Job {
       result.addProperty("slot", replacement.slot());
       result.addProperty(
           "actual_stack",
-          mc().player
-              .getInventory()
-              .getItem(replacement.slot())
-              .save(new net.minecraft.nbt.CompoundTag())
+          net.minecraft.world.item.ItemStack.OPTIONAL_CODEC
+              .encodeStart(
+                  NeoItemCompat.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE),
+                  mc().player.getInventory().getItem(replacement.slot()))
+              .result()
+              .orElseGet(net.minecraft.nbt.CompoundTag::new)
               .toString());
       finish(result.toString());
       return;
@@ -188,8 +223,34 @@ public final class CommandJob extends Actions.Job {
       return;
     }
     if (give != null && ticks >= 20) {
-      // Nearby drops can come from other players or from the vanilla pickup animation.
-      finish(GiveOutcome.receipt(give, Math.max(0, countGivenVariant() - giveCountBefore), 0, freeSlotsBefore));
+      if (!give.outOfRange() && give.hasComponents() && !expectedGiveStack.isEmpty()) {
+        int exactAfter = 0;
+        for (int i = 0; i < mc().player.getInventory().getContainerSize(); i++) {
+          ItemStack slotStack = mc().player.getInventory().getItem(i);
+          if (!slotStack.isEmpty() && ItemStack.isSameItemSameComponents(slotStack, expectedGiveStack)) {
+            exactAfter += slotStack.getCount();
+          }
+        }
+        long exactGain = Math.max(0L, (long) exactAfter - exactGiveBefore);
+        long exactDropGain = 0;
+        // Only inspect nearby drops if inventory gain has not already satisfied expected.count().
+        if (exactGain < give.count() && mc().level != null) {
+          for (ItemEntity e :
+              mc().level.getEntitiesOfClass(
+                  ItemEntity.class, mc().player.getBoundingBox().inflate(6.0))) {
+            if (!e.isRemoved()
+                && e.isAlive()
+                && !existingDropIds.contains(e.getId())
+                && !e.getItem().isEmpty()
+                && ItemStack.isSameItemSameComponents(e.getItem(), expectedGiveStack)) {
+              exactDropGain += e.getItem().getCount();
+            }
+          }
+        }
+        finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore, exactGain, exactDropGain, true));
+      } else {
+        finish(GiveOutcome.receipt(give, outcome.evidence(), freeSlotsBefore));
+      }
       return;
     }
     if (!plan.expectedBlock().isEmpty() && ticks >= 10 && plan.bounds() != null) {
@@ -256,15 +317,5 @@ public final class CommandJob extends Actions.Job {
   @Override
   String interrupted() {
     return sent ? receipt("interrupted", "指令可能已生效，重新观察；不自动重发") : "指令未发送，已停止";
-  }
-
-  private int countGivenVariant() {
-    int count = 0;
-    var inventory = mc().player.getInventory();
-    for (int i = 0; i < inventory.getContainerSize(); i++) {
-      var stack = inventory.getItem(i);
-      if (!stack.isEmpty() && ItemStack.isSameItemSameTags(giveStack, stack)) count += stack.getCount();
-    }
-    return count;
   }
 }

@@ -32,9 +32,9 @@ public final class ProductionTask {
   private BlockPos supplyBox;
   private final String supplySource;
   private final Deque<Map.Entry<String, Integer>> suppliesNeeded = new ArrayDeque<>();
-  private final Deque<CraftingRecipe> queue = new ArrayDeque<>();
+  private final Deque<RecipeHolder<CraftingRecipe>> queue = new ArrayDeque<>();
   private final TaskCard card = new TaskCard();
-  private final Map<String, CraftingRecipe> recipes = new HashMap<>();
+  private final Map<String, RecipeHolder<CraftingRecipe>> recipes = new HashMap<>();
   private AbstractCookingRecipe smelting;
   private JsonObject smeltReceipt;
   private CookingStation cooking = CookingStation.named("furnace");
@@ -45,51 +45,43 @@ public final class ProductionTask {
   }
 
   static int applyCraftOutcome(
-      Deque<CraftingRecipe> queue,
+      Deque<RecipeHolder<CraftingRecipe>> queue,
       String expectedRecipeId,
       String targetItemId,
       CraftBatchJob.CraftOutcome outcome,
       java.util.function.IntConsumer addBatches,
       java.util.function.IntConsumer addVerifiedOutput) {
-    if (queue == null || outcome == null) return 0;
-    List<String> ids = new ArrayList<>();
-    for (var recipe : queue) ids.add(recipe.getId().toString());
-    int popped =
-        CraftBatchPolicy.applyCraftOutcome(
-            ids,
-            expectedRecipeId,
-            targetItemId,
-            toPolicyOutcome(outcome),
-            addBatches,
-            addVerifiedOutput);
-    for (int i = 0; i < popped && !queue.isEmpty(); i++) queue.removeFirst();
+    if (queue == null || outcome == null || outcome.confirmedBatches() <= 0) return 0;
+    int popped = 0;
+    int targetBatches = outcome.confirmedBatches();
+    while (popped < targetBatches && !queue.isEmpty()) {
+      var head = queue.peekFirst();
+      if (expectedRecipeId != null && !head.id().toString().equals(expectedRecipeId)) break;
+      queue.removeFirst();
+      popped++;
+    }
+    if (popped > 0) {
+      addBatches.accept(popped);
+      int produced = outcome.producedCountFor(targetItemId);
+      if (produced > 0) addVerifiedOutput.accept(produced);
+    }
     return popped;
   }
 
-  private static CraftBatchPolicy.CraftOutcome toPolicyOutcome(CraftBatchJob.CraftOutcome o) {
-    return new CraftBatchPolicy.CraftOutcome(
-        o.success(),
-        o.statusCode(),
-        o.message(),
-        o.requestedBatches(),
-        o.confirmedBatches(),
-        o.consumed(),
-        o.produced(),
-        o.surplus(),
-        o.gridEmpty(),
-        o.cursorEmpty(),
-        o.clicks(),
-        o.syncs());
-  }
-
   static int coalesceHeadCount(
-      Deque<CraftingRecipe> queue,
+      Deque<RecipeHolder<CraftingRecipe>> queue,
       boolean multiBatchEnabled,
       int maxRepeats) {
-    if (queue == null) return 0;
-    List<String> ids = new ArrayList<>();
-    for (var recipe : queue) ids.add(recipe.getId().toString());
-    return CraftBatchPolicy.coalesceHeadCount(ids, multiBatchEnabled, maxRepeats);
+    if (queue == null || queue.isEmpty()) return 0;
+    if (!multiBatchEnabled || maxRepeats <= 1) return 1;
+    var first = queue.peekFirst();
+    String targetId = first.id().toString();
+    int n = 0;
+    for (var r : queue) {
+      if (!r.id().toString().equals(targetId) || n >= maxRepeats) break;
+      n++;
+    }
+    return Math.max(1, n);
   }
 
   private CraftBatchJob.CraftOutcome lastCraftOutcome;
@@ -234,7 +226,7 @@ public final class ProductionTask {
                       durations.put(existing, smeltReceipt.get("fuel_ticks_per_item").getAsInt());
                     var plan =
                         SmeltFuelPlan.choose(
-                            count * smelting.getCookingTime(),
+                            count * smelting.cookingTime(),
                             existing,
                             smeltReceipt.get("fuel_in_furnace").getAsInt(),
                             combined,
@@ -264,7 +256,7 @@ public final class ProductionTask {
 
   private static boolean plain(net.minecraft.world.item.ItemStack s, String id) {
     return !s.isEmpty()
-        && !s.hasTag()
+        && !NeoItemCompat.hasTag(s)
         && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(id);
   }
 
@@ -296,7 +288,7 @@ public final class ProductionTask {
     Map<String, Integer> stock = new HashMap<>();
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (!s.isEmpty() && !s.hasTag()) stock.merge(key(s), s.getCount(), Integer::sum);
+      if (!s.isEmpty() && !NeoItemCompat.hasTag(s)) stock.merge(key(s), s.getCount(), Integer::sum);
     }
     return stock;
   }
@@ -305,7 +297,7 @@ public final class ProductionTask {
     Map<String, Integer> stock = new HashMap<>();
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (!s.isEmpty() && s.hasTag()) stock.merge(key(s), s.getCount(), Integer::sum);
+      if (!s.isEmpty() && NeoItemCompat.hasTag(s)) stock.merge(key(s), s.getCount(), Integer::sum);
     }
     return stock;
   }
@@ -462,7 +454,9 @@ public final class ProductionTask {
             Map<String, Integer> owned = stock(), combined = new HashMap<>(owned);
             for (var slot : mc().player.containerMenu.slots) {
               var s = slot.getItem();
-              if (slot.container != mc().player.getInventory() && !s.isEmpty() && !s.hasTag())
+              if (slot.container != mc().player.getInventory()
+                  && !s.isEmpty()
+                  && !NeoItemCompat.hasTag(s))
                 combined.merge(
                     BuiltInRegistries.ITEM.getKey(s.getItem()).toString(),
                     s.getCount(),
@@ -571,7 +565,7 @@ public final class ProductionTask {
           }
           card.item =
               BuiltInRegistries.ITEM
-                  .getKey(smelting.getResultItem(mc().level.registryAccess()).getItem())
+                  .getKey(ClientRecipes.resultOf(smelting, mc().level).getItem())
                   .toString();
         }
         if (furnace == null && !carrying(cooking.id())) plan(cooking.id(), 1);
@@ -585,7 +579,7 @@ public final class ProductionTask {
     }
     if (!queue.isEmpty()) {
       var r = queue.peekFirst();
-      boolean needsTable = !r.canCraftInDimensions(2, 2);
+      boolean needsTable = !ClientRecipes.canCraftIn2x2(r.value());
       if (needsTable && !station(true)) return;
       if (!needsTable
           && !(mc().player.containerMenu instanceof InventoryMenu)
@@ -605,7 +599,7 @@ public final class ProductionTask {
       // Re-check the remaining batches against the current inventory and pin this batch's material
       // variants, so a flexible ingredient cannot consume what a later batch specifically needs.
       List<String> remainingIds = new ArrayList<>();
-      for (var queued : queue) remainingIds.add(queued.getId().toString());
+      for (var queued : queue) remainingIds.add(queued.id().toString());
       var picks = planner().firstBatchPicks(remainingIds, stock());
       if (picks != null && picks.isEmpty()) {
         fail(
@@ -617,19 +611,19 @@ public final class ProductionTask {
       int repeats = coalesceHeadCount(queue, Store.config.multiBatchCrafting, 64);
       final long expectedChild = childSequence + 1;
       CraftBatchJob.preferBatch(
-          r.getId().toString(),
+          r.id().toString(),
           picks,
           repeats,
           outcome -> {
             if (finished || !pending || expectedChild != childSequence || !context.current()) return;
             lastCraftOutcome = outcome;
             lastCraftSettled = false;
-            settleCraftOutcome(r.getId().toString(), outcome);
+            settleCraftOutcome(r.id().toString(), outcome);
           });
       lastCraftOutcome = null;
       lastCraftSettled = false;
       JsonObject a = new JsonObject();
-      a.addProperty("recipe", r.getId().toString());
+      a.addProperty("recipe", r.id().toString());
       if (repeats > 1) a.addProperty("repeats", repeats);
       child(
           "craft_batch",
@@ -648,18 +642,18 @@ public final class ProductionTask {
                           Map.of(),
                           Map.of(
                               BuiltInRegistries.ITEM
-                                  .getKey(r.getResultItem(mc().level.registryAccess()).getItem())
+                                  .getKey(ClientRecipes.resultOf(r.value(), mc().level).getItem())
                                   .toString(),
                               CraftBatchJob.outputAllowed(
-                                      r.getResultItem(mc().level.registryAccess()))
-                                  ? r.getResultItem(mc().level.registryAccess()).getCount()
+                                      ClientRecipes.resultOf(r.value(), mc().level))
+                                  ? ClientRecipes.resultOf(r.value(), mc().level).getCount()
                                   : 0),
                           Map.of(),
                           true,
                           true,
                           0,
                           0);
-              settleCraftOutcome(r.getId().toString(), out);
+              settleCraftOutcome(r.id().toString(), out);
             }
           });
       return;
@@ -696,7 +690,7 @@ public final class ProductionTask {
           "smelt_batch",
           a,
           () -> {
-            verifiedOutput = count * smelting.getResultItem(mc().level.registryAccess()).getCount();
+            verifiedOutput = count * ClientRecipes.resultOf(smelting, mc().level).getCount();
             phase = 1;
           });
       return;
@@ -833,7 +827,7 @@ public final class ProductionTask {
       String output =
           mode.equals("smelt")
               ? BuiltInRegistries.ITEM
-                  .getKey(smelting.getResultItem(mc().level.registryAccess()).getItem())
+                  .getKey(ClientRecipes.resultOf(smelting, mc().level).getItem())
                   .toString()
               : item;
       lastOutput =

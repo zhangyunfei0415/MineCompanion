@@ -115,14 +115,14 @@ public final class SkillLibrary {
   public static JsonArray issues(SkillPackage p) {
     var a = new JsonArray();
     var mods = new HashSet<String>();
-    net.minecraftforge.fml.ModList.get().getMods().forEach(m -> mods.add(m.getModId()));
+    net.neoforged.fml.ModList.get().getMods().forEach(m -> mods.add(m.getModId()));
     for (String tool : p.requires) {
       String dep = CapabilityCatalog.dependency(tool);
       if (!dep.isBlank() && !mods.contains(dep)) a.add("缺少组件 " + dep);
     }
     if (p.definition.has("minecraft")
         && !SkillPackage.string(p.definition, "minecraft", "")
-            .equals(net.minecraft.SharedConstants.getCurrentVersion().getName()))
+            .equals(net.minecraft.SharedConstants.getCurrentVersion().name()))
       a.add("Minecraft版本不匹配");
     if (p.definition.has("mods") && !p.definition.get("mods").isJsonObject())
       a.add("技能元数据格式错误：mods 须为对象");
@@ -133,7 +133,7 @@ public final class SkillLibrary {
           continue;
         }
         var mod =
-            net.minecraftforge.fml.ModList.get().getMods().stream()
+            net.neoforged.fml.ModList.get().getMods().stream()
                 .filter(m -> m.getModId().equals(e.getKey()))
                 .findFirst();
         if (mod.isEmpty()) a.add("缺少模组 " + e.getKey());

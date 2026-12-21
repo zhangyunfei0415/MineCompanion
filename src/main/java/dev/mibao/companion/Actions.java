@@ -35,7 +35,7 @@ public final class Actions {
     private long childToken;
     private String deferredChildResult;
     private Consumer<String> deferredChildContinuation;
-    final String dimension = mc().level.dimension().location().toString();
+    final String dimension = mc().level.dimension().identifier().toString();
     final net.minecraft.client.multiplayer.ClientLevel world = mc().level;
     final String scope = Store.scope();
 
@@ -189,7 +189,7 @@ public final class Actions {
       cancel();
       return;
     }
-    if (!job.dimension.equals(mc().level.dimension().location().toString())) {
+    if (!job.dimension.equals(mc().level.dimension().identifier().toString())) {
       job.finish("失败：维度已切换，旧动作作废，请重新观察。");
       return;
     }
@@ -207,7 +207,7 @@ public final class Actions {
       return;
     }
     if (Agent.paused) {
-      BaritoneNavigation.cancelActive("AI已暂停");
+      NavigationEngine.cancelActive("AI已暂停");
       if (job instanceof UseHandJob use) use.suspend();
       if (job instanceof TerraformJob tf) tf.onExternalPause();
       if (job instanceof GameInputJob) job.finish("输入已中断并释放：AI已暂停，请重新观察。");
@@ -215,7 +215,7 @@ public final class Actions {
       return;
     }
     if (Panel.managing(mc().screen)) {
-      BaritoneNavigation.cancelActive("进入伙伴面板");
+      NavigationEngine.cancelActive("进入伙伴面板");
       if (job instanceof GameInputJob) job.finish("输入已中断并释放：进入伙伴面板，不自动续按。");
       Navigator.release();
       return;
@@ -258,11 +258,24 @@ public final class Actions {
     o.addProperty("connected", p != null);
     if (p == null) return o;
     o.addProperty("server_scope", Store.scope());
-    o.addProperty("dimension", mc().level.dimension().location().toString());
+    o.addProperty("dimension", mc().level.dimension().identifier().toString());
     o.addProperty("x", p.getX());
     o.addProperty("y", p.getY());
     o.addProperty("z", p.getZ());
     o.addProperty("job", status);
+    int freeSlots = 0;
+    for (int i = 0; i < p.getInventory().getNonEquipmentItems().size(); i++) {
+      if (p.getInventory().getNonEquipmentItems().get(i).isEmpty()) freeSlots++;
+    }
+    o.addProperty("free_inventory_slots", freeSlots);
+    if (p.fishing != null) {
+      var fishing = new JsonObject();
+      fishing.addProperty("hook_id", p.fishing.getId());
+      fishing.addProperty("void_locked", VoidFishingCompat.isHookLockedOnVoid(p.fishing));
+      Boolean biting = FishingSignal.biting(p.fishing);
+      if (biting != null) fishing.addProperty("biting", biting);
+      o.add("fishing", fishing);
+    }
     o.add("menu_summary", menuSummary());
     o.addProperty("details", "inspect_menu offset/limit; inspect_gui; observe compact=false");
     return o;
@@ -303,14 +316,14 @@ public final class Actions {
     o.add("client_debug", ClientDebug.inspect(null));
     o.add("execution_plan", ProgressBoard.snapshot());
     o.addProperty("game_mode", mc().gameMode.getPlayerMode().getName());
-    o.addProperty("command_permission_level_2", p.hasPermissions(2));
+    o.addProperty("command_permission_level_2", p.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER));
     o.addProperty("connected", true);
     o.addProperty("epoch", Agent.epoch);
     o.addProperty("driver", Store.config.driver);
     o.addProperty("watching", WatchMode.active());
     o.addProperty("combat", HuntJob.detail);
     o.addProperty("server_scope", Store.scope());
-    o.addProperty("dimension", mc().level.dimension().location().toString());
+    o.addProperty("dimension", mc().level.dimension().identifier().toString());
     o.addProperty("yaw", p.getYRot());
     o.addProperty("pitch", p.getXRot());
     o.addProperty("on_ground", p.onGround());
@@ -361,7 +374,7 @@ public final class Actions {
       o.addProperty(
           "menu_source",
           WorldMemory.key(
-              mc().level.dimension().location().toString(),
+              mc().level.dimension().identifier().toString(),
               MenuContext.source().getX(),
               MenuContext.source().getY(),
               MenuContext.source().getZ()));
@@ -412,7 +425,7 @@ public final class Actions {
     if (!s.isEmpty()) {
       o.addProperty("name", s.getHoverName().getString());
       o.addProperty("fingerprint", WorldSense.fingerprint(s));
-      if (s.hasTag()) o.addProperty("nbt", Rules.clean(s.getTag().toString(), 1800));
+      if (NeoItemCompat.hasTag(s)) o.addProperty("nbt", NeoItemCompat.tagString(s, 1800));
     }
     return o;
   }
@@ -567,7 +580,7 @@ public final class Actions {
         mc().level.hasChunkAt(b)
             ? BuiltInRegistries.BLOCK.getKey(mc().level.getBlockState(b).getBlock()).toString()
             : "未知未加载";
-    place.dimension = mc().level.dimension().location().toString();
+    place.dimension = mc().level.dimension().identifier().toString();
     place.updated = Instant.now().toString();
     if (MenuContext.matches(b) && MenuContext.synchronizedNow()) {
       WorldSense.rememberInventory(b);
@@ -606,7 +619,14 @@ public final class Actions {
         && (parts.length == 1
             || (parts[1].startsWith("sha256:")
                 ? WorldSense.fingerprint(s).equals(filter)
-                : s.hasTag() && s.getTag().toString().contains(parts[1])));
+                : tagContains(s, parts[1])));
+  }
+
+  /** Null-safe: a stack whose components cannot be encoded never matches a tag filter. */
+  static boolean tagContains(ItemStack s, String needle) {
+    if (needle == null || !NeoItemCompat.hasTag(s)) return false;
+    var tag = NeoItemCompat.tagOf(s);
+    return tag != null && tag.toString().contains(needle);
   }
 
   public static void move(BlockPos p, Consumer<String> done) {
@@ -625,7 +645,6 @@ public final class Actions {
       this.goal = goal.immutable();
       this.exact = exact;
     }
-
 
     void attachCallback(Consumer<String> extra) {
       if (extra != null) extraCallbacks.add(extra);
@@ -735,7 +754,7 @@ public final class Actions {
   static boolean otherDimension(String name) {
     if (name.isBlank()) return false;
     String dimension = namedDimension(name);
-    return !dimension.isBlank() && !dimension.equals(mc().level.dimension().location().toString());
+    return !dimension.isBlank() && !dimension.equals(mc().level.dimension().identifier().toString());
   }
 
   static void requireDeliveryDimension(String name) {
@@ -794,9 +813,9 @@ public final class Actions {
     job = new ContainerJob(pos, filter, count, deposit, done);
   }
 
-  static void click(int slot, int button, ClickType type) {
+  static void click(int slot, int button, ContainerInput type) {
     var menu = mc().player.containerMenu;
-    mc().gameMode.handleInventoryMouseClick(menu.containerId, slot, button, type, mc().player);
+    mc().gameMode.handleContainerInput(menu.containerId, slot, button, type, mc().player);
   }
 
   public static void open(BlockPos b) {
@@ -811,7 +830,7 @@ public final class Actions {
           break;
         }
       if (empty < 0) throw new IllegalArgumentException("打开容器需要空主手，请先准备空快捷栏");
-      mc().player.getInventory().selected = empty;
+      mc().player.getInventory().setSelectedSlot(empty);
     }
     look(hit.getLocation());
     MenuContext.expect(b);

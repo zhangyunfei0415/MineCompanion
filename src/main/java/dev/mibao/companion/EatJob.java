@@ -20,15 +20,15 @@ public final class EatJob extends Actions.Job {
 
   public EatJob(String filter, Consumer<String> done) {
     super(done);
-    oldSlot = mc().player.getInventory().selected;
+    oldSlot = mc().player.getInventory().getSelectedSlot();
     prepare =
         InventoryMove.ensure(
             s ->
                 !s.isEmpty()
-                    && s.getFoodProperties(mc().player) != null
+                    && s.get(net.minecraft.core.component.DataComponents.FOOD) != null
                     && (!filter.equals("*") || ControlPolicy.FOOD.contains(
                         net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))
-                    && (!s.hasTag() || filter.contains("#"))
+                    && (!NeoItemCompat.hasTag(s) || filter.contains("#"))
                     && Actions.match(s, filter));
   }
 
@@ -46,9 +46,9 @@ public final class EatJob extends Actions.Job {
         return;
       }
       if (r == 0) return;
-      mc().player.getInventory().selected = prepare.readySlot;
+      mc().player.getInventory().setSelectedSlot(prepare.readySlot);
       var stack = mc().player.getMainHandItem();
-      var properties = stack.getFoodProperties(mc().player);
+      var properties = stack.get(net.minecraft.core.component.DataComponents.FOOD);
       alwaysEdible = properties != null && properties.canAlwaysEat();
       if (mc().player.getFoodData().getFoodLevel() >= 20 && !alwaysEdible) {
         finish("[FOOD_NOT_NEEDED] 饱食度已满，当前食物无需进食。");
@@ -81,7 +81,7 @@ public final class EatJob extends Actions.Job {
       }
       if (lease != PlayerControls.generation
           || mc().screen != null
-          || mc().player.getInventory().selected != prepare.readySlot) {
+          || mc().player.getInventory().getSelectedSlot() != prepare.readySlot) {
         finish("部分完成：进食输入被中断，请重新观察；没有确认吃完。");
         return;
       }
@@ -121,7 +121,7 @@ public final class EatJob extends Actions.Job {
     if (mc().player != null && mc().gameMode != null && mc().player.isUsingItem())
       mc().gameMode.releaseUsingItem(mc().player);
     prepare.stop();
-    if (mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
     super.stop();
   }
 

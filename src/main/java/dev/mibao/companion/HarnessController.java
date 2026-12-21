@@ -53,7 +53,7 @@ public final class HarnessController {
   private static String scope() {
     return Store.scope()
         + "|"
-        + (mc().level == null ? "disconnected" : mc().level.dimension().location());
+        + (mc().level == null ? "disconnected" : mc().level.dimension().identifier());
   }
 
   public static boolean busy() {
@@ -381,23 +381,27 @@ public final class HarnessController {
     var o = Actions.observe();
     o.addProperty("contract_version", McpBridge.CONTRACT_VERSION);
     o.addProperty("platform", McpBridge.PLATFORM);
-    o.addProperty("nav_engine", "baritone");
+    o.addProperty("nav_engine", NavigationEngine.configured());
     o.addProperty("server_instance", McpBridge.serverInstance());
     o.addProperty("scope", cachedScope);
     o.addProperty("server_scope", Store.scope());
     o.addProperty(
         "dimension",
-        mc().level == null ? "disconnected" : mc().level.dimension().location().toString());
+        mc().level == null ? "disconnected" : mc().level.dimension().identifier().toString());
     o.addProperty("epoch", Agent.epoch);
     o.addProperty("active_backend", "Companion/McpBridge");
-    o.add("death_recovery", DeathRecovery.observe());
+    o.addProperty(
+        "sophisticated_mixin_applied",
+        dev.mibao.companion.neo.receiptmixins.CompatMixinPlugin.sophisticatedApplied());
+    var deathRecovery = DeathRecovery.observe();
+    o.add("death_recovery", deathRecovery);
     var threat = SoundReflex.observe();
     o.add("threat", threat);
     o.add("alert_state", threat.get("alert_state"));
     o.add("combat_state", threat.get("combat_state"));
     o.add("recent_sounds", SoundSense.recentJson());
-    o.addProperty("death_phase", DeathRecovery.observe().get("phase").getAsString());
-    o.addProperty("respawn_policy", DeathRecovery.observe().get("respawn_policy").getAsString());
+    o.addProperty("death_phase", deathRecovery.get("phase").getAsString());
+    o.addProperty("respawn_policy", deathRecovery.get("respawn_policy").getAsString());
     o.addProperty("enabled", Agent.enabled);
     o.addProperty("epoch_reason", Agent.lastEpochReason);
     o.add("cooperation", Cooperation.view());
@@ -1136,34 +1140,37 @@ public final class HarnessController {
     Path folder = Store.ROOT.resolve("harness-recordings/images");
     Files.createDirectories(folder);
     Path file = folder.resolve("frame-" + System.currentTimeMillis() + ".png");
-    var image = net.minecraft.client.Screenshot.takeScreenshot(mc().getMainRenderTarget());
-    try {
-      net.minecraft.Util.ioPool()
-          .execute(
-              () -> {
-                try {
-                  image.writeToFile(file);
-                  mc().execute(
-                      () -> {
-                        RuntimeStats.add("harness_screenshots_saved");
-                        event("screenshot_saved", "截图已写入本地：" + file);
-                      });
-                } catch (Exception failure) {
-                  mc().execute(
-                      () ->
-                          event(
-                              "screenshot_failed",
-                              "截图写入失败：" + Rules.clean(String.valueOf(failure.getMessage()), 120)));
-                } finally {
-                  image.close();
-                }
-              });
-    } catch (RuntimeException rejected) {
-      image.close();
-      throw rejected;
-    }
     lastScreenshot = System.currentTimeMillis();
     screenshots++;
+    net.minecraft.client.Screenshot.takeScreenshot(
+        mc().getMainRenderTarget(),
+        image -> {
+          try {
+            net.minecraft.util.Util.ioPool()
+                .execute(
+                    () -> {
+                      try {
+                        image.writeToFile(file);
+                        mc().execute(
+                            () -> {
+                              RuntimeStats.add("harness_screenshots_saved");
+                              event("screenshot_saved", "截图已写入本地：" + file);
+                            });
+                      } catch (Exception failure) {
+                        mc().execute(
+                            () ->
+                                event(
+                                    "screenshot_failed",
+                                    "截图写入失败："
+                                        + Rules.clean(String.valueOf(failure.getMessage()), 120)));
+                      } finally {
+                        image.close();
+                      }
+                    });
+          } catch (RuntimeException rejected) {
+            image.close();
+          }
+        });
     var o = ok("截图已排队写入本地（未上传），完成后追加 screenshot_saved 事件");
     o.addProperty("path", file.toString());
     return o;

@@ -40,7 +40,7 @@ public final class CombatEvidence {
 
   private static void scope() {
     var level = Minecraft.getInstance().level;
-    String d = level == null ? "" : level.dimension().location().toString();
+    String d = level == null ? "" : level.dimension().identifier().toString();
     if (!dimension.equals(d)) {
       reset();
       dimension = d;
@@ -115,7 +115,7 @@ public final class CombatEvidence {
     }
     shielding = false;
     if (oldSlot >= 0 && Minecraft.getInstance().player != null)
-      Minecraft.getInstance().player.getInventory().selected = oldSlot;
+      Minecraft.getInstance().player.getInventory().setSelectedSlot(oldSlot);
     oldSlot = -1;
     defenseStarted = 0;
     focus = null;
@@ -144,7 +144,7 @@ public final class CombatEvidence {
     if (prepare != null) {
       int r = prepare.tick();
       if (r == 0) return true;
-      if (r > 0) mc.player.getInventory().selected = prepare.readySlot;
+      if (r > 0) mc.player.getInventory().setSelectedSlot(prepare.readySlot);
       else {
         WorkLedger.add("combat", prepare.error);
         restUntil = now + 2_000_000_000L;
@@ -174,7 +174,7 @@ public final class CombatEvidence {
     }
     if (defenseStarted == 0) {
       defenseStarted = now;
-      BaritoneNavigation.cancelActive("自卫介入");
+      NavigationEngine.cancelActive("自卫介入");
       Navigator.release();
     }
     if (SurvivalPolicy.blocked(
@@ -209,7 +209,7 @@ public final class CombatEvidence {
       WorkLedger.add("combat", "未适配威胁 " + id + "，等待高层安排撤离/对应技能");
       return true;
     }
-    if (oldSlot < 0) oldSlot = mc.player.getInventory().selected;
+    if (oldSlot < 0) oldSlot = mc.player.getInventory().getSelectedSlot();
     int weapon = MeleeOps.bestWeapon(false);
     if (weapon < 0) {
       cancelDefense();
@@ -222,7 +222,7 @@ public final class CombatEvidence {
       prepare = InventoryMove.ensure(s -> !s.isEmpty() && WorldSense.fingerprint(s).equals(fp));
       return true;
     }
-    mc.player.getInventory().selected = weapon;
+    mc.player.getInventory().setSelectedSlot(weapon);
     if (!MeleeOps.canStrike(mob)) {
       releaseShield();
       if (defenseDestination == null || ++defenseTicks % 10 == 0) {
@@ -243,7 +243,7 @@ public final class CombatEvidence {
       releaseShield();
       MeleeOps.strike(mob);
     } else if (mc.player.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem
-        && !mc.player.getCooldowns().isOnCooldown(mc.player.getOffhandItem().getItem())) {
+        && !mc.player.getCooldowns().isOnCooldown(mc.player.getOffhandItem())) {
       if (!mc.player.isUsingItem())
         mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.OFF_HAND);
       if (mc.player.isUsingItem()) {

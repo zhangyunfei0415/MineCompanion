@@ -3,7 +3,7 @@ package dev.mibao.companion;
 import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
 /** Each pickup/merge/return is confirmed by a new complete snapshot, including the cursor. */
@@ -100,7 +100,7 @@ public final class InventoryCompactJob extends Actions.Job {
       end(false, "槽位不允许本次操作");
       return;
     }
-    mc().gameMode.handleInventoryMouseClick(0, slot, 0, ClickType.PICKUP, mc().player);
+    mc().gameMode.handleContainerInput(0, slot, 0, ContainerInput.PICKUP, mc().player);
     session.refresh();
     phase = next;
   }

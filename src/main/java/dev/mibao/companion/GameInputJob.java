@@ -72,7 +72,7 @@ public final class GameInputJob extends Actions.Job {
       return;
     }
     if (mapping.isUnbound() || !mapping.getKeyConflictContext().isActive()
-        || mapping.getKeyModifier() != net.minecraftforge.client.settings.KeyModifier.NONE
+        || mapping.getKeyModifier() != net.neoforged.neoforge.client.settings.KeyModifier.NONE
         || matches.size() != 1) {
       finish("[WORLD_KEY_UNAVAILABLE] A unique, active and unmodified binding is required");
       return;
@@ -118,7 +118,7 @@ public final class GameInputJob extends Actions.Job {
     if (!started) {
       ScreenInput.validate(Rules.requiredLong(args, "screen_view"));
       screen = mc.screen;
-      dispatchWindow = mc.getWindow().getWindow();
+      dispatchWindow = mc.getWindow().handle();
       dispatchPlayer = mc.player;
       if (Panel.managing(screen)) {
         finish("失败：不允许Agent修改自己的设置/授权");
@@ -130,8 +130,8 @@ public final class GameInputJob extends Actions.Job {
               || kind.equals("key")
                   && (key == 84
                       || key == 47
-                      || mc.options.keyChat.matches(key, 0)
-                      || mc.options.keyCommand.matches(key, 0)))) {
+                      || mc.options.keyChat.matches(new net.minecraft.client.input.KeyEvent(key, 0, 0))
+                      || mc.options.keyCommand.matches(new net.minecraft.client.input.KeyEvent(key, 0, 0))))) {
         finish("失败：[POLICY_DENIED] 公屏输入未授权");
         return;
       }
@@ -145,7 +145,7 @@ public final class GameInputJob extends Actions.Job {
       // Commands must go through game_command (GameCommandPolicy); the chat box is not a bypass.
       if (screen == null
           && kind.equals("key")
-          && (key == 47 || mc.options.keyCommand.matches(key, 0))) {
+          && (key == 47 || mc.options.keyCommand.matches(new net.minecraft.client.input.KeyEvent(key, 0, 0)))) {
         finish("失败：[COMMAND_VIA_GAME_COMMAND] 不通过按键打开指令框；指令请使用 game_command");
         return;
       }
@@ -177,18 +177,18 @@ public final class GameInputJob extends Actions.Job {
       started = true;
       if (kind.equals("key")) {
         for (int k : GameInputPolicy.keys(key, mods))
-          if (Companion.STOP.matches(k, 0)
-              || Companion.PANEL.matches(k, 0)
-              || Companion.QUICK_START.matches(k, 0)
-              || Companion.WATCH.matches(k, 0)
-              || Companion.COOP.matches(k, 0)
-              || Companion.DIALOGUE.matches(k, 0)) {
+          if (Companion.STOP.matches(new net.minecraft.client.input.KeyEvent(k, 0, 0))
+              || Companion.PANEL.matches(new net.minecraft.client.input.KeyEvent(k, 0, 0))
+              || Companion.QUICK_START.matches(new net.minecraft.client.input.KeyEvent(k, 0, 0))
+              || Companion.WATCH.matches(new net.minecraft.client.input.KeyEvent(k, 0, 0))
+              || Companion.COOP.matches(new net.minecraft.client.input.KeyEvent(k, 0, 0))
+              || Companion.DIALOGUE.matches(new net.minecraft.client.input.KeyEvent(k, 0, 0))) {
             finish("失败：伙伴控制快捷键保留给玩家");
             return;
           }
         if (screen == null) {
           var bindings = Arrays.stream(mc.options.keyMappings)
-              .filter(mapping -> mapping.matches(key, 0)).toList();
+              .filter(mapping -> mapping.matches(new net.minecraft.client.input.KeyEvent(key, 0, 0))).toList();
           String refusal = GameInputPolicy.worldKeyRefusal(key, mods,
               bindings.stream().anyMatch(ToggleKeyMapping.class::isInstance));
           if (!refusal.isEmpty()) {
@@ -204,10 +204,10 @@ public final class GameInputJob extends Actions.Job {
             finish("[INPUT_LEASE_DENIED] World key input was not acquired");
             return;
           }
-          pressWorldMapping(bindings.get(0));
+          pressWorldMapping(bindings.getFirst());
         } else {
           held = true;
-          screenEvent(() -> screen.keyPressed(key, 0, mods));
+          screenEvent(() -> screen.keyPressed(new net.minecraft.client.input.KeyEvent(key, 0, mods)));
         }
       } else if (kind.equals("text")) {
         String text = Agent.str(args, "text", "");
@@ -215,7 +215,7 @@ public final class GameInputJob extends Actions.Job {
           finish("失败：文本最多1024字符且不含控制符");
           return;
         }
-        for (int c : text.toCharArray()) screenEvent(() -> screen.charTyped((char) c, mods));
+        for (int c : text.toCharArray()) screenEvent(() -> screen.charTyped(new net.minecraft.client.input.CharacterEvent(c)));
         finish("文本输入已发送到当前焦点；未按Enter，结果需观察。");
         return;
       } else if (screen == null) {
@@ -246,17 +246,17 @@ public final class GameInputJob extends Actions.Job {
             finish("失败：滚动amount为-10..10且非0");
             return;
           }
-          screenEvent(() -> screen.mouseScrolled(x, y, amount));
+          screenEvent(() -> screen.mouseScrolled(x, y, 0, amount));
           completing = true;
           return;
         }
         held = true;
         AgentPointer.button(button, true);
-        screenEvent(() -> screen.mouseClicked(x, y, button));
+        screenEvent(() -> screen.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(button, 0)), false));
       }
       return;
     }
-    if (mc.screen != screen || mc.player != dispatchPlayer || mc.getWindow().getWindow() != dispatchWindow) {
+    if (mc.screen != screen || mc.player != dispatchPlayer || mc.getWindow().handle() != dispatchWindow) {
       finish("输入已释放；界面已变化，请重新inspect_screen。");
       return;
     }
@@ -284,7 +284,7 @@ public final class GameInputJob extends Actions.Job {
       return;
     }
     if (kind.equals("key") && screen != null && ticks > 0 && ticks % 4 == 0)
-      screenEvent(() -> screen.keyPressed(key, 0, mods));
+      screenEvent(() -> screen.keyPressed(new net.minecraft.client.input.KeyEvent(key, 0, mods)));
     if (kind.equals("drag")) {
       double tx = coord("to_x", mc.getWindow().getGuiScaledWidth()),
           ty = coord("to_y", mc.getWindow().getGuiScaledHeight());
@@ -292,7 +292,7 @@ public final class GameInputJob extends Actions.Job {
       AgentPointer.move(nx, ny);
       ScreenInput.position(nx, ny);
       double dx = nx - x, dy = ny - y;
-      screenEvent(() -> screen.mouseDragged(nx, ny, button, dx, dy));
+      screenEvent(() -> screen.mouseDragged(new net.minecraft.client.input.MouseButtonEvent(nx, ny, new net.minecraft.client.input.MouseButtonInfo(button, 0)), dx, dy));
       x = nx;
       y = ny;
     }
@@ -304,12 +304,12 @@ public final class GameInputJob extends Actions.Job {
     var mc = Minecraft.getInstance();
     try {
       boolean sameContext = epoch == Agent.epoch && mc.level == world && mc.player == dispatchPlayer
-          && mc.getWindow().getWindow() == dispatchWindow && mc.screen == screen;
+          && mc.getWindow().handle() == dispatchWindow && mc.screen == screen;
       if (held && screen != null && sameContext && !LocalDialogue.editing
           && Companion.inputFocusPermitted()) {
-        if (kind.equals("key")) screenEvent(() -> screen.keyReleased(key, 0, mods));
+        if (kind.equals("key")) screenEvent(() -> screen.keyReleased(new net.minecraft.client.input.KeyEvent(key, 0, mods)));
         else if (pointerStarted && AgentPointer.active()) {
-          screenEvent(() -> screen.mouseReleased(x, y, button));
+          screenEvent(() -> screen.mouseReleased(new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(button, 0))));
         }
       }
       if (worldMappingOwned && worldMapping != null) {

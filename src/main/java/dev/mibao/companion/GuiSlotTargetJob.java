@@ -43,8 +43,9 @@ final class GuiSlotTargetJob extends Actions.Job {
       menu = mc.player.containerMenu;
       revision = MenuContext.revision();
       AgentPointer.move(x, y);
-      handled = s.mouseClicked(x, y, button);
-      s.mouseReleased(x, y, button);
+      var evt = new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(button, 0));
+      handled = s.mouseClicked(evt, false);
+      s.mouseReleased(evt);
       sent = true;
       MenuContext.consumeObservation();
       GuiContext.invalidate();

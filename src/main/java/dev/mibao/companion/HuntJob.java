@@ -83,7 +83,7 @@ public final class HuntJob extends Actions.Job {
         return;
       }
       if (r > 0) {
-        mc().player.getInventory().selected = prepare.readySlot;
+        mc().player.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
         equipped = true;
       }
@@ -124,7 +124,7 @@ public final class HuntJob extends Actions.Job {
         prepare = InventoryMove.ensure(s -> !s.isEmpty() && WorldSense.fingerprint(s).equals(fp));
         return;
       }
-      mc().player.getInventory().selected = slot;
+      mc().player.getInventory().setSelectedSlot(slot);
       equipped = true;
     }
     var danger =

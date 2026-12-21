@@ -17,6 +17,8 @@ public final class UseHandJob extends Actions.Job {
   private boolean baselineReady;
   private int phase, held, beforeCount;
   private int beforeItemTotal;
+  private boolean beforeHadHook, beforeVoidRod;
+  private int beforeFishingId = -1, beforeDamage;
   private long lease;
   private boolean usingSeen;
   private ItemStack before;
@@ -46,7 +48,7 @@ public final class UseHandJob extends Actions.Job {
       throw new IllegalArgumentException("[INVALID_MODE] mode为tap/hold");
     this.mode = mode;
     duration = mode.equals("tap") ? 1 : InputPolicy.ticks(ticks);
-    oldSlot = mc().player.getInventory().selected;
+    oldSlot = mc().player.getInventory().getSelectedSlot();
   }
 
   private ItemStack stack() {
@@ -57,7 +59,7 @@ public final class UseHandJob extends Actions.Job {
     int total = 0;
     for (int i = 0; i <= 40; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (ItemStack.isSameItemSameTags(s, before)) total += s.getCount();
+      if (NeoItemCompat.isSameItemSameTags(s, before)) total += s.getCount();
     }
     return total;
   }
@@ -86,7 +88,7 @@ public final class UseHandJob extends Actions.Job {
         }
         if (r == 0) return;
         if (hand == InteractionHand.MAIN_HAND)
-          mc().player.getInventory().selected = prepare.readySlot;
+          mc().player.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
       }
       if (!Actions.match(stack(), filter)) {
@@ -122,6 +124,11 @@ public final class UseHandJob extends Actions.Job {
       before = stack().copy();
       beforeCount = count();
       beforeItemTotal = itemTotal();
+      beforeVoidRod = VoidFishingCompat.isVoidFishingRod(before);
+      var curHook = mc().player.fishing;
+      beforeHadHook = curHook != null;
+      beforeFishingId = curHook == null ? -1 : curHook.getId();
+      beforeDamage = before.getDamageValue();
       started = System.nanoTime();
       usedTarget = mc().player.pick(5, 1, true).getLocation();
       mc().gameMode.useItem(mc().player, hand);
@@ -139,7 +146,7 @@ public final class UseHandJob extends Actions.Job {
       expectedUseSeen |=
           mc().player.isUsingItem()
               && mc().player.getUsedItemHand() == hand
-              && ItemStack.isSameItemSameTags(mc().player.getUseItem(), before);
+              && NeoItemCompat.isSameItemSameTags(mc().player.getUseItem(), before);
       boolean changed = !stack().is(before.getItem()) || stack().getCount() < before.getCount();
       if (mc().screen != null) {
         finish("部分完成：[INPUT_INTERRUPTED] 使用期间界面改变，已释放。");
@@ -214,12 +221,40 @@ public final class UseHandJob extends Actions.Job {
                 Math.max(0, beforeCount - after),
                 mc().player.isCreative());
     facts.addProperty("new_vehicle_spawn_correlated", vehicle);
+    boolean isRod = before.getItem() instanceof FishingRodItem;
+    var afterHook = mc().player.fishing;
+    int afterFishingId = afterHook == null ? -1 : afterHook.getId();
+    boolean rodDurabilityChanged =
+        isRod && stack().is(before.getItem()) && stack().getDamageValue() != beforeDamage;
+    boolean castObserved = isRod && !beforeHadHook && (afterFishingId >= 0 || projectileSeen);
+    boolean reelObserved = isRod && beforeHadHook && afterFishingId != beforeFishingId;
+    boolean voidHookLocked = VoidFishingCompat.isHookLockedOnVoid(afterHook);
+    int freeSlots = countFreeInventorySlots();
+    if (isRod) {
+      facts.addProperty("fishing_rod", true);
+      facts.addProperty("void_fishing_rod", beforeVoidRod);
+      facts.addProperty("fishing_hook_id_before", beforeFishingId);
+      facts.addProperty("fishing_hook_id_after", afterFishingId);
+      facts.addProperty("fishing_cast_observed", castObserved);
+      facts.addProperty("fishing_reel_observed", reelObserved);
+      facts.addProperty("void_fishing_locked", voidHookLocked);
+      facts.addProperty("free_inventory_slots", freeSlots);
+    }
+    boolean fishingConfirmed =
+        fishingUseConfirmed(
+            isRod,
+            beforeHadHook,
+            beforeFishingId,
+            afterFishingId,
+            projectileSeen,
+            rodDurabilityChanged);
     boolean confirmed =
         (consumed && !(before.getItem() instanceof BoatItem))
             || vehicle
             || projectileSeen
             || stateChanged
-            || sustained;
+            || sustained
+            || fishingConfirmed;
     finish(
         new ActionResult(
                 confirmed ? ActionResult.Status.verified : ActionResult.Status.unverified,
@@ -227,6 +262,31 @@ public final class UseHandJob extends Actions.Job {
                 "已核对指定物品的使用证据与同步背包",
                 facts)
             .json());
+  }
+
+  static boolean fishingUseConfirmed(
+      boolean isFishingRod,
+      boolean hadHookBefore,
+      int hookBeforeId,
+      int hookAfterId,
+      boolean projectileSeen,
+      boolean durabilityChanged) {
+    if (!isFishingRod) return false;
+    return projectileSeen
+        || (!hadHookBefore && hookAfterId >= 0)
+        || (hadHookBefore && hookAfterId != hookBeforeId)
+        || durabilityChanged;
+  }
+
+  private static int countFreeInventorySlots() {
+    var player = mc().player;
+    if (player == null) return 0;
+    int free = 0;
+    var inv = player.getInventory();
+    for (int i = 0; i < inv.getNonEquipmentItems().size(); i++) {
+      if (inv.getNonEquipmentItems().get(i).isEmpty()) free++;
+    }
+    return free;
   }
 
   private static java.util.Set<net.minecraft.world.entity.EntityType<?>> projectileTypes(
@@ -247,7 +307,9 @@ public final class UseHandJob extends Actions.Job {
     if (item instanceof EnderpearlItem)
       return java.util.Set.of(net.minecraft.world.entity.EntityType.ENDER_PEARL);
     if (item instanceof ThrowablePotionItem)
-      return java.util.Set.of(net.minecraft.world.entity.EntityType.POTION);
+      return java.util.Set.of(
+          net.minecraft.world.entity.EntityType.SPLASH_POTION,
+          net.minecraft.world.entity.EntityType.LINGERING_POTION);
     if (item instanceof ExperienceBottleItem)
       return java.util.Set.of(net.minecraft.world.entity.EntityType.EXPERIENCE_BOTTLE);
     return java.util.Set.of();
@@ -263,7 +325,7 @@ public final class UseHandJob extends Actions.Job {
   void stop() {
     releaseUse();
     if (prepare != null) prepare.stop();
-    if (mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
     super.stop();
   }
 

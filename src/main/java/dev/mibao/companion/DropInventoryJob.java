@@ -55,7 +55,7 @@ public final class DropInventoryJob extends Actions.Job {
       fingerprints.add(WorldSense.fingerprint(s));
       if (!net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(base))
         byName = true;
-      if (s.hasTag() || s.isDamageableItem()) special = true;
+      if (NeoItemCompat.hasTag(s) || s.isDamageableItem()) special = true;
     }
     if (byName && (fingerprints.size() > 1 || special))
       throw new IllegalArgumentException(
@@ -87,13 +87,13 @@ public final class DropInventoryJob extends Actions.Job {
         return;
       }
       if (r == 0) return;
-      mc.player.getInventory().selected = prepare.readySlot;
+      mc.player.getInventory().setSelectedSlot(prepare.readySlot);
       // Let the game mode send the carried-slot packet before the drop action is sent.
       slotSelected = true;
       return;
     }
     if (stage == 1) {
-      if (mc.player.getInventory().selected != prepare.readySlot
+      if (mc.player.getInventory().getSelectedSlot() != prepare.readySlot
           || !Actions.match(mc.player.getMainHandItem(), item)) {
         finish("失败：切换快捷栏后手中物品已变化，未发送丢弃");
         return;

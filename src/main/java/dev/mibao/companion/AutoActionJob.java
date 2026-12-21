@@ -75,7 +75,7 @@ public final class AutoActionJob extends Actions.Job {
     if (targetPos != null) return targetPos;
     var p = mc().player;
     if (p == null) return null;
-    double range = mc().gameMode != null ? mc().gameMode.getPickRange() : 4.5;
+    double range = NeoItemCompat.blockReach();
     var hit = p.pick(range, 1.0f, false);
     if (hit instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
       targetPos = bhr.getBlockPos().immutable();
@@ -121,7 +121,7 @@ public final class AutoActionJob extends Actions.Job {
         return;
       }
       if (r == 0) return;
-      mc.player.getInventory().selected = refillMove.readySlot;
+      mc.player.getInventory().setSelectedSlot(refillMove.readySlot);
       refillMove = null;
       return;
     }
@@ -245,13 +245,13 @@ public final class AutoActionJob extends Actions.Job {
     }
     if (chosenSlot >= 9) {
       var stack = mc.player.getInventory().getItem(chosenSlot).copy();
-      refillMove = InventoryMove.ensure(s -> ItemStack.isSameItemSameTags(s, stack));
+      refillMove = InventoryMove.ensure(s -> NeoItemCompat.isSameItemSameTags(s, stack));
       toolSwitches++;
       miningStarted = false;
       return;
     }
-    if (mc.player.getInventory().selected != chosenSlot) {
-      mc.player.getInventory().selected = chosenSlot;
+    if (mc.player.getInventory().getSelectedSlot() != chosenSlot) {
+      mc.player.getInventory().setSelectedSlot(chosenSlot);
       if (prevSlot != chosenSlot && prevSlot >= 0) toolSwitches++;
       miningStarted = false;
     }
@@ -329,7 +329,7 @@ public final class AutoActionJob extends Actions.Job {
           PlayerControls.release();
           eatingFood = false;
           if (prevUseSlot >= 0 && prevUseSlot < 9) {
-            mc.player.getInventory().selected = prevUseSlot;
+            mc.player.getInventory().setSelectedSlot(prevUseSlot);
             prevUseSlot = -1;
           }
         }
@@ -339,13 +339,13 @@ public final class AutoActionJob extends Actions.Job {
       if (mc.player.getFoodData().getFoodLevel() <= 12) {
         int foodSlot = findFoodSlot(mc);
         if (foodSlot >= 0) {
-          if (prevUseSlot < 0) prevUseSlot = mc.player.getInventory().selected;
+          if (prevUseSlot < 0) prevUseSlot = mc.player.getInventory().getSelectedSlot();
           if (foodSlot >= 9) {
             var copy = mc.player.getInventory().getItem(foodSlot).copy();
-            refillMove = InventoryMove.ensure(s -> ItemStack.isSameItemSameTags(s, copy));
+            refillMove = InventoryMove.ensure(s -> NeoItemCompat.isSameItemSameTags(s, copy));
             return;
           }
-          mc.player.getInventory().selected = foodSlot;
+          mc.player.getInventory().setSelectedSlot(foodSlot);
           mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
           PlayerControls.holdFood();
           eatingFood = true;
@@ -479,7 +479,7 @@ public final class AutoActionJob extends Actions.Job {
       }
     }
     if (bestSlot < 0 && !needsTool && !untilToolsSpent) {
-      return mc.player.getInventory().selected;
+      return mc.player.getInventory().getSelectedSlot();
     }
     return bestSlot;
   }
@@ -487,7 +487,7 @@ public final class AutoActionJob extends Actions.Job {
   private static int findFoodSlot(Minecraft mc) {
     for (int i = 0; i < 36; i++) {
       var s = mc.player.getInventory().getItem(i);
-      if (s.isEmpty() || s.getFoodProperties(mc.player) == null) continue;
+      if (s.isEmpty() || s.get(net.minecraft.core.component.DataComponents.FOOD) == null) continue;
       String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
       if (ControlPolicy.FOOD.contains(id)) return i;
     }

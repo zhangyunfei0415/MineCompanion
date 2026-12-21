@@ -89,7 +89,7 @@ public final class HealthRecovery {
     for (int i = 0; i < 36; i++) {
       var s = p.getInventory().getItem(i);
       if (!s.isEmpty()
-          && !s.hasTag()
+          && !NeoItemCompat.hasTag(s)
           && ControlPolicy.FOOD.contains(
               net.minecraft.core.registries.BuiltInRegistries.ITEM
                   .getKey(s.getItem())

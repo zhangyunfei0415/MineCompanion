@@ -46,19 +46,19 @@ public final class WatchPowerSaver {
     if (!state.isApplied()) return;
     var mc = Minecraft.getInstance();
     if (mc == null) return;
-    if (state.isFpsApplied() && mc.getWindow() != null) {
+    if (state.isFpsApplied()) {
       int cap = WatchPowerState.clampFpsCap(Store.config.watchFpsCap);
-      if (mc.getWindow().getFramerateLimit() != cap) mc.getWindow().setFramerateLimit(cap);
+      if (mc.getFramerateLimitTracker().getFramerateLimit() != cap) mc.getFramerateLimitTracker().setFramerateLimit(cap);
     }
     if (state.isAudioApplied() && mc.getSoundManager() != null) {
-      mc.getSoundManager().updateSourceVolume(SoundSource.MASTER, 0.0f);
+      mc.getSoundManager().updateCategoryVolume(SoundSource.MASTER, 0.0f);
     }
   }
 
   public static void sync() {
     var mc = Minecraft.getInstance();
     if (mc == null || mc.options == null || mc.getWindow() == null) return;
-    int currentFps = mc.getWindow().getFramerateLimit();
+    int currentFps = mc.getFramerateLimitTracker().getFramerateLimit();
     double currentVol = mc.options.getSoundSourceVolume(SoundSource.MASTER);
     var act =
         state.sync(
@@ -69,16 +69,16 @@ public final class WatchPowerSaver {
             currentFps,
             currentVol);
     if (act.applyCap()) {
-      mc.getWindow().setFramerateLimit(act.fpsCap());
+      mc.getFramerateLimitTracker().setFramerateLimit(act.fpsCap());
     } else if (act.restoreFps()) {
-      mc.getWindow().setFramerateLimit(act.restoredFps());
+      mc.getFramerateLimitTracker().setFramerateLimit(act.restoredFps());
     }
     if (mc.getSoundManager() != null) {
       if (act.applyMute()) {
-        mc.getSoundManager().updateSourceVolume(SoundSource.MASTER, 0.0f);
+        mc.getSoundManager().updateCategoryVolume(SoundSource.MASTER, 0.0f);
       } else if (act.restoreAudio()) {
         mc.getSoundManager()
-            .updateSourceVolume(
+            .updateCategoryVolume(
                 SoundSource.MASTER, mc.options.getSoundSourceVolume(SoundSource.MASTER));
       }
     }

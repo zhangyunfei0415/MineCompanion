@@ -7,6 +7,7 @@ import java.util.Properties;
 public final class BuildInfo {
   public static final String VERSION;
   public static final String ID;
+  public static final String NAV_ENGINE;
 
   static {
     var values = new Properties();
@@ -18,6 +19,11 @@ public final class BuildInfo {
     }
     VERSION = values.getProperty("version");
     ID = values.getProperty("build");
+    NAV_ENGINE = values.getProperty("navEngine", "baritone");
+  }
+
+  public static String navEngine() {
+    return NAV_ENGINE;
   }
 
   private BuildInfo() {}

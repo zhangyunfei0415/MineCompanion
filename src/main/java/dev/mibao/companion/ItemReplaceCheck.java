@@ -18,7 +18,7 @@ final class ItemReplaceCheck {
     String destination = m.group(2);
     int slot =
         switch (destination) {
-          case "weapon.mainhand" -> Minecraft.getInstance().player.getInventory().selected;
+          case "weapon.mainhand" -> Minecraft.getInstance().player.getInventory().getSelectedSlot();
           case "weapon.offhand" -> 40;
           case "armor.feet" -> 36;
           case "armor.legs" -> 37;
@@ -47,10 +47,13 @@ final class ItemReplaceCheck {
             .equals(expected.item())
         || actual.getCount() != expected.count()) return false;
     try {
+      var actualTag = NeoItemCompat.tagOf(actual);
+      // A stack with components whose encoding failed cannot be verified: fail closed.
+      if (actualTag == null && NeoItemCompat.hasTag(actual)) return false;
       return expected.tag() == null
-          ? !actual.hasTag() || onlyZeroDamage(actual.getTag())
+          ? !NeoItemCompat.hasTag(actual) || onlyZeroDamage(actualTag)
           : net.minecraft.nbt.NbtUtils.compareNbt(
-              net.minecraft.nbt.TagParser.parseTag(expected.tag()), actual.getTag(), true);
+              net.minecraft.nbt.TagParser.parseCompoundFully(expected.tag()), actualTag, true);
     } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
       return false;
     }
@@ -59,6 +62,8 @@ final class ItemReplaceCheck {
   /** Damageable stacks always carry {Damage:0} once created; treat that alone as "no tag". */
   private static boolean onlyZeroDamage(net.minecraft.nbt.CompoundTag tag) {
     if (tag == null || tag.isEmpty()) return true;
-    return tag.size() == 1 && tag.contains("Damage", 99) && tag.getInt("Damage") == 0;
+    if (tag.size() != 1) return false;
+    return tag.getInt("Damage").map(v -> v == 0).orElse(false)
+        || tag.getInt("minecraft:damage").map(v -> v == 0).orElse(false);
   }
 }

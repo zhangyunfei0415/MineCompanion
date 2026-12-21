@@ -131,7 +131,7 @@ public final class SkillBundle {
   }
 
   private static Compatibility parseCompatibility(JsonObject c) {
-    String mc = Rules.clean(str(c, "minecraft", "1.20.1"), 32);
+    String mc = Rules.clean(str(c, "minecraft", "1.21.1"), 32);
     Map<String, String> mods = new LinkedHashMap<>();
     if (c.has("mods") && c.get("mods").isJsonObject()) {
       for (var e : c.getAsJsonObject("mods").entrySet()) {

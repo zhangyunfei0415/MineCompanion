@@ -131,7 +131,7 @@ public final class MachineObservation {
               "com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.StockpotBlockEntity")) {
         // Serialize the already-synchronized client object only. Exclude animation seed and
         // ticking clocks: time passing alone must never prove that our action succeeded.
-        var tag = be.saveWithoutMetadata();
+        var tag = NeoItemCompat.blockEntityTag(be);
         out.addProperty(
             "kind", type.endsWith(".PotBlockEntity") ? "kaleido_pot" : "kaleido_stockpot");
         for (String key :
@@ -159,7 +159,7 @@ public final class MachineObservation {
             net.minecraft.core.registries.BuiltInRegistries.BLOCK
                 .getKey(mc.level.getBlockState(pos).getBlock())
                 .toString());
-        var tag = be.saveWithoutMetadata();
+        var tag = NeoItemCompat.blockEntityTag(be);
         if (tag.contains("Drawers"))
           out.addProperty("Drawers", Rules.clean(tag.get("Drawers").toString(), 6000));
         if (tag.contains("Upgrades"))
@@ -170,7 +170,7 @@ public final class MachineObservation {
           || type.startsWith("mekanism.common.tile.")
           || type.startsWith("com.buuz135.functionalstorage.")) {
         out.addProperty("kind", type);
-        var tag = be.saveWithoutMetadata();
+        var tag = NeoItemCompat.blockEntityTag(be);
         // Only stable fields from the client object, never server capability access.
         for (String key :
             List.of(
@@ -204,7 +204,7 @@ public final class MachineObservation {
             "client fields only; absent fields unknown, synchronized GUI/inventory receipts needed"
                 + " for quantities");
       } else {
-        var tag = be.saveWithoutMetadata();
+        var tag = NeoItemCompat.blockEntityTag(be);
         out.addProperty("kind", "generic_client_block_entity");
         out.addProperty("class_name", type);
         out.addProperty(
@@ -215,7 +215,7 @@ public final class MachineObservation {
         JsonArray keys = new JsonArray();
         JsonObject fields = new JsonObject();
         int totalChars = 0;
-        for (String key : tag.getAllKeys()) {
+        for (String key : tag.keySet()) {
           if (keys.size() >= 16) break;
           String lower = key.toLowerCase(Locale.ROOT);
           if (Set.of("x", "y", "z", "id", "forgecaps").contains(lower)

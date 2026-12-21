@@ -1,6 +1,6 @@
 package dev.mibao.companion;
 
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -82,33 +82,38 @@ public final class HudLayoutEditor extends Screen implements Panel.ManagedScreen
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float dt) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float dt) {
     UiTheme t = UiTheme.current();
     g.fill(0, 0, width, height, t.backdrop());
-    g.drawString(font, "拖动侧栏或头像 · 滚轮缩放 · Shift + 滚轮调宽", 12, 12, t.text(), false);
+    g.text(font, "拖动侧栏或头像 · 滚轮缩放 · Shift + 滚轮调宽", 12, 12, t.text(), false);
     var s = side();
     UiDraw.fillRounded(g, s.x(), s.y(), s.width(), s.height(), t.hudBg(Store.config.hudOpacity), t.border());
     UiDraw.fillHGradient(g, s.x() + 1, s.y(), s.width() - 2, 2, t.accent(), t.accentAlt());
     g.fill(s.x(), s.y() + 3, s.x() + 3, s.bottom() - 3, t.accent());
-    g.pose().pushPose();
-    g.pose().translate(s.x(), s.y(), 0);
-    g.pose().scale(placement.scale(), placement.scale(), 1);
-    g.drawString(font, "当前任务 / 实际动作", 9, 10, t.text(), false);
-    g.drawString(font, "缩放 " + placement.percent() + "% · 宽 " + placement.width(), 9, 28, t.textSecondary(), false);
-    g.pose().popPose();
+    g.pose().pushMatrix();
+    g.pose().translate(s.x(), s.y());
+    g.pose().scale(placement.scale(), placement.scale());
+    g.text(font, "当前任务 / 实际动作", 9, 10, t.text(), false);
+    g.text(font, "缩放 " + placement.percent() + "% · 宽 " + placement.width(), 9, 28, t.textSecondary(), false);
+    g.pose().popMatrix();
     var a = avatar();
     UiDraw.fillRounded(
         g, a.x(), a.y(), a.width(), a.height(), UiTheme.withAlpha(t.accentAlt(), 180), t.accent());
-    g.drawString(font, "伙伴形象", a.x() + 5, a.y() + size / 2, t.text(), false);
+    g.text(font, "伙伴形象", a.x() + 5, a.y() + size / 2, t.text(), false);
     UiDraw.fillRounded(
         g, 8, height - 78, width - 16, 18, UiTheme.withAlpha(t.cardBg(), 180), t.border());
-    g.drawString(font, "底部对话与快捷栏保留区", 14, height - 73, t.textSecondary(), false);
-    super.render(g, mx, my, dt);
+    g.text(font, "底部对话与快捷栏保留区", 14, height - 73, t.textSecondary(), false);
+    super.extractRenderState(g, mx, my, dt);
   }
 
   @Override
-  public boolean mouseClicked(double x, double y, int button) {
-    if (super.mouseClicked(x, y, button)) return true;
+  public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean isDoubleClick) {
+    double x = event.x(), y = event.y();
+    int button = event.button();
+    if (super.mouseClicked(event, isDoubleClick)) return true;
     if (button != 0) return false;
     var a = avatar();
     var s = side();
@@ -128,7 +133,9 @@ public final class HudLayoutEditor extends Screen implements Panel.ManagedScreen
   }
 
   @Override
-  public boolean mouseDragged(double x, double y, int button, double vx, double vy) {
+  public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double vx, double vy) {
+    double x = event.x(), y = event.y();
+    int button = event.button();
     if (button != 0 || drag == 0) return false;
     if (drag == 1) {
       var rect = side();
@@ -144,20 +151,21 @@ public final class HudLayoutEditor extends Screen implements Panel.ManagedScreen
   }
 
   @Override
-  public boolean mouseReleased(double x, double y, int button) {
+  public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
     drag = 0;
-    return super.mouseReleased(x, y, button);
+    return super.mouseReleased(event);
   }
 
   @Override
-  public boolean mouseScrolled(double x, double y, double scrollY) {
+  public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
     int step = scrollY > 0 ? 1 : scrollY < 0 ? -1 : 0;
     if (inside(avatar(), x, y)) size = Rules.bounded(size + step * 4, 32, 100);
     else if (inside(side(), x, y)) {
-      int w = hasShiftDown() ? Rules.bounded(placement.width() + step * 8, 110, 300) : placement.width();
-      int scale = hasShiftDown() ? placement.percent() : Rules.bounded(placement.percent() + step * 5, 60, 160);
+      boolean shift = net.minecraft.client.Minecraft.getInstance().hasShiftDown();
+      int w = shift ? Rules.bounded(placement.width() + step * 8, 110, 300) : placement.width();
+      int scale = shift ? placement.percent() : Rules.bounded(placement.percent() + step * 5, 60, 160);
       placement = new HudPlacement(placement.anchor(), placement.offsetX(), placement.offsetY(), w, scale);
-    } else return super.mouseScrolled(x, y, scrollY);
+    } else return super.mouseScrolled(x, y, scrollX, scrollY);
     return true;
   }
 

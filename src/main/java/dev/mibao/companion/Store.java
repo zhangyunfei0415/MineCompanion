@@ -13,35 +13,11 @@ import net.minecraft.core.BlockPos;
 public final class Store {
   public static final Gson GSON =
       new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
-  private static boolean minecraftClassPresent() {
-    try {
-      Class.forName("net.minecraft.client.Minecraft", false, Store.class.getClassLoader());
-      return true;
-    } catch (ClassNotFoundException | LinkageError unavailable) {
-      return false;
-    }
-  }
-
-  /** Direct references stay visible to Forge reobfJar: SRG m_91087_ / f_91069_. */
-  private static Path forgeGameRoot() {
-    var mc = Minecraft.getInstance();
-    if (mc != null && mc.gameDirectory != null)
-      return mc.gameDirectory.toPath().resolve("config/logistics-companion");
-    return Path.of("config/logistics-companion");
-  }
-
-  private static Path initialRoot() {
-    if (minecraftClassPresent()) {
-      try {
-        return forgeGameRoot();
-      } catch (LinkageError unavailable) {
-        // Headless Forge unit tests do not carry Minecraft; mirror the null-client fallback.
-      }
-    }
-    return Path.of("config/logistics-companion");
-  }
-
-  public static final Path ROOT = initialRoot();
+  public static final Path ROOT =
+      (Minecraft.getInstance() != null && Minecraft.getInstance().gameDirectory != null
+              ? Minecraft.getInstance().gameDirectory.toPath()
+              : Path.of("."))
+          .resolve("config/logistics-companion");
   public static Config config = new Config();
   private static JsonObject lastSavedConfig;
   public static Data data = new Data();
@@ -305,7 +281,7 @@ public final class Store {
     check.definition = definition(name);
     check.lastObserved = System.currentTimeMillis();
     var level = Minecraft.getInstance().level;
-    check.lastDimension = level == null ? "" : level.dimension().location().toString();
+    check.lastDimension = level == null ? "" : level.dimension().identifier().toString();
     check.lastOutcome = ActionOutcome.describe(result).get("outcome").getAsString();
     if (check.lastOutcome.equals("verified")) check.successes++;
     else if (check.lastOutcome.equals("failed")) check.failures++;
@@ -745,7 +721,7 @@ public final class Store {
 
   public static String worldDimKey() {
     var lvl = Minecraft.getInstance().level;
-    return worldKey + "|" + (lvl == null ? "" : lvl.dimension().location().toString());
+    return worldKey + "|" + (lvl == null ? "" : lvl.dimension().identifier().toString());
   }
 
   public static GoalBoard.State goalBoard() {

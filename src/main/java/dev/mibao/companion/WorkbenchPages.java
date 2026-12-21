@@ -1055,7 +1055,7 @@ final class WorkbenchPages {
             Companion.notifyUser(e.getMessage());
           }
         });
-    button("打开数据目录", 0, 0, 0, () -> net.minecraft.Util.getPlatform().openFile(Store.ROOT.toFile()));
+    button("打开数据目录", 0, 0, 0, () -> net.minecraft.util.Util.getPlatform().openFile(Store.ROOT.toFile()));
     labels.add(new Label("记忆备份不含模型密钥；共享技能定义、世界库存与经验分别保存。", 0, 0));
   }
 
@@ -1381,7 +1381,7 @@ final class WorkbenchPages {
     var candidate = Store.data.world.get(worldSelected);
     var selectedPoint =
         candidate != null
-                && candidate.dimension.equals(minecraft.level.dimension().location().toString())
+                && candidate.dimension.equals(minecraft.level.dimension().identifier().toString())
             ? candidate
             : null;
     if (selectedPoint != null) {

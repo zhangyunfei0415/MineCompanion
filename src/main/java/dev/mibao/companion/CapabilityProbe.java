@@ -49,7 +49,7 @@ public final class CapabilityProbe {
         }
         if (denial.isBlank()) {
           String dependency = CapabilityCatalog.dependency(tool);
-          if (!dependency.isBlank() && !net.minecraftforge.fml.ModList.get().isLoaded(dependency))
+          if (!dependency.isBlank() && !net.neoforged.fml.ModList.get().isLoaded(dependency))
             denial = "[MISSING_COMPONENT] 缺少 " + dependency;
           else if (Set.of("break_block", "attack_block").contains(tool)) {
             var p = Actions.target(args);

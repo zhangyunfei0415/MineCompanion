@@ -217,7 +217,7 @@ public final class BlueprintLibrary {
     Map<String, Integer> counts = new LinkedHashMap<>();
     var mc = Minecraft.getInstance();
     if (mc.level == null || Store.data == null || Store.data.world == null) return counts;
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     for (WorldMemory.Point pt : Store.data.world.objects.values()) {
       if (pt == null
           || !pt.present

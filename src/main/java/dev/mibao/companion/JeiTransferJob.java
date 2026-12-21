@@ -5,11 +5,11 @@ import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
 
 /** Native JEI handler once, then a fresh observation; never claims encoding from a preview. */
 final class JeiTransferJob extends Actions.Job {
@@ -48,8 +48,7 @@ final class JeiTransferJob extends Actions.Job {
           var detail = rawDetail != null && rawDetail.isJsonObject() ? rawDetail.getAsJsonObject() : null;
           if (detail != null && detail.has("recipe_id") && detail.get("recipe_id").isJsonPrimitive()) {
             String id = detail.get("recipe_id").getAsString();
-            var rl = ResourceLocation.tryParse(id);
-            var recipe = rl == null ? null : mc.level.getRecipeManager().byKey(rl).orElse(null);
+            var recipe = ClientRecipes.byId(id).map(RecipeHolder::value).orElse(null);
             if (recipe instanceof CraftingRecipe crafting) {
               expectedRecipe = crafting;
               ordinaryRecipe = RecipeKnowledge.ordinary(crafting);
@@ -140,9 +139,9 @@ final class JeiTransferJob extends Actions.Job {
     int width = gridSize == 9 ? 3 : 2;
     var grid = CraftBatchJob.detachedGrid(width);
     for (int i = 1; i <= gridSize; i++) grid.setItem(i - 1, menu.getSlot(i).getItem().copy());
-    var input = grid;
+    var input = grid.asCraftInput();
     boolean matches = filled > 0 && expectedRecipe != null && expectedRecipe.matches(input, mc.level)
-        && ItemStack.matches(expectedRecipe.assemble(input, mc.level.registryAccess()), output);
+        && ItemStack.matches(expectedRecipe.assemble(input), output);
     result.addProperty("verification", matches ? "craft_output_ready" : "craft_output_unverified");
     result.addProperty("next", matches
         ? "服务器已同步合成输出，产物仍在输出槽；用当前视图决定是否取出"

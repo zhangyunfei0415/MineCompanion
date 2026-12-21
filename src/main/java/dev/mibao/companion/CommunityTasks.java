@@ -588,7 +588,7 @@ public final class CommunityTasks {
         && HarnessController.leaseActive()
         && board().active() == null
         && !HarnessController.foregroundBusy()) {
-      var nextTask = board().next(mc().level.dimension().location().toString());
+      var nextTask = board().next(mc().level.dimension().identifier().toString());
       if (nextTask != null
           && (!nextTask.id.equals(lastAvailableTaskId) || now - lastAvailableAtMs >= 30_000L)) {
         lastAvailableTaskId = nextTask.id;
@@ -627,7 +627,7 @@ public final class CommunityTasks {
     if (!Agent.enabled) return;
     String worldScope = Store.scope();
     long worldGen = HarnessController.worldGeneration();
-    String dim = mc().level == null ? "disconnected" : mc().level.dimension().location().toString();
+    String dim = mc().level == null ? "disconnected" : mc().level.dimension().identifier().toString();
 
     List<String> recentChat = new ArrayList<>();
     for (var el : ChatBuffer.recentJson(worldScope, 5)) {
@@ -755,7 +755,7 @@ public final class CommunityTasks {
       return;
     }
     String sc = HarnessController.currentScope();
-    String dim = mc().level.dimension().location().toString();
+    String dim = mc().level.dimension().identifier().toString();
     boolean admin = liveRole == MentionPolicy.Role.OWNER || liveRole == MentionPolicy.Role.ADMIN;
     long mentionTtlMs = Rules.bounded(Store.config.mentionTtlSeconds, 60, 3600) * 1000L;
 
@@ -1072,7 +1072,7 @@ public final class CommunityTasks {
     }
     var mem = member(m.senderUuid, m.senderName);
     String delivery = mem != null ? mem.delivery : "";
-    String dim = mc().level == null ? "disconnected" : mc().level.dimension().location().toString();
+    String dim = mc().level == null ? "disconnected" : mc().level.dimension().identifier().toString();
     var t = (m.taskId != null && !m.taskId.isBlank()) ? board().byId(m.taskId) : board().byMentionId(m.id);
     if (t == null) {
       t =
@@ -1252,7 +1252,7 @@ public final class CommunityTasks {
       for (var t : board().tasks)
         for (String id : t.requires.keySet()) stock.put(id, plainCount(id));
       if (CommunityBoard.wakeAvailable(
-              board().tasks, mc().level.dimension().location().toString(), stock)
+              board().tasks, mc().level.dimension().identifier().toString(), stock)
           > 0) Store.save();
     }
     boolean harness = Store.config.driver.equals("HARNESS");
@@ -1266,7 +1266,7 @@ public final class CommunityTasks {
     }
     // Tasks still carrying an unverified in-flight action (pendingVerification) are never
     // auto-dispatched here; they need a real observation + explicit claim_work evidence.
-    var t = board().nextAutoDispatchable(mc().level.dimension().location().toString());
+    var t = board().nextAutoDispatchable(mc().level.dimension().identifier().toString());
     if (t == null) return false;
     if (!CompanionJournal.scopesMatch(t.worldScope, Store.scope())) return false;
     MentionPolicy.Role resolvedRole =
@@ -1395,7 +1395,7 @@ public final class CommunityTasks {
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
       if (!s.isEmpty()
-          && !s.hasTag()
+          && !NeoItemCompat.hasTag(s)
           && net.minecraft.core.registries.BuiltInRegistries.ITEM
               .getKey(s.getItem())
               .toString()

@@ -123,7 +123,7 @@ public final class TargetedInteractionJob extends Actions.Job {
         }
         if (r == 0) return;
         if (hand == InteractionHand.MAIN_HAND)
-          mc().player.getInventory().selected = prepare.readySlot;
+          mc().player.getInventory().setSelectedSlot(prepare.readySlot);
       }
       if (!nav.startForFace(pos, face)) {
         finish(navFailure());
@@ -210,7 +210,7 @@ public final class TargetedInteractionJob extends Actions.Job {
       if (mc().player.connection != null) {
         mc().player.connection.send(
             new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.Rot(
-                mc().player.getYRot(), mc().player.getXRot(), mc().player.onGround()));
+                mc().player.getYRot(), mc().player.getXRot(), mc().player.onGround(), mc().player.horizontalCollision));
       }
       MenuContext.expect(pos);
       if (left) {

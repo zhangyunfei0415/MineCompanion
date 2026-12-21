@@ -1,26 +1,26 @@
 package dev.mibao.companion;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.Identifier;
 
 /** Three characters, two styles each (MOE / MC pixel) and eight actual task states. */
 public final class WatchAvatar {
-  private static final ResourceLocation ATLAS =
-      new ResourceLocation(Companion.ID, "textures/gui/watch_states.png");
-  private static final ResourceLocation DRAGON =
-      new ResourceLocation(Companion.ID, "textures/gui/dragon_states_client04.png");
-  private static final ResourceLocation GEMINI_MOE =
-      new ResourceLocation(Companion.ID, "textures/gui/gemini_states_moe.png");
-  private static final ResourceLocation GEMINI_MC =
-      new ResourceLocation(Companion.ID, "textures/gui/gemini_states_mc.png");
+  private static final Identifier ATLAS =
+      Identifier.fromNamespaceAndPath(Companion.ID, "textures/gui/watch_states.png");
+  private static final Identifier DRAGON =
+      Identifier.fromNamespaceAndPath(Companion.ID, "textures/gui/dragon_states_client04.png");
+  private static final Identifier GEMINI_MOE =
+      Identifier.fromNamespaceAndPath(Companion.ID, "textures/gui/gemini_states_moe.png");
+  private static final Identifier GEMINI_MC =
+      Identifier.fromNamespaceAndPath(Companion.ID, "textures/gui/gemini_states_mc.png");
   private static int dragonWidth, dragonHeight;
   private static int geminiMoeWidth, geminiMoeHeight, geminiMcWidth, geminiMcHeight;
   private static int width, height;
   private static int[] columns;
   private static int[][] rows;
 
-  public static void render(GuiGraphics g, int w, int h) {
+  public static void render(GuiGraphicsExtractor g, int w, int h) {
     if (!WatchMode.active() || Store.config.avatarStyle.equals("OFF")) return;
     var mc = Minecraft.getInstance();
     if (mc.screen != null || mc.options.hideGui) return;
@@ -30,7 +30,9 @@ public final class WatchAvatar {
           var layout =
               new java.io.InputStreamReader(
                   mc.getResourceManager()
-                      .open(new ResourceLocation(Companion.ID, "textures/gui/watch_states.json")),
+                      .open(
+                          Identifier.fromNamespaceAndPath(
+                              Companion.ID, "textures/gui/watch_states.json")),
                   java.nio.charset.StandardCharsets.UTF_8)) {
         width = image.getWidth();
         height = image.getHeight();
@@ -91,39 +93,41 @@ public final class WatchAvatar {
         dragonWidth = -1;
       }
     }
-    com.mojang.blaze3d.systems.RenderSystem.enableBlend();
-    com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
     g.enableScissor(x, y, x + size, y + size);
     int gW = mcStyle ? geminiMcWidth : geminiMoeWidth;
     int gH = mcStyle ? geminiMcHeight : geminiMoeHeight;
     if (geminiAvatar && gW > 0) {
-      ResourceLocation tex = mcStyle ? GEMINI_MC : GEMINI_MOE;
+      Identifier tex = mcStyle ? GEMINI_MC : GEMINI_MOE;
       int sx = column % 4 * gW / 4,
           sy = column / 4 * gH / 2,
           sw = (column % 4 + 1) * gW / 4 - sx,
           sh = (column / 4 + 1) * gH / 2 - sy;
-      g.blit(tex, x, y, size, size, (float) sx, (float) sy, sw, sh, gW, gH);
+      g.blit(
+          net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,
+          tex, x, y, (float) sx, (float) sy, size, size, sw, sh, gW, gH);
     } else if (newDragon && dragonWidth > 0) {
       int sx = column % 4 * dragonWidth / 4,
           sy = column / 4 * dragonHeight / 2,
           sw = (column % 4 + 1) * dragonWidth / 4 - sx,
           sh = (column / 4 + 1) * dragonHeight / 2 - sy;
-      g.blit(DRAGON, x, y, size, size, (float) sx, (float) sy, sw, sh, dragonWidth, dragonHeight);
+      g.blit(
+          net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,
+          DRAGON, x, y, (float) sx, (float) sy, size, size, sw, sh, dragonWidth, dragonHeight);
     } else
       g.blit(
+          net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,
           ATLAS,
           x,
           y,
-          size,
-          size,
           (float) columns[column],
           (float) rows[row][0],
+          size,
+          size,
           cellW,
           cellH,
           width,
           height);
     g.disableScissor();
-    com.mojang.blaze3d.systems.RenderSystem.disableBlend();
     String name =
         switch (Store.config.avatar) {
           case "CHATGPT" -> "ChatGPT 龙娘";
@@ -131,7 +135,7 @@ public final class WatchAvatar {
           default -> "DeepSeek 鲸娘";
         };
     name += " · " + view.kind.title;
-    g.drawString(
+    g.text(
         mc.font, mc.font.plainSubstrByWidth(name, size + 8), x, y + size, 0xffd5e7fb, true);
   }
 }

@@ -73,7 +73,7 @@ public final class ScreenInput {
     if (previous == null) return "成功：已在世界。";
     if (!mc.player.containerMenu.getCarried().isEmpty())
       throw new IllegalArgumentException("[CURSOR_OCCUPIED] 先收好鼠标物品");
-    previous.keyPressed(256, 0, 0);
+    previous.keyPressed(new net.minecraft.client.input.KeyEvent(256, 0, 0));
     GuiContext.invalidate();
     return "返回键已发送一次；当前界面="
         + (mc.screen == null ? "world" : mc.screen.getClass().getName())
@@ -84,8 +84,7 @@ public final class ScreenInput {
     if (!ftb()) return;
     try {
       Object gui =
-          Minecraft.getInstance()
-              .screen
+          Minecraft.getInstance().screen
               .getClass()
               .getMethod("getGui")
               .invoke(Minecraft.getInstance().screen);
@@ -102,8 +101,7 @@ public final class ScreenInput {
     if (!ftb()) return o;
     try {
       Object gui =
-          Minecraft.getInstance()
-              .screen
+          Minecraft.getInstance().screen
               .getClass()
               .getMethod("getGui")
               .invoke(Minecraft.getInstance().screen);

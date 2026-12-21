@@ -18,7 +18,7 @@ final class WriteTrace {
   }
 
   static String dimension() {
-    return mc().level.dimension().location().toString();
+    return mc().level.dimension().identifier().toString();
   }
 
   static long tick() {

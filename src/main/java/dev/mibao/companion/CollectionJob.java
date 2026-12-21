@@ -300,7 +300,9 @@ public final class CollectionJob extends Actions.Job {
       var v = mc().player.getInventory().getItem(i);
       slots.add(
           new PickupCapacity.Slot(
-              ItemStack.isSameItemSameTags(v, stack) ? "same" : "", v.getCount(), v.getMaxStackSize()));
+              NeoItemCompat.isSameItemSameTags(v, stack) ? "same" : "",
+              v.getCount(),
+              v.getMaxStackSize()));
     }
     return PickupCapacity.room(slots, "same", stack.getMaxStackSize()) > 0;
   }

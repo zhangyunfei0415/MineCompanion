@@ -13,7 +13,7 @@ public final class RestockTask {
   public static TaskCard latest;
   private final long epoch = Agent.epoch;
   private final String scope = Store.scope(),
-      dimension = mc().level.dimension().location().toString();
+      dimension = mc().level.dimension().identifier().toString();
   private final BlockPos destination;
   private BlockPos source;
   private final String item, sourceName, destinationName;
@@ -76,7 +76,7 @@ public final class RestockTask {
       cancel();
       return;
     }
-    if (!dimension.equals(mc().level.dimension().location().toString())) {
+    if (!dimension.equals(mc().level.dimension().identifier().toString())) {
       plan.block("维度已切换，原补给地点与步骤作废");
       update();
       finish();

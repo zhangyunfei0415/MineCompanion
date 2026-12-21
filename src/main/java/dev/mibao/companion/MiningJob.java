@@ -5,7 +5,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.*;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.InteractionHand;
@@ -216,7 +216,7 @@ public final class MiningJob extends Actions.Job {
       throw new IllegalArgumentException("[MODE_REQUIRED] 资源采集仅支持生存；定点拆除可用生存或创造");
     if (mc().player.containerMenu != mc().player.inventoryMenu)
       throw new IllegalArgumentException("请先关闭容器");
-    var key = ResourceLocation.tryParse(filter.startsWith("#") ? filter.substring(1) : filter);
+    var key = Identifier.tryParse(filter.startsWith("#") ? filter.substring(1) : filter);
     if (key == null) throw new IllegalArgumentException("需要完整方块ID或#方块标签");
     tag = filter.startsWith("#") ? TagKey.create(Registries.BLOCK, key) : null;
     block = tag == null ? BuiltInRegistries.BLOCK.getOptional(key).orElse(null) : null;
@@ -261,7 +261,7 @@ public final class MiningJob extends Actions.Job {
     var point =
         Store.data.world.get(
             WorldMemory.key(
-                mc.level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ()));
+                mc.level.dimension().identifier().toString(), pos.getX(), pos.getY(), pos.getZ()));
     return point != null
         && point.inventory != null
         && "storage".equals(point.category)
@@ -275,7 +275,7 @@ public final class MiningJob extends Actions.Job {
     var point =
         Store.data.world.get(
             WorldMemory.key(
-                mc.level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ()));
+                mc.level.dimension().identifier().toString(), pos.getX(), pos.getY(), pos.getZ()));
     if (point == null
         || !point.present
         || point.inventory == null
@@ -505,7 +505,7 @@ public final class MiningJob extends Actions.Job {
         return;
       }
       if (r > 0) {
-        mc().player.getInventory().selected = prepare.readySlot;
+        mc().player.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
       }
       return;
@@ -556,8 +556,8 @@ public final class MiningJob extends Actions.Job {
                 : center.offset(
                     n % side - radius, n / (side * side) - radius, (n / side) % side - radius);
         if (p.distSqr(center) > (double) radius * radius
-            || p.getY() < mc().level.getMinBuildHeight()
-            || p.getY() >= mc().level.getMaxBuildHeight()) continue;
+            || p.getY() < mc().level.getMinY()
+            || p.getY() >= (mc().level.getMaxY() + 1)) continue;
         if (!mc().level.hasChunkAt(p)) {
           unknown++;
           continue;
@@ -755,7 +755,7 @@ public final class MiningJob extends Actions.Job {
         nav.stop();
         return;
       }
-      mc().player.getInventory().selected = selected;
+      mc().player.getInventory().setSelectedSlot(selected);
     }
     var tool = mc().player.getMainHandItem();
     if (!creative
@@ -801,12 +801,12 @@ public final class MiningJob extends Actions.Job {
     String drop =
         GatheringCargo.commonDrop(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
     if (drop.isEmpty()) return false;
-    var item = BuiltInRegistries.ITEM.getOptional(ResourceLocation.tryParse(drop)).orElse(null);
+    var item = BuiltInRegistries.ITEM.getOptional(Identifier.tryParse(drop)).orElse(null);
     if (item == null) return false;
     var prototype = item.getDefaultInstance();
     for (int i = 0; i < 36; i++) {
       var stack = mc().player.getInventory().getItem(i);
-      if (ItemStack.isSameItemSameTags(stack, prototype)
+      if (NeoItemCompat.isSameItemSameTags(stack, prototype)
           && stack.getCount() < stack.getMaxStackSize()) return true;
     }
     return false;

@@ -12,6 +12,24 @@ public final class ToolSchemas {
     return BASE_ALL.deepCopy();
   }
 
+  /** Mining modes advertised for the build-configured navigation engine. */
+  public static java.util.List<String> miningModes() {
+    String engine;
+    try {
+      engine = NavigationEngine.configured();
+    } catch (RuntimeException | LinkageError e) {
+      engine = "neonav";
+    }
+    return miningModes(engine);
+  }
+
+  /** The "baritone" mining mode only exists with the Baritone engine; other engines get 2 modes. */
+  public static java.util.List<String> miningModes(String engine) {
+    return "baritone".equals(engine)
+        ? java.util.List.of("surface", "vein", "baritone")
+        : java.util.List.of("surface", "vein");
+  }
+
   private static JsonArray buildAll() {
     JsonArray out = new JsonArray();
     schema(out, "follow_targets", "观察其他玩家。仅已追踪玩家有位置", "");
@@ -66,7 +84,7 @@ public final class ToolSchemas {
         schema(
             out,
             "mine_expedition",
-            "连续采矿作业。goal=blocks/items/deliver，count为相应挖除/新增/交付数量；block为ID/#标签，item为目标物品ID/指纹。mode=surface/vein/baritone，terrain=detour/modify，modify需允许导航破坏。半径2..32，高度范围1..64，目标与方块预算1..4096，seconds30..7200；工具偏好auto/fortune/silk。按矿区边界、耐久、新掉落拾取和库存核验，满包归仓再返回；source补料箱、delivery交付箱，支持job_id与明确resume。可用task_submit异步启动，结果查mining_status，停止用task_cancel或急停",
+            "连续采矿作业。goal=blocks/items/deliver，count为相应挖除/新增/交付数量；block为ID/#标签，item为目标物品ID/指纹。mode=" + String.join("/", miningModes()) + "，terrain=detour/modify，modify需允许导航破坏。半径2..32，高度范围1..64，目标与方块预算1..4096，seconds30..7200；工具偏好auto/fortune/silk。按矿区边界、耐久、新掉落拾取和库存核验，满包归仓再返回；source补料箱、delivery交付箱，支持job_id与明确resume。可用task_submit异步启动，结果查mining_status，停止用task_cancel或急停",
             "block:s!,item:s,goal:s,count:i,mode:s,terrain:s,radius:i,vertical_range:i,max_blocks:i,seconds:i,min_durability:i,free_slots:i,delivery:s,source:s,tool_policy:s,auto_craft:b,lighting:b,return_home:b,job_id:s,resume:b");
     var miningProperties = mining.getAsJsonObject("properties");
     var fallbacks = new JsonObject();
@@ -83,7 +101,7 @@ public final class ToolSchemas {
                 "goal",
                 java.util.List.of("blocks", "items", "deliver"),
                 "mode",
-                java.util.List.of("surface", "vein", "baritone"),
+                miningModes(),
                 "terrain",
                 java.util.List.of("detour", "modify"),
                 "tool_policy",
@@ -626,7 +644,7 @@ public final class ToolSchemas {
     schema(
         out,
         "use_hand",
-        "真实使用当前或指定主/副手物品；mode=tap/hold，ticks1..200，hand=main/off。一次激活，有界维持后释放；消耗可验收，技能效果需另观察。key.use不通过白名单工具",
+        "真实使用当前或指定主/副手物品；mode=tap/hold，ticks1..200，hand=main/off。一次激活，有界维持后释放；支持原版及虚空鱼竿无消耗抛竿/收线回执核验。key.use不通过白名单工具",
         "item:s,hand:s,mode:s,ticks:i");
     var placement =
         schema(
@@ -749,7 +767,7 @@ public final class ToolSchemas {
     schema(
         out,
         "fish",
-        "本地钓鱼，自动准备/替换随身鱼竿、寻找附近8格内水面与安全岸边并瞄准；auto_prepare=false保留手动站位朝向。count为钓获次数，seconds为预算，main/off可选。delivery指定本世界箱，满包/完成时按权限交付本批核实钓获；收线、拾取回执和精确库存共同核验",
+        "本地钓鱼，自动准备随身/不毁/虚空鱼竿，寻找附近8格水面或安全虚空边缘并瞄准；auto_prepare=false保留手动站位朝向。count为钓获次数，seconds为预算，main/off可选。delivery指定本世界箱，满包/完成时停手或按权限交付；支持拾取与直入背包回执核验",
         "count:i,seconds:i,hand:s,auto_prepare:b,delivery:s");
     schema(
         out,
@@ -793,6 +811,21 @@ public final class ToolSchemas {
         "挖掘附近已加载的指定方块，count为方块数；受权限限制",
         "block:s!,count:i!,radius:i,delivery:s");
     schema(out, "use_block", "寻找可见站位并右键目标，检查菜单或方块状态变化", "object:s,place:s,x:i,y:i,z:i");
+    schema(
+        out,
+        "open_nearby_storage",
+        "空手打开触及范围内最近且可见的原版箱子或木桶（只发一次，等待服务端内容同步）",
+        "");
+    schema(
+        out,
+        "chest_receipt",
+        "只读查询当前原版箱子/木桶菜单已核实的服务端同步槽位与物品指纹",
+        "");
+    schema(
+        out,
+        "close_storage",
+        "在鼠标空手且原版容器内容已同步后关闭当前打开的原版储物界面",
+        "");
     schema(
         out,
         "click_slot",
@@ -1358,34 +1391,6 @@ public final class ToolSchemas {
     }
   }
 
-  private static void attachInspectBlockPositions(JsonObject params) {
-    if (params == null || !params.has("properties") || !params.get("properties").isJsonObject()) {
-      return;
-    }
-    JsonObject props = params.getAsJsonObject("properties");
-    JsonObject posArr = new JsonObject();
-    posArr.addProperty("type", "array");
-    posArr.addProperty("description", "可选批量坐标列表（最多 64 个 {x,y,z} 对象），用于写后分帧批量读回");
-    posArr.addProperty("maxItems", 64);
-    JsonObject item = new JsonObject();
-    item.addProperty("type", "object");
-    JsonObject itemProps = new JsonObject();
-    JsonObject coord = new JsonObject();
-    coord.addProperty("type", "integer");
-    itemProps.add("x", coord.deepCopy());
-    itemProps.add("y", coord.deepCopy());
-    itemProps.add("z", coord.deepCopy());
-    item.add("properties", itemProps);
-    JsonArray req = new JsonArray();
-    req.add("x");
-    req.add("y");
-    req.add("z");
-    item.add("required", req);
-    item.addProperty("additionalProperties", false);
-    posArr.add("items", item);
-    props.add("positions", posArr);
-  }
-
   private static void propStringDesc(JsonObject props, String key, String desc) {
     propDesc(props, key, desc);
   }
@@ -1412,6 +1417,34 @@ public final class ToolSchemas {
       p.add("enum", new com.google.gson.Gson().toJsonTree(values));
       p.addProperty("description", desc);
     }
+  }
+
+  private static void attachInspectBlockPositions(JsonObject params) {
+    if (params == null || !params.has("properties") || !params.get("properties").isJsonObject()) {
+      return;
+    }
+    JsonObject props = params.getAsJsonObject("properties");
+    JsonObject posArr = new JsonObject();
+    posArr.addProperty("type", "array");
+    posArr.addProperty("description", "可选批量坐标列表（最多 64 个 {x,y,z} 对象），用于写后分帧批量读回");
+    posArr.addProperty("maxItems", 64);
+    JsonObject item = new JsonObject();
+    item.addProperty("type", "object");
+    JsonObject itemProps = new JsonObject();
+    JsonObject coord = new JsonObject();
+    coord.addProperty("type", "integer");
+    itemProps.add("x", coord.deepCopy());
+    itemProps.add("y", coord.deepCopy());
+    itemProps.add("z", coord.deepCopy());
+    item.add("properties", itemProps);
+    JsonArray req = new JsonArray();
+    req.add("x");
+    req.add("y");
+    req.add("z");
+    item.add("required", req);
+    item.addProperty("additionalProperties", false);
+    posArr.add("items", item);
+    props.add("positions", posArr);
   }
 
   private static JsonObject blueprintPosition(boolean source) {

@@ -50,9 +50,8 @@ public final class ItemOnBlockOperation {
     for (int i = 0; i < 41; i++) {
       var s = mc().player.getInventory().getItem(i);
       if (s.is(Items.POTION)
-          && net.minecraft.world.item.alchemy.PotionUtils.getCustomEffects(s).isEmpty()
-          && net.minecraft.world.item.alchemy.PotionUtils.getPotion(s)
-              == net.minecraft.world.item.alchemy.Potions.WATER) {
+          && NeoItemCompat.potionContents(s).customEffects().isEmpty()
+          && NeoItemCompat.hasPotion(s, net.minecraft.world.item.alchemy.Potions.WATER)) {
         n += s.getCount();
       }
     }
@@ -120,13 +119,13 @@ public final class ItemOnBlockOperation {
     }
     this.sneak = sneak;
     this.emptyHand = this.filter.isBlank() || this.filter.equals("empty_hand");
-    oldSlot = mc().player.getInventory().selected;
+    oldSlot = mc().player.getInventory().getSelectedSlot();
     nav.exactStance(true).maxRadius(stanceRadius);
   }
 
   private static String quantityIdentity(ItemStack stack) {
     var copy = stack.copy();
-    if (copy.isDamageableItem() && copy.hasTag()) copy.getTag().remove("Damage");
+    if (copy.isDamageableItem()) copy.setDamageValue(0);
     return WorldSense.fingerprint(copy);
   }
 
@@ -170,7 +169,7 @@ public final class ItemOnBlockOperation {
       if (prepare == null && !emptyHand) {
         for (int i = 0; i < 9; i++)
           if (Actions.match(mc().player.getInventory().getItem(i), filter)) {
-            mc().player.getInventory().selected = i;
+            mc().player.getInventory().setSelectedSlot(i);
             phase = 1;
             return 0;
           }
@@ -183,7 +182,7 @@ public final class ItemOnBlockOperation {
       int r = prepare.tick();
       if (r < 0) return fail(prepare.error);
       if (r == 0) return 0;
-      mc().player.getInventory().selected = prepare.readySlot;
+      mc().player.getInventory().setSelectedSlot(prepare.readySlot);
       prepare = null;
       phase = 1;
       return 0;
@@ -306,7 +305,7 @@ public final class ItemOnBlockOperation {
       if (mc().player.connection != null) {
         mc().player.connection.send(
             new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.Rot(
-                mc().player.getYRot(), mc().player.getXRot(), mc().player.onGround()));
+                mc().player.getYRot(), mc().player.getXRot(), mc().player.onGround(), mc().player.horizontalCollision));
       }
       MenuContext.expect(target);
       sent = true;
@@ -488,8 +487,8 @@ public final class ItemOnBlockOperation {
     if (before.getItem() instanceof SpawnEggItem egg) {
       String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(egg).toString();
       if (id.startsWith("minecraft:")
-          && !before.hasTag()
-          && EntitySpawnEvidence.confirms(egg.getType(null), usedPosition, usedAt, consumed))
+          && !NeoItemCompat.hasTag(before)
+          && EntitySpawnEvidence.confirms(egg.getType(before), usedPosition, usedAt, consumed))
         return success("egg_consumed_and_matching_server_entity_spawned", consumed);
       return fail("[USE_UNCONFIRMED] 刷怪蛋消耗=" + consumed + "；没有取得唯一匹配的新实体服务器同步，先观察，不重放");
     }
@@ -650,7 +649,7 @@ public final class ItemOnBlockOperation {
     if (prepare != null) prepare.stop();
     initial.close();
     verify.close();
-    if (mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
   }
 
   public boolean sent() {

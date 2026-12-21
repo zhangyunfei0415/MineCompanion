@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.state.BlockState;
 final class BlockOrientation {
   static void append(JsonObject out, BlockPos pos, BlockState state) {
     var props = new JsonObject();
-    state.getValues().forEach((k, v) -> props.addProperty(k.getName(), name(k, v)));
+    state.getValues().forEach(pv -> props.addProperty(pv.property().getName(), pv.valueName()));
     out.add("properties", props);
     out.addProperty("observed_at", System.currentTimeMillis());
     out.addProperty("source", "loaded_client_blockstate");

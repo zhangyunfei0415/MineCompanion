@@ -85,7 +85,7 @@ public final class MenuContext {
     pending = pos.immutable();
     source = null;
     id = -1;
-    dimension = mc.level.dimension().location().toString();
+    dimension = mc.level.dimension().identifier().toString();
     expires = System.currentTimeMillis() + 5000;
   }
 
@@ -95,9 +95,9 @@ public final class MenuContext {
       reset();
       return;
     }
-    if (!dimension.equals(mc.level.dimension().location().toString())) {
+    if (!dimension.equals(mc.level.dimension().identifier().toString())) {
       reset();
-      dimension = mc.level.dimension().location().toString();
+      dimension = mc.level.dimension().identifier().toString();
       return;
     }
     var menu = mc.player.containerMenu;

@@ -5,7 +5,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.*;
 
 /** Initial planting or bounded fertilization. Each use is verified by the shared operation. */
@@ -33,7 +33,7 @@ public final class FarmCareJob extends Actions.Job {
       String crop, int count, int radius, boolean grow, int maxUses, Consumer<String> done) {
     super(done);
     spec = CropSpec.of(crop);
-    this.crop = BuiltInRegistries.BLOCK.get(new ResourceLocation(spec.block()));
+    this.crop = BuiltInRegistries.BLOCK.getValue(NeoItemCompat.rl(spec.block()));
     this.wanted = count;
     this.radius = radius;
     this.grow = grow;
@@ -58,7 +58,7 @@ public final class FarmCareJob extends Actions.Job {
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
       if (!s.isEmpty()
-          && !s.hasTag()
+          && !NeoItemCompat.hasTag(s)
           && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(id)) return true;
     }
     return false;
@@ -151,7 +151,7 @@ public final class FarmCareJob extends Actions.Job {
     String fp =
         WorldSense.fingerprint(
             new net.minecraft.world.item.ItemStack(
-                BuiltInRegistries.ITEM.get(new ResourceLocation(item))));
+                BuiltInRegistries.ITEM.getValue(NeoItemCompat.rl(item))));
     uses++;
     operation = new ItemOnBlockOperation(target, fp, !grow);
   }

@@ -22,6 +22,10 @@ public final class EntitySpawnEvidence {
         entity instanceof net.minecraft.world.entity.projectile.Projectile projectile
             ? projectile.getOwner()
             : null;
+    int ownerId = owner == null ? -1 : owner.getId();
+    if (ownerId < 0 && p.getType() == net.minecraft.world.entity.EntityType.FISHING_BOBBER && p.getData() > 0) {
+      ownerId = p.getData();
+    }
     if (spawns.size() >= 256) spawns.remove(spawns.keySet().iterator().next());
     spawns.put(
         p.getUUID(),
@@ -29,7 +33,7 @@ public final class EntitySpawnEvidence {
             p.getType(),
             new Vec3(p.getX(), p.getY(), p.getZ()),
             System.nanoTime(),
-            owner == null ? -1 : owner.getId()));
+            ownerId));
   }
 
   public static boolean ownedProjectile(Set<EntityType<?>> types, int ownerId, long started) {
@@ -42,8 +46,15 @@ public final class EntitySpawnEvidence {
     String id =
         net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem()).toString();
     if (!id.startsWith("minecraft:")) return null;
-    if (item.getItem() instanceof net.minecraft.world.item.BoatItem)
-      return id.contains("chest") ? EntityType.CHEST_BOAT : EntityType.BOAT;
+    if (item.getItem() instanceof net.minecraft.world.item.BoatItem) {
+      String boatPath = id.substring("minecraft:".length());
+      var matched = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getOptional(
+          net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", boatPath));
+      if (matched.isPresent()) return matched.get();
+      return id.contains("chest")
+          ? net.minecraft.world.entity.EntityType.OAK_CHEST_BOAT
+          : net.minecraft.world.entity.EntityType.OAK_BOAT;
+    }
     if (!Set.of(
             "minecraft:minecart",
             "minecraft:chest_minecart",
@@ -57,8 +68,8 @@ public final class EntitySpawnEvidence {
             "minecraft:armor_stand",
             "minecraft:end_crystal")
         .contains(id)) return null;
-    return net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.get(
-        net.minecraft.resources.ResourceLocation.tryParse(id));
+    return net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getValue(
+        net.minecraft.resources.Identifier.tryParse(id));
   }
 
   static boolean placedEntity(

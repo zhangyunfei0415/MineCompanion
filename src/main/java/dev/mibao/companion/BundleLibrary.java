@@ -725,7 +725,7 @@ public final class BundleLibrary {
       if (args.has("tags")) body.add("tags", args.get("tags").deepCopy());
 
       JsonObject compat = new JsonObject();
-      compat.addProperty("minecraft", str(args, "minecraft", "1.20.1"));
+      compat.addProperty("minecraft", str(args, "minecraft", "1.21.1"));
       compat.add("mods", args.has("mods") && args.get("mods").isJsonObject()
           ? args.getAsJsonObject("mods").deepCopy()
           : new JsonObject());
@@ -912,7 +912,7 @@ public final class BundleLibrary {
   private static Map<String, String> runtimeModVersions() {
     Map<String, String> map = new LinkedHashMap<>();
     try {
-      net.minecraftforge.fml.ModList.get()
+      net.neoforged.fml.ModList.get()
           .getMods()
           .forEach(m -> map.put(m.getModId(), m.getVersion().toString()));
     } catch (RuntimeException | LinkageError ignored) {
@@ -922,9 +922,9 @@ public final class BundleLibrary {
 
   private static String runtimeMcVersion() {
     try {
-      return net.minecraft.SharedConstants.getCurrentVersion().getName();
+      return net.minecraft.SharedConstants.getCurrentVersion().name();
     } catch (RuntimeException | LinkageError ignored) {
-      return "1.20.1";
+      return "1.21.1";
     }
   }
 

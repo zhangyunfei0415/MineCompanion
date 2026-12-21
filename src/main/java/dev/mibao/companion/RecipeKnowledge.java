@@ -4,7 +4,7 @@ import com.google.gson.*;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.*;
 
@@ -17,20 +17,20 @@ public final class RecipeKnowledge {
   }
 
   public static boolean ordinary(CraftingRecipe r) {
+    var ings = ClientRecipes.nonEmptyIngredients(r);
     if (r.isSpecial()
-        || r.getIngredients().isEmpty()
-        || r.getIngredients().size() > 9
-        || !CraftBatchJob.outputAllowed(r.getResultItem(mc().level.registryAccess()))) return false;
-    for (var i : r.getIngredients())
-      for (var s : i.getItems()) if (s.hasTag() || s.hasCraftingRemainingItem()) return false;
+        || ings.isEmpty()
+        || ings.size() > 9
+        || !CraftBatchJob.outputAllowed(ClientRecipes.resultOf(r, mc().level))) return false;
+    for (var i : ings)
+      for (var s : ClientRecipes.ingredientStacks(i))
+        if (NeoItemCompat.hasTag(s) || ClientRecipes.hasCraftingRemainder(s)) return false;
     return true;
   }
 
   public static JsonObject byId(String id) {
     if (mc().level == null || id.isBlank()) return new JsonObject();
-    return mc().level
-        .getRecipeManager()
-        .byKey(new ResourceLocation(id))
+    return ClientRecipes.byId(id)
         .map(RecipeKnowledge::describe)
         .orElseGet(JsonObject::new);
   }
@@ -40,24 +40,29 @@ public final class RecipeKnowledge {
     o.addProperty("item", BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
     o.addProperty("count", s.getCount());
     o.addProperty("fingerprint", WorldSense.fingerprint(s));
-    if (s.hasTag()) o.addProperty("nbt", s.getTag().toString());
+    if (NeoItemCompat.hasTag(s)) {
+      var tag = NeoItemCompat.tagOf(s);
+      if (tag != null) o.addProperty("nbt", tag.toString());
+      else o.addProperty("nbt_unverifiable", true);
+    }
     return o;
   }
 
-  public static JsonObject describe(Recipe<?> r) {
+  public static JsonObject describe(RecipeHolder<?> holder) {
+    var r = holder.value();
     var o = new JsonObject();
-    o.addProperty("recipe_id", r.getId().toString());
+    o.addProperty("recipe_id", holder.id().identifier().toString());
     o.addProperty("type", String.valueOf(BuiltInRegistries.RECIPE_TYPE.getKey(r.getType())));
     o.addProperty("source", "client synchronized recipe definition");
     o.addProperty("knowledge_schema", 2);
     o.addProperty("world_scope", Store.scope());
     o.addProperty("recipe_generation", RecipeBridge.generation());
     o.addProperty("class", r.getClass().getName());
-    o.add("output", item(r.getResultItem(mc().level.registryAccess())));
+    o.add("output", item(ClientRecipes.resultOf(r, mc().level)));
     var groups = new JsonArray();
-    for (var i : r.getIngredients()) {
+    for (var i : ClientRecipes.nonEmptyIngredients(r)) {
       var a = new JsonArray();
-      Arrays.stream(i.getItems()).limit(128).forEach(s -> a.add(item(s)));
+      ClientRecipes.ingredientStacks(i).stream().limit(128).forEach(s -> a.add(item(s)));
       groups.add(a);
     }
     o.add("ingredient_alternatives", groups);
@@ -66,8 +71,8 @@ public final class RecipeKnowledge {
         "execution_adapter",
         supported ? "craft_item / craft_batch" : "observe or dedicated machine skill required");
     if (r instanceof AbstractCookingRecipe c) {
-      o.addProperty("cooking_ticks", c.getCookingTime());
-      o.addProperty("experience", c.getExperience());
+      o.addProperty("cooking_ticks", c.cookingTime());
+      o.addProperty("experience", c.experience());
       o.addProperty("fuel_known", false);
     }
     o.add("kitchen_conditions", KitchenRecipeInfo.inspect(r));
@@ -77,7 +82,7 @@ public final class RecipeKnowledge {
 
   public static JsonObject lookup(String item, String role, int offset, int limit) {
     if (mc().level == null) throw new IllegalArgumentException("请先进入世界");
-    var id = new ResourceLocation(item);
+    var id = NeoItemCompat.rl(item);
     if (!BuiltInRegistries.ITEM.containsKey(id)) throw new IllegalArgumentException("未知物品ID");
     if (!Set.of("input", "output").contains(role))
       throw new IllegalArgumentException("role为input或output");
@@ -85,19 +90,20 @@ public final class RecipeKnowledge {
     limit = RecipeBridge.limit(limit);
     var o =
         RecipeLookupPage.page(
-            mc().level.getRecipeManager().getRecipes(),
-            r ->
-                role.equals("output")
-                    ? BuiltInRegistries.ITEM
-                        .getKey(r.getResultItem(mc().level.registryAccess()).getItem())
-                        .equals(id)
-                    : r.getIngredients().stream()
-                        .anyMatch(
-                            i ->
-                                Arrays.stream(i.getItems())
-                                    .anyMatch(
-                                        v ->
-                                            BuiltInRegistries.ITEM.getKey(v.getItem()).equals(id))),
+            ClientRecipes.all(),
+            holder -> {
+              var r = holder.value();
+              return role.equals("output")
+                  ? BuiltInRegistries.ITEM
+                      .getKey(ClientRecipes.resultOf(r, mc().level).getItem())
+                      .equals(id)
+                  : ClientRecipes.nonEmptyIngredients(r).stream()
+                      .anyMatch(
+                          i ->
+                              ClientRecipes.ingredientStacks(i).stream()
+                                  .anyMatch(
+                                      v -> BuiltInRegistries.ITEM.getKey(v.getItem()).equals(id)));
+            },
             RecipeKnowledge::describe,
             offset,
             limit);
@@ -113,8 +119,8 @@ public final class RecipeKnowledge {
     if (mc().level == null || mc().player == null) throw new IllegalArgumentException("请先进入世界");
     if (count < 1 || count > 64) throw new IllegalArgumentException("count须1..64新增产物");
     var stock = new TreeMap<String, Integer>();
-    for (var s : mc().player.getInventory().items)
-      if (!s.isEmpty() && !s.hasTag())
+    for (var s : mc().player.getInventory().getNonEquipmentItems())
+      if (!s.isEmpty() && !NeoItemCompat.hasTag(s))
         stock.merge(
             BuiltInRegistries.ITEM.getKey(s.getItem()).toString(), s.getCount(), Integer::sum);
     var o = new JsonObject();

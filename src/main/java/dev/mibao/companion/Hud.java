@@ -4,7 +4,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.*;
@@ -67,7 +67,7 @@ public final class Hud {
     v.scanMillis = Perception.lastMillis();
     v.scanAge = Perception.age();
     if (mc.player != null) {
-      v.player = mc.player.getGameProfile().getName();
+      v.player = mc.player.getGameProfile().name();
       v.health = mc.player.getHealth();
       v.food = mc.player.getFoodData().getFoodLevel();
     }
@@ -82,7 +82,7 @@ public final class Hud {
             compactToggle.width(), compactToggle.height());
   }
 
-  public static void render(GuiGraphics g, int width, int height) {
+  public static void render(GuiGraphicsExtractor g, int width, int height) {
     compactToggle = null;
     ProcessHud.clearHitArea();
     var mc = Minecraft.getInstance();
@@ -100,13 +100,13 @@ public final class Hud {
     if (Store.config.processDetailed && !linked) {
       int h = Math.min(235, budget);
       var rect = placement.bounds(width, limit, h);
-      g.pose().pushPose();
-      g.pose().translate(rect.x(), rect.y(), 0);
-      g.pose().scale(placement.scale(), placement.scale(), 1);
+      g.pose().pushMatrix();
+      g.pose().translate(rect.x(), rect.y());
+      g.pose().scale(placement.scale(), placement.scale());
       try {
         ProcessHud.render(g, 0, 0, w, h, v, rect.x(), rect.y(), placement.scale());
       } finally {
-        g.pose().popPose();
+        g.pose().popMatrix();
       }
       return;
     }
@@ -247,22 +247,22 @@ public final class Hud {
     var rect = placement.bounds(width, limit, h);
     compactToggle = new OverlayLayout.Rect(rect.x(),
         rect.y() + Math.round(18 * placement.scale()), rect.width(), Math.round(14 * placement.scale()));
-    g.pose().pushPose();
-    g.pose().translate(rect.x(), rect.y(), 0);
-    g.pose().scale(placement.scale(), placement.scale(), 1);
+    g.pose().pushMatrix();
+    g.pose().translate(rect.x(), rect.y());
+    g.pose().scale(placement.scale(), placement.scale());
     g.fill(x + 2, y + 3, x + w + 2, y + h + 3, 0x36000000);
     UiDraw.fillRounded(g, x, y, w, h, bg, t.border());
     UiDraw.fillHGradient(g, x + 1, y, w - 2, 2, accent, t.accentAlt());
     g.fill(x, y + 3, x + 3, y + h - 3, accent);
-    g.renderItem(new ItemStack(icon(v.kind)), x + 9, y + 8);
-    g.drawString(
+    g.item(new ItemStack(icon(v.kind)), x + 9, y + 8);
+    g.text(
         mc.font,
         mc.font.plainSubstrByWidth(v.name + " · " + (stale ? "连接中断" : v.kind.title), w - 42),
         x + 30,
         y + 8,
         accent,
         false);
-    g.drawString(mc.font, linked ? "伙伴小号" : "简洁  /  切为详细", x + 30, y + 20, muted, false);
+    g.text(mc.font, linked ? "伙伴小号" : "简洁  /  切为详细", x + 30, y + 20, muted, false);
     if (card != null) {
       UiDraw.fillRounded(g, x + 10, y + 32, w - 20, 3, UiTheme.withAlpha(t.border(), 120), 0);
       g.fill(x + 10, y + 32, x + 10 + (w - 20) * card.percent() / 100, y + 35, accent);
@@ -270,10 +270,10 @@ public final class Hud {
     int cy = y + header;
     for (int i = 0; i < shown; i++) {
       var line = lines.get(i);
-      g.drawString(mc.font, line.text, x + 10, cy, line.color, false);
+      g.text(mc.font, line.text, x + 10, cy, line.color, false);
       cy += 11;
     }
-    g.drawString(
+    g.text(
         mc.font,
         mc.font.plainSubstrByWidth(
             clipped
@@ -289,7 +289,7 @@ public final class Hud {
         y + h - 10,
         muted,
         false);
-    g.pose().popPose();
+    g.pose().popMatrix();
   }
 
   private static long linkCheckedAt;

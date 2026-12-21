@@ -5,13 +5,13 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
 /** Standard menu operation plus full resync; unknown menus need natural server evidence. */
 public final class MenuClickJob extends Actions.Job {
   private final int slot, button;
-  private final ClickType type;
+  private final ContainerInput type;
   private long view;
   private final boolean stow;
   private final boolean menuView;
@@ -73,7 +73,7 @@ public final class MenuClickJob extends Actions.Job {
     String normalizedType = type == null ? "PICKUP" : type.strip().toUpperCase(Locale.ROOT);
     if (!Set.of("PICKUP", "QUICK_MOVE", "SWAP").contains(normalizedType))
       throw new IllegalArgumentException("仅支持PICKUP/QUICK_MOVE/SWAP");
-    this.type = ClickType.valueOf(normalizedType);
+    this.type = ContainerInput.valueOf(normalizedType);
     if (button < 0 || button > (normalizedType.equals("SWAP") ? 8 : 1))
       throw new IllegalArgumentException("PICKUP/QUICK_MOVE按钮0..1；SWAP为快捷栏0..8");
   }
@@ -119,7 +119,7 @@ public final class MenuClickJob extends Actions.Job {
         finishResult("失败：槽位越界。");
         return;
       }
-      if (!stow && Store.config.wirelessTerminalAdapt && type == ClickType.QUICK_MOVE) {
+      if (!stow && Store.config.wirelessTerminalAdapt && type == ContainerInput.QUICK_MOVE) {
         var targetSlotObj = m.getSlot(target);
         if (targetSlotObj.container != mc().player.getInventory()
             && targetSlotObj.getItem().getCount() > 64) {
@@ -128,7 +128,7 @@ public final class MenuClickJob extends Actions.Job {
           return;
         }
       }
-      if (type == ClickType.SWAP) {
+      if (type == ContainerInput.SWAP) {
         var source = m.getSlot(target);
         var held = mc().player.getInventory().getItem(button);
         if (!m.getCarried().isEmpty()
@@ -147,7 +147,7 @@ public final class MenuClickJob extends Actions.Job {
       menu = m;
       screen = mc().screen;
       before = MenuContext.revision();
-      Actions.click(target, stow ? 0 : button, stow ? ClickType.PICKUP : type);
+      Actions.click(target, stow ? 0 : button, stow ? ContainerInput.PICKUP : type);
       expected = m.slots.stream().map(s -> s.getItem().copy()).toList();
       cursor = m.getCarried().copy();
       changed = !ItemStack.matches(oldCursor, cursor);
@@ -180,7 +180,7 @@ public final class MenuClickJob extends Actions.Job {
           same && changed
               ? "成功：槽位与鼠标物品变化已由服务器同步核对；生产完成需再检查产物。"
               : same
-                  ? (type == ClickType.QUICK_MOVE
+                  ? (type == ContainerInput.QUICK_MOVE
                       ? "部分完成：[QUICK_MOVE_NO_EFFECT] 服务器确认快捷转移未生效（目标模组容器可能未实现 Shift 转移），建议改用 deposit/fetch 或普通 PICKUP 点击。"
                           + AdapterHint.sentence(MenuContext.adapterFamily())
                           + (Store.config.wirelessTerminalAdapt && priorTarget.getCount() > 64
@@ -243,7 +243,7 @@ public final class MenuClickJob extends Actions.Job {
       }
       stowBefore = MenuContext.revision();
       Actions.status = "GUI槽位操作 · 自动收回鼠标物品";
-      Actions.click(stowTarget, 0, ClickType.PICKUP);
+      Actions.click(stowTarget, 0, ContainerInput.PICKUP);
       stowIssued = true;
       // A correctly predicted click may get no slot packet back; ask once for the server snapshot.
       MenuRefresh.request();
@@ -307,7 +307,7 @@ public final class MenuClickJob extends Actions.Job {
       ItemStack existing = s.getItem();
       if (existing.isEmpty()) {
         empties.add(new StowLadder.Option(StowLadder.EMPTY_SLOT, i, s.getMaxStackSize(carried)));
-      } else if (ItemStack.isSameItemSameTags(existing, carried)) {
+      } else if (NeoItemCompat.isSameItemSameTags(existing, carried)) {
         int room = s.getMaxStackSize(carried) - existing.getCount();
         if (room > 0) merges.add(new StowLadder.Option(StowLadder.MERGE, i, room));
       }

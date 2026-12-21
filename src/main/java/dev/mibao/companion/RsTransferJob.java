@@ -2,7 +2,7 @@ package dev.mibao.companion;
 
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.level.GameType;
 
 /**
@@ -99,11 +99,11 @@ public final class RsTransferJob extends Actions.Job {
           transfer.begin(requested, completed, inventory, stored);
           sent = true;
           mc().gameMode
-              .handleInventoryMouseClick(
+              .handleContainerInput(
                   mc().player.containerMenu.containerId,
                   index,
                   0,
-                  ClickType.QUICK_MOVE,
+                  ContainerInput.QUICK_MOVE,
                   mc().player);
         } else {
           var source = RsTerminalBridge.find(fingerprint).id();

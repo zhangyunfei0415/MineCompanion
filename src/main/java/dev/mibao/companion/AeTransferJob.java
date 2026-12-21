@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.level.GameType;
 
 /**
@@ -29,6 +29,23 @@ public final class AeTransferJob extends Actions.Job {
   private CursorStowJob cursorStow;
   private int stowTicks;
   private Map<String, Integer> bagSnapshotBeforeStep = Map.of();
+
+  static boolean hasUnexpectedConcurrentGain(
+      Map<String, Integer> before, Map<String, Integer> after, String targetFp, int expectedStep) {
+    if (after == null || after.isEmpty()) return false;
+    Map<String, Integer> prev = before == null ? Map.of() : before;
+    for (var e : after.entrySet()) {
+      String fp = e.getKey();
+      int gain = e.getValue() - prev.getOrDefault(fp, 0);
+      if (gain <= 0) continue;
+      if (fp.equals(targetFp)) {
+        if (gain > Math.max(0, expectedStep)) return true;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -134,11 +151,11 @@ public final class AeTransferJob extends Actions.Job {
           transfer.begin(requested, completed, inventory, stored);
           sent = true;
           mc().gameMode
-              .handleInventoryMouseClick(
+              .handleContainerInput(
                   mc().player.containerMenu.containerId,
                   index,
                   0,
-                  ClickType.QUICK_MOVE,
+                  ContainerInput.QUICK_MOVE,
                   mc().player);
         } else {
           var entry = AeTerminalBridge.find(fingerprint);
@@ -220,7 +237,7 @@ public final class AeTransferJob extends Actions.Job {
       long networkNow = AeTerminalBridge.amount(fingerprint);
       boolean cursorEmpty = mc().player.containerMenu.getCarried().isEmpty();
       boolean concurrentMutation =
-          TransferAttribution.hasUnexpectedConcurrentGain(
+          hasUnexpectedConcurrentGain(
               bagSnapshotBeforeStep, PlayerEvidence.actual("*"), fingerprint, step);
       var verdict =
           deposit

@@ -177,13 +177,13 @@ class Rc3DynamicTransferAndAeTest {
   void bulkConcurrentGainDetectorCatchesExternalPickupsAndCrossDimUnknownLock() {
     String target = "minecraft:iron_ingot#";
     assertFalse(
-        TransferAttribution.hasUnexpectedConcurrentGain(
+        AeTransferJob.hasUnexpectedConcurrentGain(
             Map.of(target, 10), Map.of(target, 74), target, 64));
     assertTrue(
-        TransferAttribution.hasUnexpectedConcurrentGain(
+        AeTransferJob.hasUnexpectedConcurrentGain(
             Map.of(target, 10), Map.of(target, 75), target, 64));
     assertTrue(
-        TransferAttribution.hasUnexpectedConcurrentGain(
+        AeTransferJob.hasUnexpectedConcurrentGain(
             Map.of(target, 10), Map.of(target, 74, "minecraft:rotten_flesh#", 1), target, 64));
   }
 }

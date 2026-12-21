@@ -5,7 +5,7 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 
-/** AE2 15.x optional public client menu/repository bridge. Never accesses a server grid. */
+/** AE2 19.x optional public client menu/repository bridge. Never accesses a server grid. */
 public final class AeTerminalBridge {
   public record Entry(
       long serial, ItemStack stack, long stored, long requestable, boolean craftable) {}

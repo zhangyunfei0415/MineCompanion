@@ -1,65 +1,69 @@
 package dev.mibao.companion;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.mibao.companion.neo.nav.client.NeoNavController;
 import java.util.*;
 import net.minecraft.client.*;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.*;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
-import net.minecraftforge.fml.loading.FMLEnvironment;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.client.event.*;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import org.lwjgl.glfw.GLFW;
 
-@Mod(Companion.ID)
+@Mod(value = Companion.ID, dist = Dist.CLIENT)
 public final class Companion {
   public static final String ID = "logistics_companion";
   public static final Deque<String> logs = new ArrayDeque<>();
+  public static final KeyMapping.Category KEY_CATEGORY =
+      KeyMapping.Category.register(NeoItemCompat.rl(ID, "main"));
   public static final KeyMapping PANEL =
       new KeyMapping(
           "key.logistics_companion.panel",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_F8,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   public static final KeyMapping STOP =
       new KeyMapping(
           "key.logistics_companion.stop",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_F9,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   public static final KeyMapping HUD =
       new KeyMapping(
           "key.logistics_companion.hud",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_F7,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   public static final KeyMapping WATCH =
       new KeyMapping(
           "key.logistics_companion.watch",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_F6,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   public static final KeyMapping DIALOGUE =
       new KeyMapping(
           "key.logistics_companion.dialogue",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_HOME,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   public static final KeyMapping COOP =
       new KeyMapping(
           "key.logistics_companion.cooperative",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_F10,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   private boolean connected;
   public static final KeyMapping QUICK_START =
       new KeyMapping(
           "key.logistics_companion.quick_start",
           InputConstants.Type.KEYSYM,
           GLFW.GLFW_KEY_F4,
-          "key.categories.logistics_companion");
+          KEY_CATEGORY);
   private int ticks;
   private final ManualUseLatch manualUseLatch = new ManualUseLatch();
   private final Map<String, Long> tickFailures = new HashMap<>();
@@ -85,23 +89,17 @@ public final class Companion {
   }
 
   @SubscribeEvent
-  public void miningBoundary(
-      net.minecraftforge.event.entity.player.PlayerInteractEvent.LeftClickBlock event) {
-    if (!event.getLevel().isClientSide
+  public void miningBoundary(PlayerInteractEvent.LeftClickBlock event) {
+    if (!event.getLevel().isClientSide()
         || event.getEntity() != Minecraft.getInstance().player
-        || event.getAction()
-                != net.minecraftforge.event.entity.player.PlayerInteractEvent.LeftClickBlock.Action
-                    .START
-            && event.getAction()
-                != net.minecraftforge.event.entity.player.PlayerInteractEvent.LeftClickBlock.Action
-                    .CLIENT_HOLD) return;
+        || event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.START
+            && event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.CLIENT_HOLD) return;
     if (!MiningExpedition.guard(event.getPos()).isBlank()) event.setCanceled(true);
   }
 
   @SubscribeEvent
-  public void miningPlacementBoundary(
-      net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock event) {
-    if (!event.getLevel().isClientSide
+  public void miningPlacementBoundary(PlayerInteractEvent.RightClickBlock event) {
+    if (!event.getLevel().isClientSide()
         || event.getEntity() != Minecraft.getInstance().player
         || !(event.getItemStack().getItem() instanceof net.minecraft.world.item.BlockItem)) return;
     var face = event.getFace();
@@ -111,16 +109,18 @@ public final class Companion {
       event.setCanceled(true);
   }
 
-  public Companion() {
-    if (FMLEnvironment.dist != Dist.CLIENT) return;
+  public Companion(IEventBus modBus) {
+    if (FMLEnvironment.getDist() != Dist.CLIENT) return;
+    Navigator.registerEngine("neonav", NeoNavController::shared);
     Store.init();
     DismantleCatalog.bind(Store.ROOT.resolve(DismantleCatalog.FILE));
-    FMLJavaModLoadingContext.get().getModEventBus().addListener(this::keys);
-    FMLJavaModLoadingContext.get().getModEventBus().addListener(this::overlays);
-    MinecraftForge.EVENT_BUS.register(this);
+    modBus.addListener(this::keys);
+    modBus.addListener(this::overlays);
+    NeoForge.EVENT_BUS.register(this);
   }
 
   private void keys(RegisterKeyMappingsEvent e) {
+    e.registerCategory(KEY_CATEGORY);
     e.register(PANEL);
     e.register(STOP);
     e.register(HUD);
@@ -131,15 +131,31 @@ public final class Companion {
   }
 
   @SubscribeEvent
-  public void recipesUpdated(net.minecraftforge.client.event.RecipesUpdatedEvent e) {
+  public void recipesUpdated(net.neoforged.neoforge.client.event.RecipesReceivedEvent e) {
+    ClientRecipes.onRecipesReceived(e.getRecipeMap());
     RecipeBridge.changed();
   }
 
-  private void overlays(net.minecraftforge.client.event.RegisterGuiOverlaysEvent e) {
+  @SubscribeEvent
+  public void datapackSync(net.neoforged.neoforge.event.OnDatapackSyncEvent e) {
+    e.sendRecipes(
+        net.minecraft.world.item.crafting.RecipeType.CRAFTING,
+        net.minecraft.world.item.crafting.RecipeType.SMELTING,
+        net.minecraft.world.item.crafting.RecipeType.BLASTING,
+        net.minecraft.world.item.crafting.RecipeType.SMOKING,
+        net.minecraft.world.item.crafting.RecipeType.CAMPFIRE_COOKING,
+        net.minecraft.world.item.crafting.RecipeType.STONECUTTING,
+        net.minecraft.world.item.crafting.RecipeType.SMITHING);
+  }
+
+  private void overlays(RegisterGuiLayersEvent e) {
     e.registerAboveAll(
-        "companion_status",
-        (gui, g, partial, w, h) -> {
-          var screen = Minecraft.getInstance().screen;
+        NeoItemCompat.rl(ID, "companion_status"),
+        (g, deltaTracker) -> {
+          var mc = Minecraft.getInstance();
+          int w = mc.getWindow().getGuiScaledWidth();
+          int h = mc.getWindow().getGuiScaledHeight();
+          var screen = mc.screen;
           HarnessController.frame(screen);
           Hud.render(g, w, h);
           SceneOverlay.hud(g);
@@ -162,59 +178,37 @@ public final class Companion {
     Messages.notice(s);
   }
 
-  private boolean previousPhysicalFocus = true;
-
-  public static boolean physicalWindowFocused() {
-    var mc = Minecraft.getInstance();
-    return mc != null && mc.getWindow() != null
-        && GLFW.glfwGetWindowAttrib(mc.getWindow().getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
-  }
-
-  public static boolean inputFocusPermitted() {
-    return Store.config.backgroundInput || physicalWindowFocused();
-  }
-
-  @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOW)
-  public void movementOverlay(net.minecraftforge.client.event.MovementInputUpdateEvent event) {
-    if (event.getEntity() instanceof net.minecraft.client.player.LocalPlayer player)
-      PlayerControls.applyMovementOverlay(player, event.getInput());
+  @SubscribeEvent(priority = EventPriority.LOW)
+  public void movementOverlay(MovementInputUpdateEvent event) {
+    if (event.getEntity() instanceof net.minecraft.client.player.LocalPlayer lp) {
+      PlayerControls.applyMovementOverlay(lp, event.getInput());
+    }
   }
 
   @SubscribeEvent
-  public void tick(TickEvent.ClientTickEvent e) {
-    if (e.phase == TickEvent.Phase.START) {
-      boolean focused = physicalWindowFocused();
-      if (!focused && previousPhysicalFocus) WatchMode.clearPhysicalLedger();
-      previousPhysicalFocus = focused;
-      guarded("LocalDialogue", LocalDialogue::validateContext);
-      if (!inputFocusPermitted()) {
-        SoundReflex.relinquish();
-        PlayerControls.release();
-        VirtualInput.clear();
-        BaritoneNavigation.cancelActive("window_lost_focus");
-        AgentPointer.clear();
-        var client = Minecraft.getInstance();
-        if (client.gameMode != null && client.player != null) client.gameMode.stopDestroyBlock();
-      }
-      if (Actions.job instanceof GameInputJob
-          && (!inputFocusPermitted() || LocalDialogue.editing || !Agent.enabled || Agent.paused)) {
-        Actions.job.finish("[INPUT_BLOCKED] 按键控制已撤销");
-      }
-      if (Actions.job instanceof PlatformJob building)
-        guarded("PlatformJob", building::guardEdge);
-      guarded("AgentPointer", AgentPointer::tick);
-      var mc = Minecraft.getInstance();
-      var use = mc.options.keyUse.getKey();
-      if (use.getType() == InputConstants.Type.KEYSYM) {
-        if (InputConstants.isKeyDown(mc.getWindow().getWindow(), use.getValue()))
-          manualUseLatch.press();
-        else manualUseLatch.release();
-      }
-      guarded("PlayerControls", PlayerControls::guard);
-      return;
+  public void tickPre(ClientTickEvent.Pre e) {
+    guarded("LocalDialogue", LocalDialogue::validateContext);
+    if (Actions.job instanceof GameInputJob
+        && (!inputFocusPermitted() || LocalDialogue.editing || !Agent.enabled || Agent.paused)) {
+      Actions.job.finish("[INPUT_BLOCKED] Game input revoked before vanilla tick");
     }
-    if (e.phase != TickEvent.Phase.END) return;
+    if (Actions.job instanceof PlatformJob building)
+      guarded("PlatformJob", building::guardEdge);
+    guarded("AgentPointer", AgentPointer::tick);
+    var mc = Minecraft.getInstance();
+    var use = mc.options.keyUse.getKey();
+    if (use.getType() == InputConstants.Type.KEYSYM) {
+      if (InputConstants.isKeyDown(mc.getWindow(), use.getValue()))
+        manualUseLatch.press();
+      else manualUseLatch.release();
+    }
+    guarded("PlayerControls", PlayerControls::guard);
+  }
+
+  @SubscribeEvent
+  public void tick(ClientTickEvent.Post e) {
     PlayerControls.completedVanillaTick();
+    WatchMode.reconcilePhysicalKeys();
     Minecraft mc = Minecraft.getInstance();
     while (PANEL.consumeClick()) mc.setScreen(new WorkbenchScreen());
     while (QUICK_START.consumeClick()) WatchMode.startWatching();
@@ -273,42 +267,6 @@ public final class Companion {
     }
     connected = now;
     if (now) {
-      tickConnected(mc);
-    }
-  }
-
-  private void resetOnDisconnect() {
-      if (!connected) return;
-      connected = false;
-      CommunityTasks.resetTransientDialogue();
-      WatchPowerSaver.resetOnDisconnect();
-      ExplorationMemory.leave();
-      Store.flushPending();
-      Store.disconnect();
-      Perception.reset();
-      WorldSense.reset();
-      DynamicScene.reset();
-      ClientEvidence.reset();
-      VisualAssist.reset();
-      TooltipCapture.reset();
-      AgentPointer.endProbe();
-      StatusLink.reset();
-      Messages.reset();
-      ChatBuffer.clear();
-      QuestBookBridge.reset();
-      RecentWrites.clear();
-      AeWorkflowJob.clearIntents();
-      BlueprintPreview.reset();
-      BlueprintCapture.reset();
-      RestockTask.latest = null;
-      WatchMode.clearPhysicalLedger();
-      SoundSense.detach();
-      EnvironmentWatch.reset();
-      SoundReflex.relinquish();
-      SoundReflex.reset();
-  }
-
-  private void tickConnected(Minecraft mc) {
       guarded("DeathRecovery", DeathRecovery::tick);
       if ((WatchMode.active() || LocalDialogue.editing) && mc.mouseHandler.isMouseGrabbed())
         mc.mouseHandler.releaseMouse();
@@ -345,64 +303,141 @@ public final class Companion {
               MaterialPrepJob.reconcileTransfers();
             });
       }
+    }
   }
 
   @SubscribeEvent
-  public void leaveWorld(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
-    Agent.stop("离开世界，已撤销输入、导航与租约");
+  public void leaveWorld(ClientPlayerNetworkEvent.LoggingOut e) {
+    dev.mibao.companion.neo.input.InputControl.disconnect();
+    NavigationEngine.cancelActive("logout");
+    FollowControl.stop("退出世界，停止跟随");
+    PlayerControls.release();
+    VirtualInput.clear();
+    AgentPointer.clear();
+    AgentPointer.endProbe();
+    LocalDialogue.close("logout", false);
     WatchMode.clearPhysicalLedger();
-    SoundReflex.relinquish();
-    resetOnDisconnect();
+    var mc = Minecraft.getInstance();
+    if (mc != null && mc.player != null && mc.gameMode != null) {
+      mc.gameMode.stopDestroyBlock();
+    }
+    Agent.stop("离开世界，已撤销输入、导航与租约");
+    if (connected) resetOnDisconnect();
+    else Store.flushPending();
+  }
+
+  /**
+   * Shared, idempotent disconnect reset used by both the LoggingOut event and the tick-side
+   * connection loss detection. Guarded by {@code connected} so the second caller is a no-op and
+   * old-world data (Store scope, sound listeners, client evidence, ...) is never left behind.
+   */
+  private void resetOnDisconnect() {
+    if (!connected) return;
+    connected = false;
+    CommunityTasks.resetTransientDialogue();
+    WatchPowerSaver.resetOnDisconnect();
+    ExplorationMemory.leave();
+    Store.flushPending();
+    Store.disconnect();
+    Perception.reset();
+    WorldSense.reset();
+    DynamicScene.reset();
+    ClientEvidence.reset();
+    ClientRecipes.clear();
+    VisualAssist.reset();
+    TooltipCapture.reset();
+    AgentPointer.endProbe();
+    StatusLink.reset();
+    Messages.reset();
+    ChatBuffer.clear();
+    QuestBookBridge.reset();
+    RecentWrites.clear();
+    AeWorkflowJob.clearIntents();
+    BlueprintPreview.reset();
+    BlueprintCapture.reset();
+    RestockTask.latest = null;
+    SoundSense.detach();
+    EnvironmentWatch.reset();
+    SoundReflex.reset();
+  }
+
+  /** True when virtual input may run now: window focused, or background input is enabled. */
+  public static boolean physicalWindowFocused() {
+    var mc = Minecraft.getInstance();
+    return mc != null && mc.getWindow() != null
+        && GLFW.glfwGetWindowAttrib(mc.getWindow().handle(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+  }
+
+  public static boolean inputFocusPermitted() {
+    var mc = Minecraft.getInstance();
+    if (mc == null || mc.getWindow() == null) return false;
+    boolean background = Store.config != null && Store.config.backgroundInput;
+    return PermissionPolicy.inputFocusPermitted(background, physicalWindowFocused());
+  }
+
+  public static void onWindowFocusChanged(boolean focused) {
+    if (!focused) {
+      WatchMode.clearPhysicalLedger();
+      LocalDialogue.validateContext();
+    }
+    dev.mibao.companion.neo.input.InputControl.windowFocusChanged(focused);
+    if (!focused && (Store.config == null || !Store.config.backgroundInput)) {
+      NavigationEngine.cancelActive("window_lost_focus");
+      PlayerControls.release();
+      VirtualInput.clear();
+      AgentPointer.clear();
+      AgentPointer.endProbe();
+      var mc = Minecraft.getInstance();
+      if (mc != null && mc.player != null && mc.gameMode != null) {
+        mc.gameMode.stopDestroyBlock();
+      }
+    }
   }
 
   @SubscribeEvent
-  public void physicalMouse(net.minecraftforge.client.event.InputEvent.MouseButton.Pre e) {
-    if (GameInputJob.injecting) return;
-    var mc = Minecraft.getInstance();
-    WatchMode.beforePhysicalMouse(mc.getWindow().getWindow(), e.getButton(), e.getAction());
+  public void physicalMouse(InputEvent.MouseButton.Pre e) {
     boolean release = e.getAction() == GLFW.GLFW_RELEASE;
     if (!WatchMode.blockButtons()) AgentPointer.intervene();
-    var use = mc.options.keyUse.getKey();
+    var use = Minecraft.getInstance().options.keyUse.getKey();
     if (use.getType() == InputConstants.Type.MOUSE && use.getValue() == e.getButton()) {
-      if (e.getAction() == GLFW.GLFW_RELEASE) manualUseLatch.release();
+      if (release) manualUseLatch.release();
       else if (e.getAction() == GLFW.GLFW_PRESS) manualUseLatch.press();
     }
     if (e.getAction() == GLFW.GLFW_PRESS) Cooperation.human("人工鼠标操作", false);
-    boolean handled = LocalDialogue.mouse(e.getButton(), e.getAction());
-    boolean canceled = !release && (handled || WatchMode.blockButtons());
-    if (e.getAction() == GLFW.GLFW_PRESS) WatchMode.recordMousePress(e.getButton(), !canceled);
-    if (canceled) e.setCanceled(true);
+    boolean handledDialogue = LocalDialogue.mouse(e.getButton(), e.getAction());
+    boolean canceled = !release && (handledDialogue || WatchMode.blockButtons());
+    if (e.getAction() == GLFW.GLFW_PRESS) {
+      WatchMode.recordMousePress(e.getButton(), !canceled);
+    }
+    if (canceled) {
+      e.setCanceled(true);
+    }
   }
 
   @SubscribeEvent
-  public void releaseWorldInputOnScreenOpen(net.minecraftforge.client.event.ScreenEvent.Opening e) {
-    if (e.getNewScreen() != null) PlayerControls.release();
-  }
-
-  @SubscribeEvent
-  public void manualMenuRelease(net.minecraftforge.client.event.ScreenEvent.MouseButtonReleased.Pre e) {
-    if (!GameInputJob.injecting && !WatchMode.allowScreenMouseRelease()) e.setCanceled(true);
-  }
-
-  @SubscribeEvent
-  public void physicalScroll(net.minecraftforge.client.event.InputEvent.MouseScrollingEvent e) {
+  public void physicalScroll(InputEvent.MouseScrollingEvent e) {
     if (!WatchMode.blockButtons()) AgentPointer.intervene();
     Cooperation.human("人工滚轮操作", false);
-    if (LocalDialogue.scroll(e.getScrollDelta()) || WatchMode.blockButtons()) e.setCanceled(true);
+    if (LocalDialogue.scroll(e.getScrollDeltaY()) || WatchMode.blockButtons()) e.setCanceled(true);
   }
 
   @SubscribeEvent
-  public void onGatherTooltip(net.minecraftforge.client.event.RenderTooltipEvent.GatherComponents e) {
+  public void onGatherTooltip(RenderTooltipEvent.GatherComponents e) {
     GuiTooltipProbe.onGather(e);
   }
 
   @SubscribeEvent
-  public void onRenderTooltipPre(net.minecraftforge.client.event.RenderTooltipEvent.Pre e) {
+  public void onRenderTooltipPre(RenderTooltipEvent.Pre e) {
     GuiTooltipProbe.onRenderPre(e);
   }
 
   @SubscribeEvent
-  public void overlayOnMenu(net.minecraftforge.client.event.ScreenEvent.Render.Post e) {
+  public void releaseWorldInputOnScreenOpen(ScreenEvent.Opening e) {
+    if (e.getNewScreen() != null) PlayerControls.release();
+  }
+
+  @SubscribeEvent
+  public void overlayOnMenu(ScreenEvent.Render.Post e) {
     AgentPointer.render(e.getGuiGraphics());
     HarnessController.frame(e.getScreen());
     if (e.getScreen()
@@ -415,13 +450,12 @@ public final class Companion {
   }
 
   @SubscribeEvent
-  public void debugScene(net.minecraftforge.client.event.RenderLevelStageEvent e) {
+  public void debugScene(RenderLevelStageEvent e) {
     SceneOverlay.render(e);
   }
 
   @SubscribeEvent
-  public void manualUse(
-      net.minecraftforge.client.event.InputEvent.InteractionKeyMappingTriggered e) {
+  public void manualUse(InputEvent.InteractionKeyMappingTriggered e) {
     var mc = Minecraft.getInstance();
     boolean bucket =
         mc.player != null
@@ -464,8 +498,7 @@ public final class Companion {
   }
 
   @SubscribeEvent
-  public void manualMenuClick(
-      net.minecraftforge.client.event.ScreenEvent.MouseButtonPressed.Pre e) {
+  public void manualMenuClick(ScreenEvent.MouseButtonPressed.Pre e) {
     if (Cooperation.active()
         && e.getScreen()
             instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen)
@@ -484,10 +517,21 @@ public final class Companion {
   }
 
   @SubscribeEvent
-  public void stopInsideScreen(net.minecraftforge.client.event.ScreenEvent.KeyPressed.Pre e) {
+  public void manualMenuRelease(ScreenEvent.MouseButtonReleased.Pre e) {
+    if (!GameInputJob.injecting && !WatchMode.allowScreenMouseRelease()) {
+      e.setCanceled(true);
+    }
+  }
+
+  @SubscribeEvent
+  public void stopInsideScreen(ScreenEvent.KeyPressed.Pre e) {
     // Vanilla does not click ordinary KeyMappings while a container/config screen is open.
-    // Handle the user's rebound stop key before that screen consumes it.
-    if ((Agent.enabled || Actions.job != null) && STOP.matches(e.getKeyCode(), e.getScanCode())) {
+    // Handle the user's rebound function-key stop before that screen consumes it (never hijack printable keys).
+    int keyCode = e.getKeyCode();
+    if ((Agent.enabled || Actions.job != null || LocalDialogue.editing)
+        && keyCode >= GLFW.GLFW_KEY_F1
+        && keyCode <= GLFW.GLFW_KEY_F25
+        && STOP.matches(new net.minecraft.client.input.KeyEvent(keyCode, e.getScanCode(), 0))) {
       while (STOP.consumeClick()) {}
       Agent.stop("界面内紧急停止");
       e.setCanceled(true);
@@ -503,7 +547,7 @@ public final class Companion {
     String senderUuidStr = e.getSender() != null ? e.getSender().toString() : "";
     if (e.getSender() != null && mc.getConnection() != null) {
       var senderInfo = mc.getConnection().getPlayerInfo(e.getSender());
-      if (senderInfo != null) senderName = senderInfo.getProfile().getName();
+      if (senderInfo != null) senderName = senderInfo.getProfile().name();
     }
     String chatKind = e instanceof ClientChatReceivedEvent.System ? "system" : "player";
     ChatBuffer.record(
@@ -511,7 +555,7 @@ public final class Companion {
     HarnessController.chatEvent(chatKind, senderName, text);
     if (e instanceof ClientChatReceivedEvent.System) CommandJob.feedback(e.getMessage());
     if (!ClientRolePolicy.shouldProcessPublicChat(
-        mc.player.getGameProfile().getName(),
+        mc.player.getGameProfile().name(),
         Store.config.owner,
         Agent.enabled,
         Store.hasControl())) return;
@@ -519,18 +563,16 @@ public final class Companion {
         e instanceof ClientChatReceivedEvent.Player player
             ? player.getPlayerChatMessage().signedContent()
             : text;
-    boolean signatureVerified = e instanceof ClientChatReceivedEvent.Player player
-        && player.getPlayerChatMessage().hasSignature();
     List<String> knownOthers = new ArrayList<>();
     if (mc.getConnection() != null) {
       for (var pInfo : mc.getConnection().getOnlinePlayers()) {
-        if (pInfo != null && pInfo.getProfile() != null) knownOthers.add(pInfo.getProfile().getName());
+        if (pInfo != null && pInfo.getProfile() != null) knownOthers.add(pInfo.getProfile().name());
       }
     }
     for (var m : Store.data.members) {
       if (m != null && m.name != null && !m.name.isBlank()) knownOthers.add(m.name);
     }
-    String botGameName = mc.player.getGameProfile().getName();
+    String botGameName = mc.player.getGameProfile().name();
     MentionPolicy.ExtractedMention extracted =
         MentionPolicy.extractMention(
             rawBody, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers);
@@ -539,17 +581,20 @@ public final class Companion {
           MentionPolicy.extractMention(
               text, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers);
     }
+    boolean cryptographicallySigned =
+        e instanceof ClientChatReceivedEvent.Player signedPlayer
+            && signedPlayer.getPlayerChatMessage().hasSignature();
     if (extracted == null) {
       if (e.getSender() != null && mc.getConnection() != null && !Messages.isOwnReply(text)) {
         var info = mc.getConnection().getPlayerInfo(e.getSender());
         if (info != null) {
           String senderUuid = e.getSender().toString();
-          String sender = info.getProfile().getName();
+          String sender = info.getProfile().name();
           if (CommunityTasks.hasActiveFollowupOrBurst(senderUuid)
               && !MentionPolicy.mentionsOtherPlayer(
                   rawBody, Store.config.name, botGameName, Store.config.mentionAliases, knownOthers)) {
             try {
-              CommunityTasks.receiveFollowup(senderUuid, sender, rawBody, signatureVerified);
+              CommunityTasks.receiveFollowup(senderUuid, sender, rawBody, cryptographicallySigned);
             } catch (Exception failure) {
               Messages.teamReport(
                   sender, "续话未执行：" + Rules.clean(failure.getMessage(), 180), Store.config.teamReport);
@@ -570,10 +615,11 @@ public final class Companion {
       HarnessController.unverifiedSystemMention(extracted.alias(), text);
       return;
     }
-    String sender = info.getProfile().getName();
+    String sender = info.getProfile().name();
     if (sender.equalsIgnoreCase(botGameName) && Messages.isOwnReply(text)) return;
     try {
-      CommunityTasks.receiveMention(e.getSender().toString(), sender, extracted, rawBody, signatureVerified);
+      CommunityTasks.receiveMention(
+          e.getSender().toString(), sender, extracted, rawBody, cryptographicallySigned);
     } catch (Exception failure) {
       Messages.teamReport(
           sender, "接单未执行：" + Rules.clean(failure.getMessage(), 180), Store.config.teamReport);

@@ -40,19 +40,20 @@ record CookingStation(
   }
 
   AbstractCookingRecipe recipe(String input) {
-    return Minecraft.getInstance().level.getRecipeManager().getAllRecipesFor(recipes).stream()
+    return ClientRecipes.allFor(recipes).stream()
         .filter(
             r ->
-                r.getId().getNamespace().equals("minecraft")
-                    && java.util.Arrays.stream(r.getIngredients().get(0).getItems())
+                r.id().identifier().getNamespace().equals("minecraft")
+                    && ClientRecipes.ingredientStacks(r.value().input()).stream()
                         .anyMatch(
                             s ->
-                                !s.hasTag()
+                                !NeoItemCompat.hasTag(s)
                                     && BuiltInRegistries.ITEM
                                         .getKey(s.getItem())
                                         .toString()
                                         .equals(input)))
-        .sorted(Comparator.comparing(r -> r.getId().toString()))
+        .sorted(Comparator.comparing(r -> r.id().identifier().toString()))
+        .map(r -> (AbstractCookingRecipe) r.value())
         .findFirst()
         .orElseThrow(
             () -> new IllegalArgumentException("[RECIPE_UNAVAILABLE] " + id + "没有该输入的普通原版加工配方"));

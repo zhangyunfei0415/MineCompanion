@@ -2,7 +2,7 @@ package dev.mibao.companion;
 
 import java.time.Instant;
 import java.util.*;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -292,15 +292,15 @@ final class WorkbenchRecoveryScreen extends Screen implements Panel.ManagedScree
   }
 
   @Override
-  public boolean mouseClicked(double x, double y, int button) {
+  public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean isDoubleClick) {
     if (GameInputJob.injecting) return false;
-    return super.mouseClicked(x, y, button);
+    return super.mouseClicked(event, isDoubleClick);
   }
 
   @Override
-  public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+  public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
     if (GameInputJob.injecting) return false;
-    return super.keyPressed(keyCode, scanCode, modifiers);
+    return super.keyPressed(event);
   }
 
   private void rebuild() {
@@ -309,7 +309,10 @@ final class WorkbenchRecoveryScreen extends Screen implements Panel.ManagedScree
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float partialTick) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partialTick) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partialTick) {
     UiTheme theme = UiTheme.current();
     int padX = width >= 460 ? 18 : 8;
     int padY = height >= 260 ? 12 : 6;
@@ -394,11 +397,11 @@ final class WorkbenchRecoveryScreen extends Screen implements Panel.ManagedScree
         line(g, "仅记录本机玩家核实：不重发原单/取料，不计入产量。", innerX, y + 2, innerW, theme.textMuted());
       }
     }
-    super.render(g, mx, my, partialTick);
+    super.extractRenderState(g, mx, my, partialTick);
   }
 
-  private void line(GuiGraphics g, String text, int x, int y, int maxW, int color) {
-    g.drawString(font, font.plainSubstrByWidth(text, Math.max(0, maxW)), x, y, color, false);
+  private void line(GuiGraphicsExtractor g, String text, int x, int y, int maxW, int color) {
+    g.text(font, font.plainSubstrByWidth(text, Math.max(0, maxW)), x, y, color, false);
   }
 
   @Override

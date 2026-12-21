@@ -1,19 +1,29 @@
 package dev.mibao.companion;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.state.BlockState;
 
 final class MiningTools {
+  private static int enchantLevel(ItemStack stack, ResourceKey<Enchantment> key) {
+    return NeoItemCompat.registryAccess()
+        .lookup(Registries.ENCHANTMENT)
+        .flatMap(reg -> reg.get(key))
+        .map(holder -> EnchantmentHelper.getItemEnchantmentLevel(holder, stack))
+        .orElse(0);
+  }
+
   static boolean matchesPolicy(ItemStack stack, String policy) {
     return switch (policy) {
-      case "silk" -> EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SILK_TOUCH, stack) > 0;
-      case "fortune" ->
-          EnchantmentHelper.getItemEnchantmentLevel(Enchantments.BLOCK_FORTUNE, stack) > 0;
-      case "auto" -> EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SILK_TOUCH, stack) == 0;
+      case "silk" -> enchantLevel(stack, Enchantments.SILK_TOUCH) > 0;
+      case "fortune" -> enchantLevel(stack, Enchantments.FORTUNE) > 0;
+      case "auto" -> enchantLevel(stack, Enchantments.SILK_TOUCH) == 0;
       default -> true;
     };
   }

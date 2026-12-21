@@ -45,7 +45,7 @@ public final class VirtualInput {
   public static boolean passthrough(long window) {
     if (Boolean.TRUE.equals(PHYSICAL.get())) return true;
     var mc = Minecraft.getInstance();
-    return mc == null || mc.getWindow() == null || mc.getWindow().getWindow() != window;
+    return mc == null || mc.getWindow() == null || mc.getWindow().handle() != window;
   }
 
   record FrameContext(long window, Object screen, Object player, Object level, long epoch, long generation) {}
@@ -104,7 +104,7 @@ public final class VirtualInput {
         || LocalDialogue.editing || !Companion.inputFocusPermitted()) {
       return NO_SCOPE;
     }
-    return FRAMES.push(context(mc, mc.getWindow().getWindow()), modifierKeys);
+    return FRAMES.push(context(mc, mc.getWindow().handle()), modifierKeys);
   }
 
   private static boolean world(Minecraft mc) {
@@ -116,7 +116,7 @@ public final class VirtualInput {
 
   private static boolean live(Minecraft mc, long now) {
     return token != 0 && world(mc) && player == mc.player && level == mc.level
-        && state.active(mc.getWindow().getWindow(), Agent.epoch, now);
+        && state.active(mc.getWindow().handle(), Agent.epoch, now);
   }
 
   public static long acquireOwnerLease(String requestedOwner, Collection<Integer> keys) {
@@ -130,7 +130,7 @@ public final class VirtualInput {
     player = mc.player;
     level = mc.level;
     token = ++sequence;
-    state.begin(mc.getWindow().getWindow(), Agent.epoch, now, keys);
+    state.begin(mc.getWindow().handle(), Agent.epoch, now, keys);
     return token;
   }
 
@@ -138,7 +138,7 @@ public final class VirtualInput {
     var mc = Minecraft.getInstance();
     long now = System.nanoTime();
     return leaseToken != 0 && leaseToken == token && live(mc, now)
-        && state.beatIfActive(mc.getWindow().getWindow(), Agent.epoch, now);
+        && state.beatIfActive(mc.getWindow().handle(), Agent.epoch, now);
   }
 
   public static void releaseOwner(long leaseToken) {

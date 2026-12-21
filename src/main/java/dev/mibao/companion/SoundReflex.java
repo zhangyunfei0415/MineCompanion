@@ -101,7 +101,7 @@ public final class SoundReflex {
     damageAt = 0;
     if (!packet) attacker = "";
     if (!packet && !healthLoss) {
-      if (active || !SoundPolicy.isAttackCue(alertSound)) return;
+      if (active || !isAttackCue(alertSound)) return;
       var threats = mc.level.getEntitiesOfClass(
           net.minecraft.world.entity.monster.Monster.class,
           player.getBoundingBox().inflate(8),
@@ -109,11 +109,11 @@ public final class SoundReflex {
               && player.hasLineOfSight(mob));
       if (threats.isEmpty()) {
         if (Actions.job == null && Agent.task.isBlank() && !FollowControl.active()
-            && !BaritoneNavigation.externalActive() && !DutyScheduler.isArmed())
+            && !NavigationEngine.anyExternalActive() && !DutyScheduler.isArmed())
           Actions.look(alertPosition.add(0, 1, 0));
         return;
       }
-      var mob = threats.get(0);
+      var mob = threats.getFirst();
       origin = mob.position();
       attacker = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
     }
@@ -121,8 +121,8 @@ public final class SoundReflex {
       if (damageWindow) ticksLeft = 34;
       return;
     }
-    if (origin == null && now < alertUntil && SoundPolicy.isAttackCue(alertSound)) origin = alertPosition;
-    response = SoundPolicy.chooseResponse(Store.config.damageResponse, origin != null);
+    if (origin == null && now < alertUntil && isAttackCue(alertSound)) origin = alertPosition;
+    response = chooseResponse(Store.config.damageResponse, origin != null);
     if (!packet && !healthLoss && response.equals("COUNTER")) response = "RETREAT";
     String reason = "[THREAT_INTERRUPTED] "
         + (packet || healthLoss ? "已受击" : "确认附近攻击威胁")
@@ -146,6 +146,16 @@ public final class SoundReflex {
     Companion.notifyUser(reason);
   }
 
+  static String chooseResponse(String policy, boolean knownDirection) {
+    return switch (String.valueOf(policy)) {
+      case "REPORT", "SHIELD", "COUNTER" -> policy;
+      default -> knownDirection ? "RETREAT" : "REPORT";
+    };
+  }
+
+  static boolean isAttackCue(String id) {
+    return id.endsWith(".shoot") || id.endsWith(".swoop") || id.endsWith(".sonic_boom");
+  }
 
   private static boolean canReflexNow() {
     return Store.config.soundReflex && canAct();
@@ -156,6 +166,7 @@ public final class SoundReflex {
     return Agent.enabled
         && Navigator.motionAllowed()
         && !Cooperation.yielding()
+        && !dev.mibao.companion.neo.input.InputControl.isArmed()
         && mc.player != null
         && mc.level != null
         && !mc.player.isDeadOrDying()
@@ -218,7 +229,7 @@ public final class SoundReflex {
     if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
     FollowControl.suspend(reason);
     DutyScheduler.suspend(reason);
-    BaritoneNavigation.cancelActive(reason);
+    NavigationEngine.cancelActive(reason);
     Navigator.release();
     MiningExpedition.cancelActive();
     PlayerControls.release();
@@ -251,7 +262,7 @@ public final class SoundReflex {
           : System.nanoTime() < alertUntil ? alertPosition : null;
       if (source != null) Actions.look(source);
       if (mc.gameMode != null && p.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem
-          && !p.getCooldowns().isOnCooldown(p.getOffhandItem().getItem())) {
+          && !p.getCooldowns().isOnCooldown(p.getOffhandItem())) {
         if (!p.isUsingItem()) {
           mc.gameMode.useItem(p, net.minecraft.world.InteractionHand.OFF_HAND);
           raisedShield = p.isUsingItem();

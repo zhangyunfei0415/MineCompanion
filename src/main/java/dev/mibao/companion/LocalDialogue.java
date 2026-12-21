@@ -2,7 +2,7 @@ package dev.mibao.companion;
 
 import java.util.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
@@ -74,11 +74,13 @@ public final class LocalDialogue {
     Store.config.localDialogue = true;
     box.setFocused(true);
     try {
-      BaritoneNavigation.cancelActive("local dialogue took physical input");
+      BaritoneNavigation.stopIfInputBlocked();
+      NavigationEngine.cancelActive("local_dialogue");
       PlayerControls.release();
       VirtualInput.clear();
       AgentPointer.clear();
       AgentPointer.endProbe();
+      dev.mibao.companion.neo.input.InputControl.stop("local dialogue took physical input");
       LocalExecutor.textEntryStarted();
     } finally {
       mc.mouseHandler.releaseMouse();
@@ -156,7 +158,7 @@ public final class LocalDialogue {
       if (!text.isBlank()) submit(text);
       return true;
     }
-    VirtualInput.physicalText(() -> box.keyPressed(key, scan, mods));
+    VirtualInput.physicalText(() -> box.keyPressed(new net.minecraft.client.input.KeyEvent(key, scan, mods)));
     return true;
   }
 
@@ -165,7 +167,7 @@ public final class LocalDialogue {
     layout();
     VirtualInput.physicalText(
         () -> {
-          for (char c : Character.toChars(code)) box.charTyped(c, mods);
+          for (char c : Character.toChars(code)) box.charTyped(new net.minecraft.client.input.CharacterEvent(c));
         });
     return true;
   }
@@ -212,7 +214,7 @@ public final class LocalDialogue {
         Store.save();
         return true;
       }
-      box.mouseClicked(x, y, button);
+      box.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(button, 0)), false);
     }
     return true;
   }
@@ -227,7 +229,7 @@ public final class LocalDialogue {
     return true;
   }
 
-  public static void render(GuiGraphics g) {
+  public static void render(GuiGraphicsExtractor g) {
     if (mc().player == null
         || !Store.config.localDialogue
         || mc().options.hideGui
@@ -240,7 +242,7 @@ public final class LocalDialogue {
     boolean recent = System.currentTimeMillis() - lastMessage < 15_000;
     if (!editing && !recent) {
       if (WatchMode.active())
-        g.drawString(
+        g.text(
             mc().font,
             Companion.DIALOGUE.getTranslatedKeyMessage().getString() + " 本地交流",
             x + 7,
@@ -267,19 +269,19 @@ public final class LocalDialogue {
     int end = Math.max(0, wrapped.size() - offset), start = Math.max(0, end - (editing ? 3 : 2));
     int yy = y + 4;
     for (int i = start; i < end; i++) {
-      g.drawString(mc().font, wrapped.get(i), x + 7, yy, t.text(), false);
+      g.text(mc().font, wrapped.get(i), x + 7, yy, t.text(), false);
       yy += 10;
     }
     if (editing) {
-      box.render(g, 0, 0, 0);
+      box.extractRenderState(g, 0, 0, 0);
       String a = "推理强度:" + PlanningPolicy.title(Store.config.planningEffort),
           b = "执行风格:" + (ExecutionStyle.fluent(Store.config.executionStyle) ? "快速" : "严谨");
-      g.drawString(mc().font, a, x + 7, r.bottom() - 9, t.accent(), false);
-      g.drawString(
+      g.text(mc().font, a, x + 7, r.bottom() - 9, t.accent(), false);
+      g.text(
           mc().font, b, x + 7 + mc().font.width(a) + 12, r.bottom() - 9, t.accent(), false);
       int startX = x + 7 + mc().font.width(a) + 12 + mc().font.width(b) + 12;
       if (r.right() - startX > 70)
-        g.drawString(
+        g.text(
             mc().font,
             mc().font
                 .plainSubstrByWidth(
@@ -292,7 +294,7 @@ public final class LocalDialogue {
             t.textSecondary(),
             false);
     } else
-      g.drawString(
+      g.text(
           mc().font,
           Companion.DIALOGUE.getTranslatedKeyMessage().getString() + " 本地交流",
           x + 7,

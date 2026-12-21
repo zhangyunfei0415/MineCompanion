@@ -56,7 +56,7 @@ final class DeathRecovery {
         return;
       var record = new JsonObject();
       diedAt = System.currentTimeMillis();
-      record.addProperty("dimension", mc.level.dimension().location().toString());
+      record.addProperty("dimension", mc.level.dimension().identifier().toString());
       record.addProperty("x", mc.player.getX());
       record.addProperty("y", mc.player.getY());
       record.addProperty("z", mc.player.getZ());

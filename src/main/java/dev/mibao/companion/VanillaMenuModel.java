@@ -45,14 +45,18 @@ public final class VanillaMenuModel {
     }
     if (menu instanceof StonecutterMenu stonecutter) {
       JsonArray recipes = new JsonArray();
-      for (int index = 0; index < stonecutter.getRecipes().size(); index++) {
-        var recipe = stonecutter.getRecipes().get(index);
+      var ctx = net.minecraft.world.item.crafting.display.SlotDisplayContext.fromLevel(Minecraft.getInstance().level);
+      var visible = stonecutter.getVisibleRecipes().entries();
+      for (int index = 0; index < visible.size(); index++) {
+        var entry = visible.get(index);
         var row = new JsonObject();
         row.addProperty("index", index);
-        row.addProperty("recipe_id", recipe.getId().toString());
+        row.addProperty(
+            "recipe_id",
+            entry.recipe().recipe().map(h -> h.id().identifier().toString()).orElse(""));
         row.add(
             "result",
-            Actions.item(recipe.getResultItem(Minecraft.getInstance().level.registryAccess())));
+            Actions.item(entry.recipe().optionDisplay().resolveForFirstStack(ctx)));
         recipes.add(row);
       }
       result.add("recipes", recipes);
@@ -67,7 +71,7 @@ public final class VanillaMenuModel {
             loom.getSelectablePatterns()
                 .get(index)
                 .unwrapKey()
-                .map(k -> k.location().toString())
+                .map(k -> k.identifier().toString())
                 .orElse("unknown"));
         patterns.add(row);
       }
@@ -88,13 +92,12 @@ public final class VanillaMenuModel {
       result.addProperty("page", lectern.getPage());
       result.add("book", Actions.item(lectern.getBook()));
       var pages = new JsonArray();
-      var tag = lectern.getBook().getTag();
-      if (tag != null) {
-        var text = tag.getList("pages", net.minecraft.nbt.Tag.TAG_STRING);
+      var text = bookPages(lectern.getBook());
+      if (text != null) {
         int current = lectern.getPage();
         for (int i = Math.max(0, current - 1); i < Math.min(text.size(), current + 2); i++) {
           var page = new JsonObject();
-          String content = text.getString(i);
+          String content = text.get(i);
           page.addProperty("page", i);
           page.addProperty("text", Rules.clean(content, 4096));
           page.addProperty("truncated", content.length() > 4096);
@@ -133,8 +136,8 @@ public final class VanillaMenuModel {
         throw new IllegalArgumentException("[BEACON_EFFECT_UNAVAILABLE] 主效果与金字塔层级不符");
       if (secondary != null
           && (beacon.getLevels() < 4
-              || secondary != primary
-                  && secondary != net.minecraft.world.effect.MobEffects.REGENERATION))
+              || !secondary.equals(primary)
+                  && !secondary.equals(net.minecraft.world.effect.MobEffects.REGENERATION)))
         throw new IllegalArgumentException("[BEACON_EFFECT_UNAVAILABLE] 次效果需要4层且为生命恢复或同种主效果");
       mc.getConnection()
           .send(
@@ -145,8 +148,8 @@ public final class VanillaMenuModel {
       if (operation.equals("take")) {
         mc.gameMode.handleInventoryButtonClick(menu.containerId, LecternMenu.BUTTON_TAKE_BOOK);
       } else if (operation.equals("page")) {
-        var tag = lectern.getBook().getTag();
-        int pages = tag == null ? 0 : tag.getList("pages", net.minecraft.nbt.Tag.TAG_STRING).size();
+        var text = bookPages(lectern.getBook());
+        int pages = text == null ? 0 : text.size();
         if (index < 0 || index >= pages)
           throw new IllegalArgumentException("[INVALID_ARGUMENT] 讲台页码超出范围");
         mc.gameMode.handleInventoryButtonClick(
@@ -166,7 +169,7 @@ public final class VanillaMenuModel {
         throw new IllegalArgumentException("[ENCHANT_UNAVAILABLE] 检查无附魔可附魔物品、青金石、经验及当前同步档位");
       mc.gameMode.handleInventoryButtonClick(menu.containerId, index);
     } else if (menu instanceof StonecutterMenu stonecutter) {
-      if (index < 0 || index >= stonecutter.getNumRecipes())
+      if (index < 0 || index >= stonecutter.getNumberOfVisibleRecipes())
         throw new IllegalArgumentException("[INVALID_ARGUMENT] 切石配方索引超出范围");
       mc.gameMode.handleInventoryButtonClick(menu.containerId, index);
     } else if (menu instanceof LoomMenu loom) {
@@ -178,24 +181,39 @@ public final class VanillaMenuModel {
     return "选项已发送一次；请inspect_gui核对输入、产物和实际消耗";
   }
 
-  private static String effectId(net.minecraft.world.effect.MobEffect effect) {
+  private static java.util.List<String> bookPages(net.minecraft.world.item.ItemStack book) {
+    var written = book.get(net.minecraft.core.component.DataComponents.WRITTEN_BOOK_CONTENT);
+    if (written != null) {
+      return written.getPages(false).stream()
+          .map(net.minecraft.network.chat.Component::getString)
+          .toList();
+    }
+    var writable = book.get(net.minecraft.core.component.DataComponents.WRITABLE_BOOK_CONTENT);
+    if (writable != null) {
+      return writable.getPages(false).toList();
+    }
+    return null;
+  }
+
+  private static String effectId(net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect) {
     return effect == null
         ? ""
-        : net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getKey(effect).toString();
+        : effect.unwrapKey().map(k -> k.identifier().toString()).orElse("");
   }
 
-  private static net.minecraft.world.effect.MobEffect effect(String id) {
+  private static net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect(String id) {
     if (id.isBlank()) return null;
-    var key = net.minecraft.resources.ResourceLocation.tryParse(id);
-    if (key == null || !net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.containsKey(key))
-      throw new IllegalArgumentException("[INVALID_ARGUMENT] 未知效果ID");
-    return net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.get(key);
+    var key = net.minecraft.resources.Identifier.tryParse(id);
+    if (key == null) throw new IllegalArgumentException("[INVALID_ARGUMENT] 未知效果ID");
+    return net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT
+        .get(key)
+        .orElseThrow(() -> new IllegalArgumentException("[INVALID_ARGUMENT] 未知效果ID"));
   }
 
-  private static int beaconTier(net.minecraft.world.effect.MobEffect effect) {
+  private static int beaconTier(net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect) {
     var tiers = net.minecraft.world.level.block.entity.BeaconBlockEntity.BEACON_EFFECTS;
-    for (int tier = 0; tier < tiers.length; tier++)
-      for (var value : tiers[tier]) if (value == effect) return tier + 1;
+    for (int tier = 0; tier < tiers.size(); tier++)
+      for (var value : tiers.get(tier)) if (value.equals(effect)) return tier + 1;
     return -1;
   }
 

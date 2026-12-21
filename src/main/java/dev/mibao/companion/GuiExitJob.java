@@ -3,7 +3,7 @@ package dev.mibao.companion;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -63,7 +63,7 @@ final class GuiExitJob extends Actions.Job {
         if (!stowed) {
           stowBefore = MenuContext.revision();
           Actions.status = "GUI退出 · 自动收回鼠标物品";
-          Actions.click(stowTarget, 0, ClickType.PICKUP);
+          Actions.click(stowTarget, 0, ContainerInput.PICKUP);
           stowIssued = true;
           return;
         }

@@ -1,8 +1,12 @@
 package dev.mibao.companion;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.mibao.companion.neo.input.InputControl;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
@@ -15,17 +19,30 @@ public final class WatchMode {
   private record PressKey(long window, int key, int scan) {}
   record PressOrigin(boolean forwarded, Object screen) {}
 
+  record ReleasedPress(long window, int key, int scan, PressOrigin origin) {}
+
   static final class PressLedger {
     private final Map<PressKey, PressOrigin> presses = new HashMap<>();
+    private final Map<PressKey, Integer> missingTicks = new HashMap<>();
 
     void record(long window, int key, int scan, boolean forwarded, Object screen) {
-      presses.put(new PressKey(window, key, scan), new PressOrigin(forwarded, screen));
+      var pk = new PressKey(window, key, scan);
+      presses.put(pk, new PressOrigin(forwarded, screen));
+      missingTicks.remove(pk);
     }
 
     PressOrigin query(long window, int key, int scan, boolean release) {
       var identity = new PressKey(window, key, scan);
-      PressOrigin exact = release ? presses.remove(identity) : presses.get(identity);
-      if (exact != null) return exact;
+      if (release) {
+        PressOrigin exact = presses.remove(identity);
+        if (exact != null) {
+          missingTicks.remove(identity);
+          return exact;
+        }
+      } else {
+        PressOrigin exact = presses.get(identity);
+        if (exact != null) return exact;
+      }
       PressKey fallback = null;
       for (var candidate : presses.keySet()) {
         if (candidate.window() != window) continue;
@@ -39,7 +56,47 @@ public final class WatchMode {
         }
       }
       if (fallback == null) return null;
-      return release ? presses.remove(fallback) : presses.get(fallback);
+      if (release) {
+        missingTicks.remove(fallback);
+        return presses.remove(fallback);
+      }
+      return presses.get(fallback);
+    }
+
+    void clear() {
+      presses.clear();
+      missingTicks.clear();
+    }
+
+    List<ReleasedPress> reconcile(
+        BiPredicate<Long, Integer> isPhysicallyDown, int thresholdTicks) {
+      List<ReleasedPress> released = new ArrayList<>();
+      if (presses.isEmpty() || isPhysicallyDown == null) return released;
+      int limit = Math.max(1, thresholdTicks);
+      for (var it = presses.entrySet().iterator(); it.hasNext(); ) {
+        var entry = it.next();
+        PressKey pk = entry.getKey();
+        if (pk.key() == GLFW.GLFW_KEY_UNKNOWN) continue;
+        boolean down;
+        try {
+          down = isPhysicallyDown.test(pk.window(), pk.key());
+        } catch (RuntimeException e) {
+          continue;
+        }
+        if (down) {
+          missingTicks.remove(pk);
+          continue;
+        }
+        int misses = missingTicks.getOrDefault(pk, 0) + 1;
+        if (misses >= limit) {
+          it.remove();
+          missingTicks.remove(pk);
+          released.add(new ReleasedPress(pk.window(), pk.key(), pk.scan(), entry.getValue()));
+        } else {
+          missingTicks.put(pk, misses);
+        }
+      }
+      return released;
     }
   }
 
@@ -72,7 +129,7 @@ public final class WatchMode {
     }
     return KEYS.presses.entrySet().stream().anyMatch(e -> e.getValue().forwarded()
         && e.getValue().screen() == null
-        && key.equals(InputConstants.getKey(e.getKey().key(), e.getKey().scan())));
+        && key.equals(InputConstants.getKey(new net.minecraft.client.input.KeyEvent(e.getKey().key(), e.getKey().scan(), 0))));
   }
 
   private static void releaseMapping(Minecraft mc, InputConstants.Key input) {
@@ -88,7 +145,7 @@ public final class WatchMode {
     if (mc != null) {
       KEYS.presses.forEach((key, origin) -> {
         if (origin.forwarded() && origin.screen() == null) {
-          releaseMapping(mc, InputConstants.getKey(key.key(), key.scan()));
+          releaseMapping(mc, InputConstants.getKey(new net.minecraft.client.input.KeyEvent(key.key(), key.scan(), 0)));
         }
       });
       MOUSE.presses.forEach((key, origin) -> {
@@ -97,14 +154,29 @@ public final class WatchMode {
         }
       });
     }
-    KEYS.presses.clear();
-    MOUSE.presses.clear();
+    KEYS.clear();
+    MOUSE.clear();
     screenReleaseAllowed = false;
     Cooperation.clearHeldKeys();
   }
 
+  public static void reconcilePhysicalKeys() {
+    if (KEYS.presses.isEmpty()) return;
+    var mc = Minecraft.getInstance();
+    if (mc == null || mc.getWindow() == null) return;
+    long win = mc.getWindow().handle();
+    List<ReleasedPress> released =
+        KEYS.reconcile((w, key) -> w == win && InputConstants.isKeyDown(mc.getWindow(), key), 2);
+    for (var rel : released) {
+      if (rel.origin().forwarded() && rel.origin().screen() == null) {
+        Cooperation.key(rel.key(), GLFW.GLFW_RELEASE);
+        releaseMapping(mc, InputConstants.getKey(new net.minecraft.client.input.KeyEvent(rel.key(), rel.scan(), 0)));
+      }
+    }
+  }
+
   private static boolean clientWindow(Minecraft mc, long window) {
-    return mc != null && mc.getWindow() != null && window == mc.getWindow().getWindow();
+    return mc != null && mc.getWindow() != null && window == mc.getWindow().handle();
   }
 
   // Called before vanilla/MCP keyboard dispatch. A release never re-runs today's hotkey policy.
@@ -117,7 +189,7 @@ public final class WatchMode {
       if (origin == null) return key == GLFW.GLFW_KEY_F3;
       if (origin.forwarded() && origin.screen() == null) {
         Cooperation.key(key, action);
-        if (mc.screen != null) releaseMapping(mc, InputConstants.getKey(key, scan));
+        if (mc.screen != null) releaseMapping(mc, InputConstants.getKey(new net.minecraft.client.input.KeyEvent(key, scan, 0)));
       }
       return !origin.forwarded();
     }
@@ -131,7 +203,8 @@ public final class WatchMode {
     }
     if (action != GLFW.GLFW_PRESS) return false;
     var screen = mc.screen;
-    boolean consumed = key(window, key, scan, action, mods);
+    boolean consumed = key(window, key, scan, action, mods)
+        || (screen == null && !LocalDialogue.editing && InputControl.keyboard(window, key, scan, action));
     KEYS.record(window, key, scan, !consumed, screen);
     if (!consumed && screen == null) Cooperation.key(key, action);
     return consumed;
@@ -151,12 +224,16 @@ public final class WatchMode {
       }
       return false; // Always let vanilla drain its physical latches.
     }
+    if (action == GLFW.GLFW_PRESS && InputControl.physicalMouseButton(window, action)) {
+      MOUSE.record(window, button, 0, false, mc.screen);
+      return true;
+    }
     return false;
   }
 
   static void recordMousePress(int button, boolean forwarded) {
     var mc = Minecraft.getInstance();
-    MOUSE.record(mc.getWindow().getWindow(), button, 0, forwarded, mc.screen);
+    MOUSE.record(mc.getWindow().handle(), button, 0, forwarded, mc.screen);
   }
 
   static boolean allowScreenMouseRelease() {
@@ -219,7 +296,7 @@ public final class WatchMode {
     var mc = Minecraft.getInstance();
     if (!clientWindow(mc, window) || mc.player == null) return false;
     // The only global hotkey over a real screen is emergency stop, not printable rebindings.
-    if ((Agent.enabled || LocalDialogue.editing) && Companion.STOP.matches(key, scan)
+    if ((Agent.enabled || LocalDialogue.editing) && Companion.STOP.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))
         && (mc.screen == null && !LocalDialogue.editing || key >= GLFW.GLFW_KEY_F1 && key <= GLFW.GLFW_KEY_F25)) {
       if (action == GLFW.GLFW_PRESS) Agent.stop("[PHYSICAL_STOP]");
       return true;
@@ -229,26 +306,26 @@ public final class WatchMode {
       if (action != GLFW.GLFW_RELEASE) LocalDialogue.key(key, scan, mods);
       return true;
     }
-    if (Companion.QUICK_START.matches(key, scan)) {
+    if (Companion.QUICK_START.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       // Only a bare press in the world starts watching. Screens (chat, signs, key bindings, pause
       // menu), F3 debug combos (F3+F4 game-mode switcher) and the local dialogue keep the key.
       boolean debugCombo =
-          com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, GLFW.GLFW_KEY_F3);
+          com.mojang.blaze3d.platform.InputConstants.isKeyDown(mc.getWindow(), GLFW.GLFW_KEY_F3);
       if (mc.screen == null && !LocalDialogue.editing && !debugCombo) {
         if (action == GLFW.GLFW_PRESS) startWatching();
         return true;
       }
       if (!LocalDialogue.editing) return false;
     }
-    if (Companion.DIALOGUE.matches(key, scan) && !(Panel.managing(mc.screen))) {
+    if (Companion.DIALOGUE.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0)) && !(Panel.managing(mc.screen))) {
       if (action == GLFW.GLFW_PRESS) LocalDialogue.toggle();
       return true;
     }
-    if ((Agent.enabled || LocalDialogue.editing) && Companion.WATCH.matches(key, scan)) {
+    if ((Agent.enabled || LocalDialogue.editing) && Companion.WATCH.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       if (action == GLFW.GLFW_PRESS) toggle();
       return true;
     }
-    if (LocalDialogue.editing && Companion.PANEL.matches(key, scan)) {
+    if (LocalDialogue.editing && Companion.PANEL.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       if (action == GLFW.GLFW_PRESS) {
         LocalDialogue.close();
         mc.setScreen(new WorkbenchScreen());
@@ -259,7 +336,7 @@ public final class WatchMode {
       if (action != GLFW.GLFW_RELEASE) LocalDialogue.key(key, scan, mods);
       return true;
     }
-    if (Companion.COOP.matches(key, scan)) {
+    if (Companion.COOP.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       if (action == GLFW.GLFW_PRESS) {
         if (!Agent.enabled) Agent.start();
         Cooperation.set(!Cooperation.active());
@@ -267,11 +344,11 @@ public final class WatchMode {
       return true;
     }
     if (!active() || Panel.managing(mc.screen)) return false;
-    if (Companion.PANEL.matches(key, scan)) {
+    if (Companion.PANEL.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       if (action == GLFW.GLFW_PRESS) mc.setScreen(new WorkbenchScreen());
       return true;
     }
-    if (Companion.HUD.matches(key, scan)) {
+    if (Companion.HUD.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       if (action == GLFW.GLFW_PRESS) {
         Store.config.hud = !Store.config.hud;
         Store.save();
@@ -297,7 +374,7 @@ public final class WatchMode {
     if (GameInputJob.injecting) return false;
     charHookSeen = true;
     var mc = Minecraft.getInstance();
-    if (mc == null || mc.player == null || mc.getWindow() == null || window != mc.getWindow().getWindow()) return false;
+    if (mc == null || mc.player == null || mc.getWindow() == null || window != mc.getWindow().handle()) return false;
     if (mc.screen != null) return false;
     if (LocalDialogue.editing) return LocalDialogue.character(code, mods);
     return active();

@@ -2,7 +2,7 @@ package dev.mibao.companion;
 
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** Window-local render/poll bridge. It never moves or presses the real OS mouse. */
 public final class AgentPointer {
@@ -13,6 +13,7 @@ public final class AgentPointer {
 
   public static boolean active() {
     var mc = Minecraft.getInstance();
+    if (mc == null || mc.getWindow() == null) return false;
     return Agent.enabled
         && !Agent.paused
         && Store.config.fullGameControl
@@ -39,7 +40,7 @@ public final class AgentPointer {
         System.nanoTime());
     var px = new double[1];
     var py = new double[1];
-    org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().getWindow(), px, py);
+    org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().handle(), px, py);
     physicalX = px[0];
     physicalY = py[0];
   }
@@ -62,6 +63,7 @@ public final class AgentPointer {
 
   public static boolean probeActive() {
     var mc = Minecraft.getInstance();
+    if (mc == null || mc.getWindow() == null) return false;
     return Agent.enabled
         && !Agent.paused
         && !Cooperation.yielding()
@@ -82,7 +84,7 @@ public final class AgentPointer {
     }
     var px = new double[1];
     var py = new double[1];
-    org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().getWindow(), px, py);
+    org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().handle(), px, py);
     probe.begin(
         mc.screen,
         Agent.epoch,
@@ -113,7 +115,7 @@ public final class AgentPointer {
     if (probeActive() || active()) {
       var px = new double[1];
       var py = new double[1];
-      org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().getWindow(), px, py);
+      org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().handle(), px, py);
       if (probeActive()) {
         probe.checkPhysicalMoved(px[0], py[0]);
       }
@@ -180,17 +182,17 @@ public final class AgentPointer {
     return o;
   }
 
-  public static void render(GuiGraphics g) {
+  public static void render(GuiGraphicsExtractor g) {
     boolean full = active();
     boolean probing = !full && probeActive();
     if ((!full && !probing) || !Store.config.agentPointerVisible) return;
     int x = (int) (full ? state.x() : probe.x()), y = (int) (full ? state.y() : probe.y());
-    g.pose().pushPose();
-    g.pose().translate(0, 0, 1000);
+    g.pose().pushMatrix();
+    g.pose().translate(0, 0);
     int color = full ? 0xff68e9e2 : 0xff38f2e6;
     g.fill(x - 5, y - 1, x + 6, y + 1, color);
     g.fill(x - 1, y - 5, x + 1, y + 6, color);
-    g.drawString(Minecraft.getInstance().font, full ? "AI" : "?", x + 7, y + 4, color, false);
-    g.pose().popPose();
+    g.text(Minecraft.getInstance().font, full ? "AI" : "?", x + 7, y + 4, color, false);
+    g.pose().popMatrix();
   }
 }

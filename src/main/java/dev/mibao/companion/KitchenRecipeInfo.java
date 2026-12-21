@@ -75,7 +75,7 @@ public final class KitchenRecipeInfo {
     }
     if (v instanceof Ingredient i) {
       var a = new JsonArray();
-      for (var s : i.getItems()) a.add(value(s));
+      for (var s : ClientRecipes.ingredientStacks(i)) a.add(value(s));
       return a;
     }
     if (v instanceof List<?> list) {

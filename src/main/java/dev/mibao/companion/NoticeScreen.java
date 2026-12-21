@@ -1,13 +1,13 @@
 package dev.mibao.companion;
 
 import java.util.List;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
 /** Scrollable full notice, themed with G4Neon surfaces and DeskButton controls. */
-public final class NoticeScreen extends Screen {
+public final class NoticeScreen extends Screen implements Panel.ManagedScreen {
   private final Screen parent;
   private final String text;
   private List<FormattedCharSequence> lines = List.of();
@@ -29,27 +29,30 @@ public final class NoticeScreen extends Screen {
   }
 
   @Override
-  public boolean mouseScrolled(double x, double y, double delta) {
+  public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
     scroll =
         Math.max(
             0,
-            Math.min(Math.max(0, lines.size() - (height - 96) / 12), scroll - (int) (delta * 3)));
+            Math.min(Math.max(0, lines.size() - (height - 96) / 12), scroll - (int) (scrollY * 3)));
     return true;
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float partial) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partial) {
     UiTheme t = UiTheme.current();
     g.fill(0, 0, width, height, t.backdrop());
     UiDraw.fillRounded(g, 12, 10, width - 24, height - 20, t.windowBg(), t.border());
     UiDraw.fillAuroraBar(g, 13, 11, width - 26, 2, t);
-    g.drawString(font, "伙伴详情与全文查看 · 滚轮翻阅", 22, 20, t.accent(), false);
+    g.text(font, "伙伴详情与全文查看 · 滚轮翻阅", 22, 20, t.accent(), false);
 
     int cardY = 38, cardH = Math.max(40, height - 76);
     UiDraw.fillCard(g, 18, cardY, width - 36, cardH, t);
     g.enableScissor(22, cardY + 6, width - 28, cardY + cardH - 6);
     for (int i = scroll; i < lines.size() && cardY + 8 + (i - scroll) * 12 < cardY + cardH - 6; i++)
-      g.drawString(font, lines.get(i), 26, cardY + 8 + (i - scroll) * 12, t.text(), false);
+      g.text(font, lines.get(i), 26, cardY + 8 + (i - scroll) * 12, t.text(), false);
     g.disableScissor();
 
     int maxLines = Math.max(1, (cardH - 14) / 12);
@@ -57,7 +60,7 @@ public final class NoticeScreen extends Screen {
     if (maxScroll > 0)
       UiDraw.drawScrollbar(g, width - 25, cardY + 6, cardH - 12, scroll, maxScroll, maxLines, false, t);
 
-    super.render(g, mx, my, partial);
+    super.extractRenderState(g, mx, my, partial);
   }
 
   @Override

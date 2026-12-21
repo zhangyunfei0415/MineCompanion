@@ -2,7 +2,7 @@ package dev.mibao.companion;
 
 import java.util.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
 /** Native foreground reading pane. Input is opt-in through the existing Home local-input mode. */
@@ -64,7 +64,7 @@ public final class ProcessHud {
   }
 
   public static void render(
-      GuiGraphics g, int px, int py, int width, int bottom, StatusFeed.View status,
+      GuiGraphicsExtractor g, int px, int py, int width, int bottom, StatusFeed.View status,
       int originX, int originY, float scale) {
     var mc = Minecraft.getInstance();
     if (!scope.equals(Store.scope())) {
@@ -83,14 +83,14 @@ public final class ProcessHud {
     int bg = t.hudBg(Store.config.hudOpacity);
     UiDraw.fillRounded(g, x, y, w, h, bg, t.border());
     UiDraw.fillHGradient(g, x + 1, y, w - 2, 2, accent, t.accentAlt());
-    g.drawString(
+    g.text(
         mc.font,
         mc.font.plainSubstrByWidth(status.name + " · 工作过程", w - 18),
         x + 9,
         y + 8,
         accent,
         false);
-    g.drawString(
+    g.text(
         mc.font,
         mc.font.plainSubstrByWidth("详细 / 切为简洁 · " + Hud.controlLine(), w - 18),
         x + 9,
@@ -100,15 +100,15 @@ public final class ProcessHud {
     boolean alert = Store.config.hudAlerts && (SoundReflex.active() || SoundReflex.alerting());
     String detail = alert ? "警报 · " + (SoundReflex.active() ? SoundReflex.observe().get("detail").getAsString()
         : SoundReflex.observe().get("sound").getAsString()) : status.detail;
-    g.drawString(
+    g.text(
         mc.font, mc.font.plainSubstrByWidth(detail, w - 18), x + 9, y + 35, alert ? t.danger() : fg, false);
     if (h < 112) {
       hits.clear();
       maxOffset = 0;
-      g.drawString(mc.font, "Home → Tab 查看完整过程", x + 9, y + h - 13, muted, false);
+      g.text(mc.font, "Home → Tab 查看完整过程", x + 9, y + h - 13, muted, false);
       return;
     }
-    g.drawString(
+    g.text(
         mc.font,
         mc.font.plainSubstrByWidth(
             status.task.isBlank() ? "任务目标见下方记录" : "目标 · " + status.task, w - 18),
@@ -122,14 +122,14 @@ public final class ProcessHud {
     hits.clear();
     int cy = y + 69 - offset;
     g.enableScissor(x + 5, y + 66, x + w - 5, y + h - 24);
-    if (list.isEmpty()) g.drawString(mc.font, "等待任务 · Home 本地下令", x + 9, cy, muted, false);
+    if (list.isEmpty()) g.text(mc.font, "等待任务 · Home 本地下令", x + 9, cy, muted, false);
     for (var e : list) {
       int start = cy;
       int color =
           e.kind.equals("stream_error")
               ? t.danger()
               : e.kind.equals("result") ? t.success() : fg;
-      g.drawString(
+      g.text(
           mc.font,
           TaskTimeline.label(e.kind) + (e.kind.equals("stream") ? " · 实时" : ""),
           x + 9,
@@ -142,16 +142,16 @@ public final class ProcessHud {
       int from =
           e.kind.equals("stream") && !expanded.contains(e.id) ? Math.max(0, lines.size() - n) : 0;
       for (int i = 0; i < n; i++) {
-        g.drawString(mc.font, lines.get(from + i), x + 9, cy, color, false);
+        g.text(mc.font, lines.get(from + i), x + 9, cy, color, false);
         cy += 11;
       }
       if (lines.size() > n) {
-        g.drawString(mc.font, "… 点击展开", x + 9, cy, muted, false);
+        g.text(mc.font, "… 点击展开", x + 9, cy, muted, false);
         cy += 11;
       }
       if (expanded.contains(e.id) && !e.detail.isBlank())
         for (var line : wrap(e.detail, w - 24)) {
-          g.drawString(mc.font, line, x + 9, cy, muted, false);
+          g.text(mc.font, line, x + 9, cy, muted, false);
           cy += 11;
         }
       hits.add(new Hit(e.id, start + offset, cy + offset));
@@ -172,7 +172,7 @@ public final class ProcessHud {
     if (changed) {
       UiDraw.fillRounded(
           g, x + 5, y + h - 19, w - 10, 15, UiTheme.withAlpha(accent, 48), UiTheme.withAlpha(accent, 120));
-      g.drawString(
+      g.text(
           mc.font,
           mc.font.plainSubstrByWidth("▼ " + footer, w - 18),
           x + 9,
@@ -180,7 +180,7 @@ public final class ProcessHud {
           accent,
           false);
     } else
-      g.drawString(
+      g.text(
           mc.font, mc.font.plainSubstrByWidth(footer, w - 18), x + 9, y + h - 15, muted, false);
   }
 

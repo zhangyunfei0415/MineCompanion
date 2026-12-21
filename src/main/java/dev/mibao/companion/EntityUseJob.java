@@ -57,7 +57,7 @@ public final class EntityUseJob extends Actions.Job {
                 && net.minecraft.world.item.ItemStack.matches(
                     current, PlayerEvidence.inventorySlot(heldSlot))
                 && (current.isEmpty()
-                    || net.minecraft.world.item.ItemStack.isSameItemSameTags(current, heldBefore))
+                    || NeoItemCompat.isSameItemSameTags(current, heldBefore))
                 && current.getCount() < heldBefore.getCount();
         boolean transformed =
             PlayerEvidence.slotConfirmed(heldSlot)
@@ -65,7 +65,7 @@ public final class EntityUseJob extends Actions.Job {
                     current, PlayerEvidence.inventorySlot(heldSlot))
                 && !heldBefore.isEmpty()
                 && !current.isEmpty()
-                && !net.minecraft.world.item.ItemStack.isSameItemSameTags(current, heldBefore);
+                && !NeoItemCompat.isSameItemSameTags(current, heldBefore);
         finish(
             (evidence.confirmed() || consumed || transformed || targetChanged
                     ? "成功："
@@ -91,7 +91,7 @@ public final class EntityUseJob extends Actions.Job {
     }
     var eye = mc.player.getEyePosition();
     double distance = MeleeOps.distance(eye, e.getBoundingBox());
-    double reach = mc.player.getEntityReach();
+    double reach = NeoItemCompat.entityReach();
     if (distance > reach) {
       finish("失败：[ENTITY_OUT_OF_REACH] eye_to_aabb=" + distance + " reach=" + reach + "；请先接近");
       return;
@@ -130,17 +130,16 @@ public final class EntityUseJob extends Actions.Job {
     heldBefore = mc.player.getItemInHand(hand).copy();
     targetUuid = e.getUUID();
     targetBefore = clientState(e);
-    heldSlot = hand == InteractionHand.MAIN_HAND ? mc.player.getInventory().selected : 40;
+    heldSlot = hand == InteractionHand.MAIN_HAND ? mc.player.getInventory().getSelectedSlot() : 40;
     var result =
-        mc.gameMode.interactAt(
+        mc.gameMode.interact(
             mc.player, e, new net.minecraft.world.phys.EntityHitResult(e, point), hand);
-    if (!result.consumesAction()) mc.gameMode.interact(mc.player, e, hand);
     mc.player.swing(hand);
     issued = true;
   }
 
   private static String clientState(net.minecraft.world.entity.Entity entity) {
-    if (entity instanceof net.minecraft.world.entity.animal.Sheep sheep)
+    if (entity instanceof net.minecraft.world.entity.animal.sheep.Sheep sheep)
       return "sheared=" + sheep.isSheared() + ",color=" + sheep.getColor().getName();
     if (entity instanceof net.minecraft.world.entity.TamableAnimal pet)
       return "tamed="
@@ -148,8 +147,8 @@ public final class EntityUseJob extends Actions.Job {
           + ",sitting="
           + pet.isInSittingPose()
           + ",owner="
-          + pet.getOwnerUUID();
-    if (entity instanceof net.minecraft.world.entity.animal.horse.AbstractHorse horse)
+          + (pet.getOwnerReference() != null ? pet.getOwnerReference().getUUID() : null);
+    if (entity instanceof net.minecraft.world.entity.animal.equine.AbstractHorse horse)
       return "tamed=" + horse.isTamed() + ",saddled=" + horse.isSaddled();
     return "no_special_client_state";
   }

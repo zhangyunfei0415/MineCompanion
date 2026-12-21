@@ -221,7 +221,7 @@ public final class GuiGestureJob extends Actions.Job {
       }
       // Dispatch the entire verified ClickGroup atomically before awaiting server confirmation.
       for (var step : group.clicks()) {
-        Actions.click(step.slot(), step.button(), ClickType.valueOf(step.type()));
+        Actions.click(step.slot(), step.button(), ContainerInput.valueOf(step.type()));
         clicksSent++;
       }
       clickIdx = group.clicks().size();

@@ -2,9 +2,6 @@ package dev.mibao.companion;
 
 import io.netty.channel.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
-import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.*;
 
@@ -28,6 +25,7 @@ public final class ClientEvidence {
     InventoryMemory.reset();
     MachineObservation.reset();
     GuiContext.invalidate();
+    dev.mibao.companion.neo.receipt.ChestEvidence.invalidate();
   }
 
   public static boolean attached() {
@@ -47,44 +45,10 @@ public final class ClientEvidence {
             NAME,
             new ReceiptTap(
                 msg -> {
-                  // Copy packet stacks before vanilla can reuse them. No world or menu reads on
-                  // Netty.
+                  // Vanilla container packets are emitted solely by ContainerPacketsMixin after vanilla
+                  // applies them on the client thread. Copy entity/world evidence off Netty safely.
                   Runnable receipt = null;
-                  if (msg instanceof ClientboundContainerSetContentPacket p) {
-                    var stacks = p.getItems().stream().map(s -> s.copy()).toList();
-                    var cursor = p.getCarriedItem().copy();
-                    receipt =
-                        () -> {
-                          var player = mc.player;
-                          var menu = p.getContainerId() == 0 ? player.inventoryMenu : player.containerMenu;
-                          if (menu.containerId != p.getContainerId()
-                              || menu.getStateId() != p.getStateId()
-                              || menu.slots.size() != stacks.size()
-                              || !ItemStack.matches(menu.getCarried(), cursor)) return;
-                          for (int i = 0; i < stacks.size(); i++)
-                            if (!ItemStack.matches(menu.getSlot(i).getItem(), stacks.get(i))) return;
-                          MenuContext.content(p.getContainerId(), p.getStateId(), stacks, cursor);
-                          PlayerEvidence.content(p.getContainerId(), stacks);
-                          if (p.getContainerId()
-                              == Minecraft.getInstance().player.containerMenu.containerId)
-                            PlayerEvidence.cursor(cursor);
-                          InventoryEvidence.content(p.getContainerId(), stacks, cursor);
-                        };
-                  } else if (msg instanceof ClientboundContainerSetSlotPacket p) {
-                    var stack = p.getItem().copy();
-                    receipt =
-                        () -> {
-                          if (!slotApplied(mc, p.getContainerId(), p.getSlot(), p.getStateId(), stack)) return;
-                          MenuContext.slot(p.getContainerId(), p.getStateId(), p.getSlot(), stack);
-                          PlayerEvidence.slot(p.getContainerId(), p.getSlot(), stack);
-                          InventoryEvidence.slot(p.getContainerId(), p.getSlot(), stack);
-                        };
-                  } else if (msg instanceof ClientboundContainerSetDataPacket p) {
-                    int cid = p.getContainerId(), id = p.getId(), val = p.getValue();
-                    receipt = () -> {
-                      if (mc.player.containerMenu.containerId == cid) MenuContext.data(cid, id, val);
-                    };
-                  } else if (msg instanceof ClientboundAddEntityPacket p) {
+                  if (msg instanceof ClientboundAddEntityPacket p) {
                     receipt =
                         () -> {
                           EntitySpawnEvidence.record(p);
@@ -155,21 +119,4 @@ public final class ClientEvidence {
       }
     }
   }
-
-  private static boolean slotApplied(Minecraft mc, int id, int slot, int state, ItemStack received) {
-    var player = mc.player;
-    var creative = mc.screen instanceof CreativeModeInventoryScreen screen ? screen : null;
-    if (id == -1)
-      return slot == -1 && creative == null && ItemStack.matches(player.containerMenu.getCarried(), received);
-    if (slot < 0) return false;
-    if (id == -2)
-      return slot < player.getInventory().getContainerSize()
-          && ItemStack.matches(player.getInventory().getItem(slot), received);
-    if (!MenuSyncEvidence.acceptsMenuSlot(id, player.containerMenu.containerId, InventoryMenu.isHotbarSlot(slot),
-        creative != null && !creative.isInventoryOpen())) return false;
-    var menu = id == 0 ? player.inventoryMenu : player.containerMenu;
-    return slot < menu.slots.size() && menu.getStateId() == state
-        && ItemStack.matches(menu.getSlot(slot).getItem(), received);
-  }
-
 }

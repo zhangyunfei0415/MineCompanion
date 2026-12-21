@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.CartographyTableMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.GrindstoneMenu;
 import net.minecraft.world.inventory.LoomMenu;
 import net.minecraft.world.inventory.MerchantMenu;
@@ -68,7 +68,7 @@ final class WorkstationOutputJob extends Actions.Job {
         var candidate = menu.getSlot(i);
         var existing = candidate.getItem();
         if (candidate.container == mc.player.getInventory() && candidate.mayPlace(expected)
-            && (existing.isEmpty() || ItemStack.isSameItemSameTags(existing, expected))
+            && (existing.isEmpty() || NeoItemCompat.isSameItemSameTags(existing, expected))
             && candidate.getMaxStackSize(expected) - existing.getCount() >= expected.getCount()) {
           destination = i;
           break;
@@ -93,7 +93,7 @@ final class WorkstationOutputJob extends Actions.Job {
       var slot = menu.getSlot(destination);
       var existing = slot.getItem();
       if (!slot.mayPlace(expected)
-          || !(existing.isEmpty() || ItemStack.isSameItemSameTags(existing, expected))
+          || !(existing.isEmpty() || NeoItemCompat.isSameItemSameTags(existing, expected))
           || slot.getMaxStackSize(expected) - existing.getCount() < expected.getCount()) {
         result("NO_CAPACITY", "预留槽已变化，请先收好鼠标物品", 0);
         return;
@@ -111,7 +111,7 @@ final class WorkstationOutputJob extends Actions.Job {
     revision = MenuContext.revision();
     wait = 0;
     phase++;
-    Actions.click(slot, 0, ClickType.PICKUP);
+    Actions.click(slot, 0, ContainerInput.PICKUP);
     MenuRefresh.request();
   }
 

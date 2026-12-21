@@ -1,9 +1,9 @@
 package dev.mibao.companion;
 
-import java.util.function.BiFunction;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
@@ -48,9 +48,9 @@ public final class DeskEditBox extends EditBox {
   }
 
   @Override
-  public void setFormatter(BiFunction<String, Integer, FormattedCharSequence> formatter) {
+  public void addFormatter(EditBox.TextFormatter formatter) {
     this.masked = true;
-    super.setFormatter(formatter);
+    super.addFormatter(formatter);
   }
 
   private boolean inClip(double my) {
@@ -63,18 +63,13 @@ public final class DeskEditBox extends EditBox {
   }
 
   @Override
-  protected boolean clicked(double mx, double my) {
-    return inClip(my) && super.clicked(mx, my);
-  }
-
-  @Override
-  public void onClick(double mx, double my) {
+  public void onClick(MouseButtonEvent event, boolean doubleClick) {
     int ox = getX(), ow = getWidth();
     int padX = ow > 20 ? 6 : 2;
     setX(ox + padX);
     setWidth(Math.max(8, ow - padX * 2));
     try {
-      super.onClick(mx, my);
+      super.onClick(event, doubleClick);
     } finally {
       setX(ox);
       setWidth(ow);
@@ -82,7 +77,7 @@ public final class DeskEditBox extends EditBox {
   }
 
   @Override
-  public void renderWidget(GuiGraphics g, int mx, int my, float delta) {
+  public void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
     if (!visible) return;
     UiTheme t = UiTheme.current();
     setTextColor(t.text());
@@ -109,7 +104,7 @@ public final class DeskEditBox extends EditBox {
 
     if (fullDisplay.isEmpty() && !placeholder.isEmpty()) {
       String hint = boxFont.plainSubstrByWidth(placeholder, innerW);
-      g.drawString(boxFont, hint, ox + padX, oy + padY, t.textMuted(), false);
+      g.text(boxFont, hint, ox + padX, oy + padY, t.textMuted(), false);
     }
 
     int len = fullDisplay.length();
@@ -157,7 +152,7 @@ public final class DeskEditBox extends EditBox {
 
     if (!visibleText.isEmpty()) {
       int textColor = this.active ? t.text() : t.textMuted();
-      g.drawString(boxFont, visibleText, textX, textY, textColor, false);
+      g.text(boxFont, visibleText, textX, textY, textColor, false);
     }
 
     if (isFocused() && this.active && ((System.currentTimeMillis() / 500L) & 1L) == 0L) {

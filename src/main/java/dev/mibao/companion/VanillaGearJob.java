@@ -12,7 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AnvilMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.EnchantmentMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -26,7 +26,7 @@ import net.minecraft.world.level.GameType;
 final class VanillaGearJob extends Actions.Job {
   private enum Operation { ENCHANT, RENAME, REPAIR }
   private enum Phase { LOAD, OFFER, ENCHANT_RESULT, TAKE, VERIFY }
-  private record Click(int slot, int button, ClickType type) {}
+  private record Click(int slot, int button, ContainerInput type) {}
 
   private final Operation operation;
   private final String item, material, name;
@@ -185,7 +185,8 @@ final class VanillaGearJob extends Actions.Job {
       if (!matchesItem(slot.getItem(), item)) continue;
       matchingSlots.add(slot.getContainerSlot());
       if (inventorySlot >= 0 && slot.getContainerSlot() != inventorySlot) continue;
-      if (source >= 0 && !ItemStack.isSameItemSameTags(menu.getSlot(source).getItem(), slot.getItem())) {
+      if (source >= 0
+          && !NeoItemCompat.isSameItemSameTags(menu.getSlot(source).getItem(), slot.getItem())) {
         result("AMBIGUOUS_ITEM", "背包有多个变体，请指定准确指纹或inventory_slot");
         return;
       }
@@ -207,7 +208,7 @@ final class VanillaGearJob extends Actions.Job {
       result("ITEM_NOT_ELIGIBLE", "目标须为可附魔物品或已损坏的可修理物品");
       return;
     }
-    if (operation == Operation.RENAME && original.hasCustomHoverName()
+    if (operation == Operation.RENAME && NeoItemCompat.hasCustomHoverName(original)
         && original.getHoverName().getString().equals(name)) {
       result("ALREADY_NAMED", "物品已经是指定名称");
       return;
@@ -223,9 +224,9 @@ final class VanillaGearJob extends Actions.Job {
         if (source == i) continue;
         var stack = menu.getSlot(i).getItem();
         boolean matches = operation == Operation.ENCHANT
-            ? stack.is(Items.LAPIS_LAZULI) && !stack.hasTag()
+            ? stack.is(Items.LAPIS_LAZULI) && !NeoItemCompat.hasTag(stack)
             : matchesItem(stack, material)
-                && (!stack.hasTag() || material.contains("#sha256:"));
+                && (!NeoItemCompat.hasTag(stack) || material.contains("#sha256:"));
         if (!matches) continue;
         int amount = Math.min(stack.getCount(), remaining);
         if (operation == Operation.REPAIR) repairMaterial = stack.copyWithCount(1);
@@ -267,7 +268,7 @@ final class VanillaGearJob extends Actions.Job {
     var output = menu.getSlot(0).getItem();
     boolean sameBase = output.is(original.getItem())
         || original.is(Items.BOOK) && output.is(Items.ENCHANTED_BOOK);
-    if (!sameBase || EnchantmentHelper.getEnchantments(output).isEmpty()
+    if (!sameBase || NeoItemCompat.enchantments(output).isEmpty()
         || originalMaterialCount - menu.getSlot(1).getItem().getCount() != tier) {
       waitOffer("ENCHANT_UNCONFIRMED", "未核实实际附魔和青金石消耗");
       return;
@@ -302,7 +303,8 @@ final class VanillaGearJob extends Actions.Job {
     cost = ((AnvilMenu) menu).getCost();
     boolean wanted = output.getCount() == 1 && output.is(original.getItem())
         && (operation == Operation.RENAME
-            ? output.hasCustomHoverName() && name.equals(output.getHoverName().getString())
+            ? NeoItemCompat.hasCustomHoverName(output)
+                && name.equals(output.getHoverName().getString())
             : output.getDamageValue() < original.getDamageValue());
     if (cost < 1 || !wanted) {
       waitOffer("ANVIL_OUTPUT_UNAVAILABLE", "未观察到符合目标的铁砧产物");
@@ -334,7 +336,7 @@ final class VanillaGearJob extends Actions.Job {
       experienceBefore = ClientEvidence.experienceRevision;
     }
     if (menu.slots.subList(firstInventory(), menu.slots.size()).stream()
-        .noneMatch(s -> !s.hasItem() || ItemStack.isSameItemSameTags(product, s.getItem())
+        .noneMatch(s -> !s.hasItem() || NeoItemCompat.isSameItemSameTags(product, s.getItem())
             && s.getItem().getCount() < s.getMaxStackSize(product))) {
       result("NO_CAPACITY", "背包无法容纳当前产物");
       return;
@@ -342,7 +344,7 @@ final class VanillaGearJob extends Actions.Job {
     previousProductCount = inventoryTotal(product);
     phase = Phase.VERIFY;
     offerWait = 0;
-    applyClick(outputSlot, 0, ClickType.QUICK_MOVE);
+    applyClick(outputSlot, 0, ContainerInput.QUICK_MOVE);
   }
 
   private void verifyOutput() {
@@ -361,13 +363,13 @@ final class VanillaGearJob extends Actions.Job {
   }
 
   private void move(int source, int destination, int count) {
-    clicks.add(new Click(source, 0, ClickType.PICKUP));
-    for (int i = 0; i < count; i++) clicks.add(new Click(destination, 1, ClickType.PICKUP));
+    clicks.add(new Click(source, 0, ContainerInput.PICKUP));
+    for (int i = 0; i < count; i++) clicks.add(new Click(destination, 1, ContainerInput.PICKUP));
     if (count < menu.getSlot(source).getItem().getCount())
-      clicks.add(new Click(source, 0, ClickType.PICKUP));
+      clicks.add(new Click(source, 0, ContainerInput.PICKUP));
   }
 
-  private void applyClick(int slot, int button, ClickType type) {
+  private void applyClick(int slot, int button, ContainerInput type) {
     Actions.click(slot, button, type);
     expected = menu.slots.stream().map(s -> s.getItem().copy()).toList();
     expectedCursor = menu.getCarried().copy();
@@ -394,7 +396,7 @@ final class VanillaGearJob extends Actions.Job {
 
   private int inventoryTotal(ItemStack sample) {
     return menu.slots.subList(firstInventory(), menu.slots.size()).stream().map(Slot::getItem)
-        .filter(s -> ItemStack.isSameItemSameTags(sample, s)).mapToInt(ItemStack::getCount).sum();
+        .filter(s -> NeoItemCompat.isSameItemSameTags(sample, s)).mapToInt(ItemStack::getCount).sum();
   }
 
   private void waitOffer(String code, String detail) {

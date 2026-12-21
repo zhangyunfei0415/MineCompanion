@@ -404,7 +404,7 @@ final class AeWorkflowJob extends Actions.Job {
               && MenuContext.targetConfirmed(AeWorkflowBridge.roleSlot(after, "ENCODED_PATTERN"));
       if (consumed
           && type
-          && encoded.hasTag()
+          && NeoItemCompat.hasTag(encoded)
           && server
           && after.has("decoded_pattern")
           && AePatternProof.matches(before, after.getAsJsonObject("decoded_pattern"))) {

@@ -2,7 +2,7 @@ package dev.mibao.companion;
 
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -87,7 +87,7 @@ public final class CursorStowJob extends Actions.Job {
     settledAt = MenuContext.revision();
     PlayerEvidence.begin();
     Actions.status = "收回鼠标物品 · 第 " + attempts + " 次尝试";
-    mc.gameMode.handleInventoryMouseClick(target.containerId, plan.slot(), 0, ClickType.PICKUP, mc.player);
+    mc.gameMode.handleContainerInput(target.containerId, plan.slot(), 0, ContainerInput.PICKUP, mc.player);
     GuiContext.invalidate();
     MenuRefresh.request();
   }

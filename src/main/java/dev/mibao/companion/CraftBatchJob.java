@@ -4,10 +4,11 @@ import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
 
 /**
  * Validated single- or coalesced multi-batch vanilla crafting executor: GridFillPlanner placement,
@@ -65,7 +66,7 @@ public final class CraftBatchJob extends Actions.Job {
       boolean usedDrag,
       String rejectReason) {}
 
-  private final ResourceLocation recipeId;
+  private final Identifier recipeId;
   private final CraftingRecipe recipe;
   private final int requestedBatches;
   private final boolean allowCursorStacking;
@@ -114,11 +115,14 @@ public final class CraftBatchJob extends Actions.Job {
 
   public static boolean outputAllowed(ItemStack s) {
     if (s.isEmpty()) return false;
+    var tag = NeoItemCompat.tagOf(s);
+    Set<String> keys = tag == null ? Set.of() : tag.keySet();
+    if (keys.equals(Set.of("minecraft:damage"))) keys = Set.of("Damage");
     return ProductionProof.safeOutputTag(
-        s.hasTag(),
+        NeoItemCompat.hasTag(s),
         s.isDamageableItem(),
         s.getDamageValue(),
-        s.hasTag() ? s.getTag().getAllKeys() : Set.of());
+        keys);
   }
 
   /**
@@ -148,18 +152,18 @@ public final class CraftBatchJob extends Actions.Job {
     hintEpoch = Agent.epoch;
   }
 
-  public CraftBatchJob(CraftingRecipe recipe, Consumer<String> done) {
-    this(recipe, null, done, null);
+  public CraftBatchJob(RecipeHolder<CraftingRecipe> holder, Consumer<String> done) {
+    this(holder, null, done, null);
   }
 
   public CraftBatchJob(
-      CraftingRecipe recipe,
+      RecipeHolder<CraftingRecipe> holder,
       BatchContext context,
       Consumer<String> done,
       Consumer<CraftOutcome> outcomeDone) {
     super(done);
-    this.recipe = recipe;
-    this.recipeId = recipe.getId();
+    this.recipeId = holder.id().identifier();
+    this.recipe = holder.value();
     boolean hintMatches = hintEpoch == Agent.epoch && recipeId.toString().equals(hintRecipe);
     if (context != null && context.pinnedIngredients() != null) {
       this.preferred = List.copyOf(context.pinnedIngredients());
@@ -184,9 +188,9 @@ public final class CraftBatchJob extends Actions.Job {
 
     if (!RecipeKnowledge.ordinary(recipe))
       throw new IllegalArgumentException("仅支持普通原版/模组合成配方（新工具仅允许默认Damage:0标签）；特殊机器需独立适配");
-    for (var ing : recipe.getIngredients())
-      for (var s : ing.getItems())
-        if (s.hasTag() || s.hasCraftingRemainingItem())
+    for (var ing : ClientRecipes.nonEmptyIngredients(recipe))
+      for (var s : ClientRecipes.ingredientStacks(ing))
+        if (NeoItemCompat.hasTag(s) || ClientRecipes.hasCraftingRemainder(s))
           throw new IllegalArgumentException("暂不处理带NBT或返回桶等容器的配方");
   }
 
@@ -547,7 +551,7 @@ public final class CraftBatchJob extends Actions.Job {
         && preferred != null
         && preferred.equals(ingredients)
         && this.recipeId.toString().equals(recipeId)
-        && preferred.size() == recipe.getIngredients().stream().filter(i -> !i.isEmpty()).count();
+        && preferred.size() == ClientRecipes.nonEmptyIngredients(recipe).size();
   }
 
   private CoalescedPlan compileMenuPlan(AbstractContainerMenu m, boolean allowDrag) {
@@ -590,7 +594,7 @@ public final class CraftBatchJob extends Actions.Job {
       if (!playerMainSlot(slot)) continue;
       var st = slot.getItem();
       String fp = st.isEmpty() ? "" : WorldSense.fingerprint(st);
-      boolean protectedSlot = !st.isEmpty() && (st.hasTag() || LogisticsRuntime.protectedItem(st));
+      boolean protectedSlot = !st.isEmpty() && (NeoItemCompat.hasTag(st) || LogisticsRuntime.protectedItem(st));
       int slotReserve = 0;
       if (!fp.isEmpty()) {
         int remRes =
@@ -825,7 +829,7 @@ public final class CraftBatchJob extends Actions.Job {
         }
         // Dispatch the full ClickGroup atomically so server packets cannot mid-abort cursor return.
         for (var click : group.clicks()) {
-          Actions.click(click.slot(), click.button(), ClickType.valueOf(click.type()));
+          Actions.click(click.slot(), click.button(), ContainerInput.valueOf(click.type()));
           totalClicks++;
         }
         clickIdx = group.clicks().size();
@@ -900,10 +904,10 @@ public final class CraftBatchJob extends Actions.Job {
               && m.getSlot(0).hasItem()
               && ItemStack.matches(output, m.getSlot(0).getItem())
               && (carried.isEmpty()
-                  || (ItemStack.isSameItemSameTags(carried, output)
+                  || (ItemStack.isSameItemSameComponents(carried, output)
                       && carried.getCount() + output.getCount() <= output.getMaxStackSize()));
       if (canStackMore) {
-        Actions.click(0, 0, ClickType.PICKUP);
+        Actions.click(0, 0, ContainerInput.PICKUP);
         totalClicks++;
         pickupRemaining--;
         cursorChunkPicked++;
@@ -924,7 +928,7 @@ public final class CraftBatchJob extends Actions.Job {
           finishWithOutcome(buildCurrentOutcome("部分完成：[BAG_CAPACITY] 背包无可用空格存放产物，保留鼠标现场"));
           return;
         }
-        Actions.click(stowSlot, 0, ClickType.PICKUP);
+        Actions.click(stowSlot, 0, ContainerInput.PICKUP);
         totalClicks++;
         GuiContext.invalidate();
         refresh();
@@ -952,25 +956,26 @@ public final class CraftBatchJob extends Actions.Job {
         return;
       }
       for (var slot : m.slots)
-        if (playerMainSlot(slot) && slot.getItem().hasTag())
-          for (var ingredient : recipe.getIngredients())
+        if (playerMainSlot(slot) && NeoItemCompat.hasTag(slot.getItem()))
+          for (var ingredient : ClientRecipes.nonEmptyIngredients(recipe))
             if (ingredient.test(slot.getItem())) {
               finishWithOutcome(simpleFailure("FAILED", "失败：配方可能使用带NBT物品，请先人工隔离这些变体"));
               return;
             }
+      var gridIngs = ClientRecipes.gridIngredients(recipe);
       int nonEmpty = 0;
-      for (var ingredient : recipe.getIngredients()) if (!ingredient.isEmpty()) nonEmpty++;
+      for (var opt : gridIngs) if (opt.isPresent() && !opt.get().isEmpty()) nonEmpty++;
       List<String> pinned = preferred != null && preferred.size() == nonEmpty ? preferred : null;
       try {
         LogisticsRuntime.requireCraftMaterials(recipe);
         before = inventory();
         rebasedBefore = before;
-        output = recipe.getResultItem(mc().level.registryAccess()).copy();
+        output = ClientRecipes.resultOf(recipe, mc().level).copy();
         outputFp = WorldSense.fingerprint(output);
         involved.add(outputFp);
         for (var slot : m.slots)
           if (playerMainSlot(slot) && !slot.getItem().isEmpty())
-            for (var ingredient : recipe.getIngredients())
+            for (var ingredient : ClientRecipes.nonEmptyIngredients(recipe))
               if (ingredient.test(slot.getItem())) involved.add(WorldSense.fingerprint(slot.getItem()));
 
         int width = m instanceof CraftingMenu ? 3 : 2;
@@ -984,7 +989,7 @@ public final class CraftBatchJob extends Actions.Job {
           if (!playerMainSlot(slot)
               || !slot.mayPickup(mc().player)
               || !slot.mayPlace(stack)
-              || stack.hasTag()
+              || NeoItemCompat.hasTag(stack)
               || LogisticsRuntime.protectedItem(stack)
               || stack.isEmpty()) continue;
           String fp = WorldSense.fingerprint(stack);
@@ -999,9 +1004,10 @@ public final class CraftBatchJob extends Actions.Job {
           int usable = Math.max(0, stack.getCount() - usedRes);
           if (usable > 0) counts.put(n, usable);
         }
-        for (int i = 0; i < recipe.getIngredients().size(); i++) {
-          var ingredient = recipe.getIngredients().get(i);
-          if (ingredient.isEmpty()) continue;
+        for (int i = 0; i < gridIngs.size(); i++) {
+          var opt = gridIngs.get(i);
+          if (opt.isEmpty() || opt.get().isEmpty()) continue;
+          var ingredient = opt.get();
           String want = pinned == null ? null : pinned.get(ingredients.size());
           ingredients.add(i);
           var candidates = new ArrayList<Integer>();
@@ -1032,10 +1038,10 @@ public final class CraftBatchJob extends Actions.Job {
             grid.setItem(cell - 1, value);
             candidate.add(cell);
           }
-          var craftInput = grid;
+          var craftInput = grid.asCraftInput();
           if (fits
               && recipe.matches(craftInput, mc().level)
-              && ItemStack.matches(recipe.assemble(craftInput, mc().level.registryAccess()), output)) {
+              && ItemStack.matches(recipe.assemble(craftInput), output)) {
             cells = candidate;
             break;
           }
@@ -1095,7 +1101,7 @@ public final class CraftBatchJob extends Actions.Job {
             finishWithOutcome(buildCurrentOutcome("部分完成：[CRAFT_GRID_MISMATCH] 合成格出现多余物品，保留现场"));
             return;
           }
-        } else if (s.hasTag()
+        } else if (NeoItemCompat.hasTag(s)
             || s.getCount() != plannedBatches
             || !expectedFp.equals(WorldSense.fingerprint(s))) {
           finishWithOutcome(buildCurrentOutcome("部分完成：[CRAFT_GRID_MISMATCH] 服务器网格与计划批量不匹配，保留现场"));
@@ -1132,7 +1138,7 @@ public final class CraftBatchJob extends Actions.Job {
       boolean preferQuickMove =
           !extractionFallbackUsed && (plannedBatches == 1 || output.getMaxStackSize() > 1);
       if (preferQuickMove) {
-        Actions.click(0, 0, ClickType.QUICK_MOVE);
+        Actions.click(0, 0, ContainerInput.QUICK_MOVE);
         totalClicks++;
         GuiContext.invalidate();
         refresh();

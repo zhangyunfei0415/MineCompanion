@@ -10,7 +10,7 @@ import net.minecraft.core.BlockPos;
 public final class TransportTask {
   private final long epoch = Agent.epoch;
   private final String scope = Store.scope(),
-      dimension = Minecraft.getInstance().level.dimension().location().toString();
+      dimension = Minecraft.getInstance().level.dimension().identifier().toString();
   private final BlockPos source, destination;
   private final String item;
   private final int count;
@@ -57,7 +57,7 @@ public final class TransportTask {
     if (finished || pending) return;
     if (epoch != Agent.epoch
         || !scope.equals(Store.scope())
-        || !dimension.equals(Minecraft.getInstance().level.dimension().location().toString())) {
+        || !dimension.equals(Minecraft.getInstance().level.dimension().identifier().toString())) {
       cancel();
       return;
     }

@@ -1,12 +1,12 @@
 package dev.mibao.companion;
 
 import java.util.*;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Readable history and identity notebook; importing text never replays game actions. */
-public final class CompanionHistoryScreen extends Screen {
+public final class CompanionHistoryScreen extends Screen implements Panel.ManagedScreen {
   private final Screen parent;
   private List<net.minecraft.util.FormattedCharSequence> lines = List.of();
   private int scroll;
@@ -69,30 +69,33 @@ public final class CompanionHistoryScreen extends Screen {
   }
 
   @Override
-  public boolean mouseScrolled(double x, double y, double delta) {
+  public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
     scroll =
         Math.max(
             0,
-            Math.min(Math.max(0, lines.size() - (height - 110) / 12), scroll - (int) (delta * 3)));
+            Math.min(Math.max(0, lines.size() - (height - 110) / 12), scroll - (int) (scrollY * 3)));
     return true;
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float partial) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partial) {
     UiTheme t = UiTheme.current();
     g.fill(0, 0, width, height, t.backdrop());
     UiDraw.fillRounded(g, 10, 8, width - 20, height - 16, t.windowBg(), t.border());
     UiDraw.fillAuroraBar(g, 11, 9, width - 22, 2, t);
 
-    g.drawString(font, "伙伴手记 · 人设与本世界交流", 22, 18, t.accent(), false);
-    g.drawString(font, "人设与偏好跨世界共享 · 对话按世界保存 · 旧动作不重放", 22, 32, t.textSecondary(), false);
+    g.text(font, "伙伴手记 · 人设与本世界交流", 22, 18, t.accent(), false);
+    g.text(font, "人设与偏好跨世界共享 · 对话按世界保存 · 旧动作不重放", 22, 32, t.textSecondary(), false);
 
     int cardY = 48, cardH = Math.max(40, height - 88);
     UiDraw.fillCard(g, 18, cardY, width - 36, cardH, t);
     g.fill(18, cardY + 3, 21, cardY + cardH - 3, t.accentAlt());
     g.enableScissor(24, cardY + 8, width - 28, cardY + cardH - 8);
     for (int i = scroll; i < lines.size() && cardY + 10 + (i - scroll) * 12 < cardY + cardH - 8; i++)
-      g.drawString(font, lines.get(i), 28, cardY + 10 + (i - scroll) * 12, t.text(), false);
+      g.text(font, lines.get(i), 28, cardY + 10 + (i - scroll) * 12, t.text(), false);
     g.disableScissor();
 
     int maxLines = Math.max(1, (cardH - 18) / 12);
@@ -100,7 +103,7 @@ public final class CompanionHistoryScreen extends Screen {
     if (maxScroll > 0)
       UiDraw.drawScrollbar(g, width - 25, cardY + 8, cardH - 16, scroll, maxScroll, maxLines, false, t);
 
-    super.render(g, mx, my, partial);
+    super.extractRenderState(g, mx, my, partial);
   }
 
   @Override

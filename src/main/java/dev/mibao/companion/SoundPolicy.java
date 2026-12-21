@@ -112,17 +112,6 @@ public final class SoundPolicy {
     return !directionless && "HOSTILE".equals(source) && distance <= 8.0;
   }
 
-  static String chooseResponse(String policy, boolean knownDirection) {
-    return switch (String.valueOf(policy)) {
-      case "REPORT", "SHIELD", "COUNTER" -> policy;
-      default -> knownDirection ? "RETREAT" : "REPORT";
-    };
-  }
-
-  static boolean isAttackCue(String id) {
-    return id.endsWith(".shoot") || id.endsWith(".swoop") || id.endsWith(".sonic_boom");
-  }
-
   public static boolean isDirectionlessSource(String sourceName) {
     if (sourceName == null) return false;
     String src = sourceName.strip().toUpperCase(Locale.ROOT);

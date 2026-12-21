@@ -82,8 +82,8 @@ public final class CrosshairUseJob extends Actions.Job {
     if (mc.level == null || mc.player == null || mc.gameMode == null) {
       throw new IllegalArgumentException("[WRONG_CONTEXT] 请先进入当前世界");
     }
-    this.oldSlot = mc.player.getInventory().selected;
-    this.boundDimension = mc.level.dimension().location().toString();
+    this.oldSlot = mc.player.getInventory().getSelectedSlot();
+    this.boundDimension = mc.level.dimension().identifier().toString();
     this.boundTarget = captureFingerprint(mc);
     String precheck =
         CrosshairContext.verifyPreconditions(
@@ -109,7 +109,7 @@ public final class CrosshairUseJob extends Actions.Job {
       return out;
     }
     out.addProperty("available", true);
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     out.addProperty("dimension", dim);
     CrosshairContext.HitFingerprint fp = captureFingerprint(mc);
     out.addProperty("hit_type", fp.hitType());
@@ -175,7 +175,7 @@ public final class CrosshairUseJob extends Actions.Job {
     if (mc == null || mc.level == null || mc.player == null) {
       return new CrosshairContext.HitFingerprint("NONE", "", "unknown", 0, 0, 0, "", "", null, "");
     }
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     HitResult hr = mc.hitResult;
     if (hr instanceof BlockHitResult bhr && hr.getType() == HitResult.Type.BLOCK) {
       BlockPos pos = bhr.getBlockPos();
@@ -254,7 +254,7 @@ public final class CrosshairUseJob extends Actions.Job {
       finish(receipt("aborted", "[WRONG_CONTEXT] 世界连接已断开"));
       return;
     }
-    if (!boundDimension.equals(mc.level.dimension().location().toString())) {
+    if (!boundDimension.equals(mc.level.dimension().identifier().toString())) {
       releaseUseIfNeeded();
       finish(receipt("aborted", "[WRONG_CONTEXT] 维度已变化"));
       return;
@@ -267,7 +267,7 @@ public final class CrosshairUseJob extends Actions.Job {
           return;
         }
         if (r == 0) return;
-        if (hand == InteractionHand.MAIN_HAND) mc.player.getInventory().selected = prepare.readySlot;
+        if (hand == InteractionHand.MAIN_HAND) mc.player.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
       }
       boolean anyItem = filter.equals("*") || filter.isBlank();
@@ -325,7 +325,7 @@ public final class CrosshairUseJob extends Actions.Job {
 
       InteractionResult res = dispatchSingleInteraction(mc);
       dispatched = true;
-      interactionResult = res == null ? "PASS" : res.name();
+      interactionResult = interactionName(res);
       if (mc.screen != null) {
         screenBeforeClose = mc.screen.getTitle().getString();
       }
@@ -394,8 +394,7 @@ public final class CrosshairUseJob extends Actions.Job {
       return res;
     }
     if (hr instanceof EntityHitResult ehr) {
-      res = mc.gameMode.interactAt(mc.player, ehr.getEntity(), ehr, hand);
-      if (!res.consumesAction()) res = mc.gameMode.interact(mc.player, ehr.getEntity(), hand);
+      res = mc.gameMode.interact(mc.player, ehr.getEntity(), ehr, hand);
       if (res.consumesAction()) {
         mc.player.swing(hand);
         return res;
@@ -410,6 +409,16 @@ public final class CrosshairUseJob extends Actions.Job {
     res = mc.gameMode.useItem(mc.player, hand);
     if (res.consumesAction()) mc.player.swing(hand);
     return res;
+  }
+
+  private static String interactionName(InteractionResult res) {
+    if (res == null || res == InteractionResult.PASS) return "PASS";
+    if (res == InteractionResult.SUCCESS) return "SUCCESS";
+    if (res == InteractionResult.SUCCESS_SERVER) return "SUCCESS_SERVER";
+    if (res == InteractionResult.CONSUME) return "CONSUME";
+    if (res == InteractionResult.FAIL) return "FAIL";
+    if (res == InteractionResult.TRY_WITH_EMPTY_HAND) return "TRY_WITH_EMPTY_HAND";
+    return res.consumesAction() ? "SUCCESS" : "PASS";
   }
 
   private void releaseUseIfNeeded() {
@@ -443,7 +452,7 @@ public final class CrosshairUseJob extends Actions.Job {
           (beforeHeld.isEmpty() != afterHeld.isEmpty())
               || (!beforeHeld.isEmpty()
                   && (beforeHeld.getCount() != afterHeld.getCount()
-                      || !ItemStack.isSameItemSameTags(beforeHeld, afterHeld)));
+                      || !NeoItemCompat.isSameItemSameTags(beforeHeld, afterHeld)));
       out.addProperty("held_changed", heldChanged);
       int afterVehicleId = mc.player.getVehicle() == null ? -1 : mc.player.getVehicle().getId();
       out.addProperty("vehicle_mounted", beforeVehicleId != afterVehicleId && afterVehicleId >= 0);
@@ -480,7 +489,7 @@ public final class CrosshairUseJob extends Actions.Job {
     if (prepare != null) prepare.stop();
     initial.close();
     verify.close();
-    if (!dispatched && mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (!dispatched && mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
     super.stop();
   }
 

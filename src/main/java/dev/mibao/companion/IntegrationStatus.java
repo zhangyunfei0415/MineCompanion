@@ -3,7 +3,7 @@ package dev.mibao.companion;
 import com.google.gson.*;
 import java.util.*;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 /** Discovery is not runtime capability. Optional adapters fail independently of the core. */
 public final class IntegrationStatus {
@@ -75,7 +75,7 @@ public final class IntegrationStatus {
       entries.add(r);
     }
     o.add("integrations", entries);
-    o.add("navigation", BaritoneNavigation.status());
+    o.add("navigation", NavigationEngine.currentStatus());
     o.addProperty("observed_at", System.currentTimeMillis());
     o.addProperty("map_rule", "历史地图不代表已加载区块、实时库存或机器配置；地图API尚未接入");
     return o;

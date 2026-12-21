@@ -32,7 +32,7 @@ public final class WorldSense {
     if (s.is(BlockTags.LOGS)) return "wood";
     if (s.getBlock() instanceof CropBlock) return "crop";
     if (s.is(Blocks.FARMLAND)) return "soil";
-    if (s.getTags()
+    if (s.tags()
         .anyMatch(
             t ->
                 t.location().getPath().equals("ores")
@@ -65,7 +65,7 @@ public final class WorldSense {
   public static void blockChanged(BlockPos pos, BlockState state) {
     if (mc().level == null || !mc().level.hasChunkAt(pos)) return;
     Perception.blockChanged(pos);
-    String dim = mc().level.dimension().location().toString();
+    String dim = mc().level.dimension().identifier().toString();
     if (!dim.equals(changeDimension)) {
       changed.clear();
       changeDimension = dim;
@@ -89,7 +89,7 @@ public final class WorldSense {
   }
 
   public static void tick() {
-    if (mc().level == null || !changeDimension.equals(mc().level.dimension().location().toString())) {
+    if (mc().level == null || !changeDimension.equals(mc().level.dimension().identifier().toString())) {
       changed.clear();
       return;
     }
@@ -117,7 +117,7 @@ public final class WorldSense {
   public static void record(BlockPos p, BlockState s) {
     if (mc().level == null) return;
     String category = category(s);
-    String dim = mc().level.dimension().location().toString();
+    String dim = mc().level.dimension().identifier().toString();
     var old = Store.data.world.get(WorldMemory.key(dim, p.getX(), p.getY(), p.getZ()));
     if (category.isEmpty() && old == null) return;
     if (category.isEmpty()
@@ -153,7 +153,7 @@ public final class WorldSense {
     var s = mc().level.getBlockState(p);
     String kind = category(s);
     Store.data.world.observe(
-        mc().level.dimension().location().toString(),
+        mc().level.dimension().identifier().toString(),
         p.getX(),
         p.getY(),
         p.getZ(),
@@ -166,7 +166,7 @@ public final class WorldSense {
 
   public static JsonObject inspect(BlockPos pos) {
     JsonObject out = new JsonObject();
-    String dim = mc().level.dimension().location().toString();
+    String dim = mc().level.dimension().identifier().toString();
     out.addProperty("object", WorldMemory.key(dim, pos.getX(), pos.getY(), pos.getZ()));
     out.addProperty("loaded", mc().level.hasChunkAt(pos));
     if (!mc().level.hasChunkAt(pos)) {
@@ -191,7 +191,7 @@ public final class WorldSense {
     out.addProperty("can_hit_centre", Reach.hit(pos) != null);
     out.addProperty("collision_empty", s.getCollisionShape(mc().level, pos).isEmpty());
     JsonArray tags = new JsonArray();
-    s.getTags().limit(32).forEach(t -> tags.add(t.location().toString()));
+    s.tags().limit(32).forEach(t -> tags.add(t.location().toString()));
     out.add("tags", tags);
     appendBlockEntity(out, pos);
     var point = Store.data.world.get(WorldMemory.key(dim, pos.getX(), pos.getY(), pos.getZ()));
@@ -325,7 +325,7 @@ public final class WorldSense {
     offset = Rules.bounded(offset, 0, WorldMemory.MAX_OBJECTS);
     limit = Rules.bounded(limit, 1, 256);
     var p = mc().player;
-    String dim = mc().level.dimension().location().toString();
+    String dim = mc().level.dimension().identifier().toString();
     String alias = categoryAlias(text);
     if (!alias.isBlank()) {
       category = alias;
@@ -422,12 +422,34 @@ public final class WorldSense {
   }
 
   public static String fingerprint(ItemStack s) {
-    String raw =
-        BuiltInRegistries.ITEM.getKey(s.getItem())
-            + "#"
-            + (s.hasTag() ? canonical(s.getTag()) : "");
+    return fingerprint(s, NeoItemCompat.liveRegistryAccess().orElse(null));
+  }
+
+  public static String fingerprint(
+      ItemStack s, net.minecraft.core.HolderLookup.Provider registries) {
+    var key = BuiltInRegistries.ITEM.getKey(s.getItem());
+    String raw;
+    if (NeoItemCompat.hasTag(s)) {
+      Optional<dev.mibao.companion.neo.identity.ItemIdentity.Key> strict =
+          registries != null
+              ? dev.mibao.companion.neo.identity.ItemIdentity.strict(s, registries)
+              : Optional.empty();
+      if (strict.isPresent()) {
+        String fp = strict.get().fingerprint();
+        int idx = fp.indexOf("sha256:");
+        if (idx >= 0) return key + "#" + fp.substring(idx);
+      }
+      Optional<net.minecraft.nbt.CompoundTag> strictPatch =
+          NeoItemCompat.encodePatchStrict(s, registries);
+      if (strictPatch.isEmpty()) {
+        return "unverifiable:" + key + "#encoding_failed";
+      }
+      raw = key + "#" + canonical(strictPatch.get());
+    } else {
+      raw = key + "#";
+    }
     try {
-      return BuiltInRegistries.ITEM.getKey(s.getItem())
+      return key
           + "#sha256:"
           + HexFormat.of()
               .formatHex(
@@ -441,7 +463,7 @@ public final class WorldSense {
   private static String canonical(net.minecraft.nbt.Tag tag) {
     if (tag instanceof net.minecraft.nbt.CompoundTag c) {
       StringBuilder b = new StringBuilder("{");
-      for (String k : new TreeSet<>(c.getAllKeys()))
+      for (String k : new TreeSet<>(c.keySet()))
         b.append(k.length())
             .append(':')
             .append(k)
@@ -464,7 +486,7 @@ public final class WorldSense {
       throw new IllegalArgumentException("尚未取得完整且稳定的服务器槽位同步，库存仍未知");
     if (!mc().level.hasChunkAt(pos)) throw new IllegalArgumentException("目标区块已卸载，现状未知，不能更新容器库存");
     record(pos, mc().level.getBlockState(pos));
-    String dim = mc().level.dimension().location().toString();
+    String dim = mc().level.dimension().identifier().toString();
     var point = Store.data.world.get(WorldMemory.key(dim, pos.getX(), pos.getY(), pos.getZ()));
     if (point == null || !point.present) throw new IllegalArgumentException("目标已失效，不能继续关联旧菜单库存");
     var snapshot = new WorldMemory.Inventory();
@@ -504,7 +526,7 @@ public final class WorldSense {
       item.count = s.getCount();
       item.slot = i;
       item.fingerprint = fingerprint(s);
-      item.nbt = s.hasTag() ? Rules.clean(s.getTag().toString(), 500) : "";
+      item.nbt = NeoItemCompat.tagString(s, 500);
       snapshot.items.add(item);
     }
     Store.data.world.inventory(point.key, snapshot);
@@ -525,7 +547,7 @@ public final class WorldSense {
 
   private static void appendAgriculture(JsonObject o, BlockPos p, BlockState s) {
     if (s.is(Blocks.FARMLAND)) {
-      o.addProperty("moisture", s.getValue(FarmBlock.MOISTURE));
+      o.addProperty("moisture", s.getValue(FarmlandBlock.MOISTURE));
       o.addProperty("space_above_loaded", mc().level.hasChunkAt(p.above()));
       o.addProperty(
           "plantable_air",
@@ -546,8 +568,8 @@ public final class WorldSense {
                 player,
                 player.getBoundingBox().inflate(16),
                 e -> e instanceof LivingEntity || e instanceof ItemEntity
-                    || e instanceof net.minecraft.world.entity.vehicle.Boat
-                    || e instanceof net.minecraft.world.entity.vehicle.AbstractMinecart
+                    || e instanceof net.minecraft.world.entity.vehicle.boat.Boat
+                    || e instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart
                     || e instanceof net.minecraft.world.entity.decoration.HangingEntity);
     all.sort(Comparator.comparingDouble(player::distanceToSqr));
     for (int i = 0; i < Math.min(24, all.size()); i++) {

@@ -34,8 +34,7 @@ public final class GuiContext {
   }
 
   static List<AbstractWidget> snapshotWidgets(Screen targetScreen) {
-    if (targetScreen == null) return List.of();
-    ContainerEventHandler parent = targetScreen;
+    if (!(targetScreen instanceof ContainerEventHandler parent)) return List.of();
     var prev = new LinkedHashMap<>(widgets);
     widgets.clear();
     collect(parent, 0);
@@ -368,8 +367,9 @@ public final class GuiContext {
           "[GUI_SEMANTIC_ACTION_REQUIRED]"
               + " 未命中已观察控件；织布图案/附魔等请用inspect_gui.self_drawn_controls的gui_action和index");
     int button = SkillCatalog.bounded(a, "button", 0, 0, 1);
-    boolean handled = screen.mouseClicked(x, y, button);
-    screen.mouseReleased(x, y, button);
+    var evt = new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(button, 0));
+    boolean handled = screen.mouseClicked(evt, false);
+    screen.mouseReleased(evt);
     invalidate();
     return handled ? "界面控件点击已发送一次；功能效果未核验，请重新观察。" : "部分完成：控件未接收点击，不重放。";
   }

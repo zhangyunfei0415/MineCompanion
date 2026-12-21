@@ -3,7 +3,7 @@ package dev.mibao.companion;
 import java.util.*;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
 /** Reusable sub-operation: verified swaps, including main inventory -> hotbar -> equipment. */
@@ -81,7 +81,7 @@ public final class InventoryMove {
         expected = new ArrayList<>(InventorySession.snapshot());
         expected.set(empty, carried.copy());
         expectedCursor = ItemStack.EMPTY;
-        mc().gameMode.handleInventoryMouseClick(0, empty, 0, ClickType.PICKUP, p);
+        mc().gameMode.handleContainerInput(0, empty, 0, ContainerInput.PICKUP, p);
         session.refresh();
         phase = 1;
         return 0;
@@ -156,13 +156,13 @@ public final class InventoryMove {
                         .getKey(s.getItem())
                         .toString(),
                     s.isEmpty(),
-                    s.hasTag()));
+                    NeoItemCompat.hasTag(s)));
           }
-          hotbar = WorkSlotPolicy.choose(slots, p.getInventory().selected);
+          hotbar = WorkSlotPolicy.choose(slots, p.getInventory().getSelectedSlot());
           displaced = hotbar >= 0;
         }
         if (hotbar < 0 && emptyHand && p.getInventory().getItem(source).isEmpty()) {
-          hotbar = p.getInventory().selected;
+          hotbar = p.getInventory().getSelectedSlot();
           displaced = true;
         }
         // A full, verified SWAP preserves the displaced device (including NBT) in the source
@@ -205,7 +205,7 @@ public final class InventoryMove {
         || av.getCount() > b.getMaxStackSize(av)) return fail("目标槽位不接收物品、绑定装备或数量不适合完整交换");
     expected = InventoryProof.swapped(InventorySession.snapshot(), from, to);
     expectedCursor = ItemStack.EMPTY;
-    mc().gameMode.handleInventoryMouseClick(0, from, next[1], ClickType.SWAP, p);
+    mc().gameMode.handleContainerInput(0, from, next[1], ContainerInput.SWAP, p);
     session.refresh();
     phase = 1;
     return 0;

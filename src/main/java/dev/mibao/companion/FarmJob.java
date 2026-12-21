@@ -36,7 +36,7 @@ public final class FarmJob extends Actions.Job {
             net.minecraft.world.entity.item.ItemEntity.class,
             mc().player.getBoundingBox().inflate(3))) {
       var stack = entity.getItem();
-      if (stack.is(seed) && !stack.hasTag())
+      if (stack.is(seed) && !NeoItemCompat.hasTag(stack))
         seedDrops.putIfAbsent(entity.getId(), stack.getCount());
     }
   }
@@ -62,7 +62,7 @@ public final class FarmJob extends Actions.Job {
     cropId = id;
     batch = Agent.session == null ? null : Agent.session.farmBatch();
     center = mc().player.blockPosition();
-    oldSlot = mc().player.getInventory().selected;
+    oldSlot = mc().player.getInventory().getSelectedSlot();
     switch (id) {
       case "minecraft:wheat" -> {
         crop = Blocks.WHEAT;
@@ -93,7 +93,7 @@ public final class FarmJob extends Actions.Job {
   private int seedSlot() {
     for (int i = 0; i < 9; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (s.is(seed) && !s.hasTag()) return i;
+      if (s.is(seed) && !NeoItemCompat.hasTag(s)) return i;
     }
     return -1;
   }
@@ -126,7 +126,7 @@ public final class FarmJob extends Actions.Job {
     boolean available = false;
     for (int i = 0; i < 36; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (s.is(seed) && !s.hasTag()) {
+      if (s.is(seed) && !NeoItemCompat.hasTag(s)) {
         available = true;
         break;
       }
@@ -145,7 +145,7 @@ public final class FarmJob extends Actions.Job {
       return false;
     }
     seedWait = null;
-    prepare = InventoryMove.ensure(s -> s.is(seed) && !s.hasTag());
+    prepare = InventoryMove.ensure(s -> s.is(seed) && !NeoItemCompat.hasTag(s));
     return true;
   }
 
@@ -170,7 +170,7 @@ public final class FarmJob extends Actions.Job {
         return;
       }
       if (r > 0) {
-        mc().player.getInventory().selected = prepare.readySlot;
+        mc().player.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
       }
       return;
@@ -274,7 +274,7 @@ public final class FarmJob extends Actions.Job {
         prepareSeed();
         return;
       }
-      if (slot >= 0) mc().player.getInventory().selected = slot;
+      if (slot >= 0) mc().player.getInventory().setSelectedSlot(slot);
       PlayerEvidence.forget(target);
       phase = 3;
       delay = 0;
@@ -335,7 +335,7 @@ public final class FarmJob extends Actions.Job {
         phase = 6;
         return;
       }
-      mc().player.getInventory().selected = slot;
+      mc().player.getInventory().setSelectedSlot(slot);
       seedBefore = PlayerEvidence.total(PlayerEvidence.actual(seedId));
       seedDrops.clear();
       watchSeedDrops();
@@ -397,7 +397,7 @@ public final class FarmJob extends Actions.Job {
   void stop() {
     if (prepare != null) prepare.stop();
     nav.stop();
-    if (mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
     super.stop();
   }
 }

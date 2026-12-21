@@ -14,7 +14,7 @@ public final class LocalExecutor {
   private static void interruptInput(String message, boolean preservePausedTasks) {
     FollowControl.suspend(message);
     DutyScheduler.suspend(message);
-    BaritoneNavigation.cancelActive(message);
+    NavigationEngine.cancelActive(message);
     if (Actions.job instanceof MiningRouteJob route) route.suspendInput(message);
     if (Actions.job instanceof BaritoneMiningJob mining) mining.interruptedBy(message);
     if (Actions.job instanceof UseHandJob use) use.suspend();
@@ -139,7 +139,7 @@ public final class LocalExecutor {
                 || Agent.restock != null
                 || Agent.session != null
                 || Agent.busy);
-    if (!defending) BaritoneNavigation.guardAerial();
+    if (!defending) NavigationEngine.guardAerial();
     if (!defending) Actions.tick();
     Perception.tick();
     if (!defending) Agent.tick();

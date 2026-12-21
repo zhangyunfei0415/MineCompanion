@@ -1,12 +1,12 @@
 package dev.mibao.companion;
 
 import java.util.*;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Native task reading surface; text wraps at current GUI scale, detail expands in place. */
-public final class TaskTimelineScreen extends Screen {
+public final class TaskTimelineScreen extends Screen implements Panel.ManagedScreen {
   private final Map<String, List<net.minecraft.util.FormattedCharSequence>> wraps = new HashMap<>();
 
   private List<net.minecraft.util.FormattedCharSequence> wrapped(
@@ -63,14 +63,17 @@ public final class TaskTimelineScreen extends Screen {
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float partial) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partial) {
     UiTheme t = UiTheme.current();
     g.fill(0, 0, width, height, t.backdrop());
     UiDraw.fillRounded(g, 10, 8, width - 20, height - 16, t.windowBg(), t.border());
     UiDraw.fillAuroraBar(g, 11, 9, width - 22, 2, t);
 
-    g.drawString(font, "任务 · 计划 · 实际操作时间线", 20, 44, t.text(), false);
-    g.drawString(font, "点击事件卡片展开回执细节 · 工作说明不是完成证明", 20, 58, t.textSecondary(), false);
+    g.text(font, "任务 · 计划 · 实际操作时间线", 20, 44, t.text(), false);
+    g.text(font, "点击事件卡片展开回执细节 · 工作说明不是完成证明", 20, 58, t.textSecondary(), false);
     g.fill(18, 72, width - 18, 73, t.border());
 
     g.enableScissor(16, 76, width - 22, height - 16);
@@ -80,7 +83,7 @@ public final class TaskTimelineScreen extends Screen {
     var events = new ArrayList<>(frozen == null ? Store.data.taskEvents : frozen);
     Collections.reverse(events);
     if (events.isEmpty())
-      g.drawString(font, "还没有任务。从本地对话派一项工作，过程将在这里出现。", 22, y, t.textSecondary(), false);
+      g.text(font, "还没有任务。从本地对话派一项工作，过程将在这里出现。", 22, y, t.textSecondary(), false);
     for (var e : events) {
       if (!tools && (e.kind.equals("action") || e.kind.equals("result"))) continue;
       int top = y;
@@ -90,12 +93,12 @@ public final class TaskTimelineScreen extends Screen {
               ? t.warning()
               : e.kind.equals("result") ? t.success() : t.text();
       for (var line : wrapped(e.id, label + " · " + e.title, width - 60)) {
-        g.drawString(font, line, 24, y, color, false);
+        g.text(font, line, 24, y, color, false);
         y += 12;
       }
       if (expanded.contains(e.id) && !e.detail.isBlank())
         for (var line : wrapped(e.id + "detail", e.detail, width - 76)) {
-          g.drawString(font, line, 36, y, t.textSecondary(), false);
+          g.text(font, line, 36, y, t.textSecondary(), false);
           y += 12;
         }
       hits.add(e.id);
@@ -110,11 +113,13 @@ public final class TaskTimelineScreen extends Screen {
     if (maxScroll > 0)
       UiDraw.drawScrollbar(g, width - 20, 76, viewH, scroll, maxScroll, viewH, false, t);
 
-    super.render(g, mx, my, partial);
+    super.extractRenderState(g, mx, my, partial);
   }
 
   @Override
-  public boolean mouseClicked(double x, double y, int button) {
+  public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean isDoubleClick) {
+    double y = event.y();
+    int button = event.button();
     if (y >= 76 && y < height - 16 && button == 0) {
       for (int i = hitYs.size() - 1; i >= 0; i--)
         if (y + scroll >= hitYs.get(i)) {
@@ -123,12 +128,12 @@ public final class TaskTimelineScreen extends Screen {
           return true;
         }
     }
-    return super.mouseClicked(x, y, button);
+    return super.mouseClicked(event, isDoubleClick);
   }
 
   @Override
-  public boolean mouseScrolled(double x, double y, double amount) {
-    if (amount < 0 && frozen == null) {
+  public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+    if (scrollY < 0 && frozen == null) {
       frozen = new ArrayList<>();
       for (var e : Store.data.taskEvents) {
         var copy = new TaskTimeline.Entry();
@@ -139,7 +144,7 @@ public final class TaskTimelineScreen extends Screen {
         frozen.add(copy);
       }
     }
-    scroll = Math.max(0, Math.min(maxScroll, scroll - (int) (amount * 28)));
+    scroll = Math.max(0, Math.min(maxScroll, scroll - (int) (scrollY * 28)));
     if (scroll == 0) frozen = null;
     return true;
   }

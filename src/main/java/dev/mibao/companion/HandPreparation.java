@@ -41,7 +41,7 @@ public final class HandPreparation {
     if (move != null) {
       int r = move.tick();
       if (r < 0) error = move.error;
-      else if (r > 0) p.getInventory().selected = move.readySlot;
+      else if (r > 0) p.getInventory().setSelectedSlot(move.readySlot);
       return r;
     }
     if (p.containerMenu != p.inventoryMenu) {
@@ -51,7 +51,7 @@ public final class HandPreparation {
     if (p.getMainHandItem().isEmpty()) return 1;
     for (int i = 0; i < 9; i++)
       if (p.getInventory().getItem(i).isEmpty()) {
-        p.getInventory().selected = i;
+        p.getInventory().setSelectedSlot(i);
         return 1;
       }
     if (allowHeld) return 1;

@@ -418,9 +418,9 @@ final class BlueprintPrepareJob extends Actions.Job {
 
   private Smelting smelting(Map<String, Integer> held, boolean tableUsable) {
     if (furnace == null || LogisticsRuntime.protectedId(fuel)) return null;
-    var fuelId = net.minecraft.resources.ResourceLocation.tryParse(fuel);
+    var fuelId = net.minecraft.resources.Identifier.tryParse(fuel);
     if (fuelId == null || !BuiltInRegistries.ITEM.containsKey(fuelId)) return null;
-    var fuelItem = new ItemStack(BuiltInRegistries.ITEM.get(fuelId));
+    var fuelItem = new ItemStack(BuiltInRegistries.ITEM.getValue(fuelId));
     if (!SmeltJob.ordinaryFuel(fuelItem)) return null;
     var station = CookingStation.named("furnace");
     int fuelTicks = SmeltJob.burnTime(fuelItem, station);
@@ -438,7 +438,7 @@ final class BlueprintPrepareJob extends Actions.Job {
       if (free <= 0) continue;
       try {
         var recipe = station.recipe(input.getKey());
-        var output = recipe.getResultItem(mc().level.registryAccess());
+        var output = ClientRecipes.resultOf(recipe, mc().level);
         if (output.isEmpty() || !plain(output)) continue;
         String product = BuiltInRegistries.ITEM.getKey(output.getItem()).toString();
         if (product.equals(fuel) || LogisticsRuntime.protectedId(product)) continue;
@@ -448,14 +448,14 @@ final class BlueprintPrepareJob extends Actions.Job {
           checkedIntermediates++;
           if (baseline == null) baseline = MaterialSupplyPlanner.plan(goals, held, recipes, tableUsable);
           var maximum = BlueprintSmeltBudget.batch(Integer.MAX_VALUE, free, fuelAvailable,
-              recipe.getCookingTime(), fuelTicks, output.getCount(), output.getMaxStackSize());
+              recipe.cookingTime(), fuelTicks, output.getCount(), output.getMaxStackSize());
           Map<String, Integer> available = new HashMap<>(held);
           available.merge(fuel, alreadyInFurnace, Integer::sum);
           intermediateMissing = MaterialSupplyPlanner.smeltProductNeeded(goals, available, recipes, tableUsable,
               baseline, input.getKey(), fuel, product, maximum);
         }
         int missing = Math.max(directMissing, intermediateMissing);
-        var batch = BlueprintSmeltBudget.batch(missing, free, fuelAvailable, recipe.getCookingTime(),
+        var batch = BlueprintSmeltBudget.batch(missing, free, fuelAvailable, recipe.cookingTime(),
             fuelTicks, output.getCount(), output.getMaxStackSize());
         if (batch.input() > 0) return new Smelting(input.getKey(), product, new BlueprintSmeltBudget.Batch(
             batch.input(), Math.max(0, batch.fuel() - alreadyInFurnace), batch.output()));
@@ -748,7 +748,19 @@ final class BlueprintPrepareJob extends Actions.Job {
 
   static int countConsecutiveBatches(
       List<RecipePlanner.Batch> batches, RecipePlanner.Batch head, boolean multiBatchEnabled) {
-    return CraftBatchPolicy.countConsecutiveBatches(batches, head, multiBatchEnabled);
+    if (!multiBatchEnabled || batches == null || batches.isEmpty() || head == null) return 1;
+    int count = 0;
+    for (var b : batches) {
+      if (b.recipeId().equals(head.recipeId())
+          && b.usesTable() == head.usesTable()
+          && b.ingredients().equals(head.ingredients())
+          && count < 64) {
+        count++;
+      } else {
+        break;
+      }
+    }
+    return Math.max(1, count);
   }
 
   private void writeChild(String tool, JsonObject a, Runnable beforeDispatch,
@@ -1001,6 +1013,6 @@ final class BlueprintPrepareJob extends Actions.Job {
   }
 
   private static boolean plain(ItemStack stack) {
-    return !stack.hasTag();
+    return !NeoItemCompat.hasTag(stack);
   }
 }

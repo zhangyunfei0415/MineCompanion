@@ -9,12 +9,15 @@ import mezz.jei.api.recipe.*;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.FluidStack;
 
-/** Optional public JEI 15 recipe query and explicitly requested native transfer bridge. */
+/** Optional public JEI 19 recipe query and explicitly requested native transfer bridge. */
 @JeiPlugin
 public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provider {
   private IJeiRuntime runtime;
@@ -26,8 +29,8 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
       IRecipeCategory category, Object recipe, long at, Object level, Object recipes) {}
 
   @Override
-  public ResourceLocation getPluginUid() {
-    return new ResourceLocation(Companion.ID, "recipes");
+  public Identifier getPluginUid() {
+    return Identifier.fromNamespaceAndPath(Companion.ID, "recipes");
   }
 
   @Override
@@ -49,20 +52,20 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     entries.clear();
     generation++;
     level = Minecraft.getInstance().level;
-    recipes = level == null ? null : Minecraft.getInstance().level.getRecipeManager();
+    recipes = level == null ? null : ClientRecipes.generation();
   }
 
   private void check() {
     var mc = Minecraft.getInstance();
     if (runtime == null || mc.level == null) throw new IllegalArgumentException("请进入世界并等待JEI就绪");
-    if (level != mc.level || recipes != mc.level.getRecipeManager()) invalidate();
+    if (level != mc.level || !Objects.equals(recipes, ClientRecipes.generation())) invalidate();
   }
 
   @Override
   public JsonObject status() {
     var o = new JsonObject();
     o.addProperty("ready", runtime != null);
-    o.addProperty("source", "JEI public API 15");
+    o.addProperty("source", "JEI public API 19");
     o.addProperty("generation", generation);
     o.addProperty("recipe_tokens_expire_seconds", 120);
     o.addProperty("recipe_transfer", true);
@@ -77,7 +80,10 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     o.addProperty("name", s.getHoverName().getString());
     o.addProperty("count", s.getCount());
     o.addProperty("fingerprint", WorldSense.fingerprint(s));
-    if (s.hasTag()) o.addProperty("nbt", s.getTag().toString());
+    if (NeoItemCompat.hasTag(s)) {
+      var tag = NeoItemCompat.tagOf(s);
+      if (tag != null) o.addProperty("nbt", tag.toString());
+    }
     return o;
   }
 
@@ -117,8 +123,8 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     limit = RecipeBridge.limit(limit);
     if (!Set.of("input", "output").contains(role))
       throw new IllegalArgumentException("role为input或output");
-    var id = new ResourceLocation(item);
-    if (!BuiltInRegistries.ITEM.containsKey(id))
+    var id = Identifier.tryParse(item);
+    if (id == null || !BuiltInRegistries.ITEM.containsKey(id))
       throw new IllegalArgumentException("未知物品ID，先search_items查找");
     var focus =
         runtime
@@ -127,7 +133,7 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
             .createFocus(
                 role.equals("input") ? RecipeIngredientRole.INPUT : RecipeIngredientRole.OUTPUT,
                 VanillaTypes.ITEM_STACK,
-                new ItemStack(BuiltInRegistries.ITEM.get(id)));
+                new ItemStack(BuiltInRegistries.ITEM.getValue(id)));
     var focuses = new ArrayList<IFocus<?>>();
     focuses.add(focus);
     for (var variant : runtime.getIngredientManager().getAllItemStacks())
@@ -286,6 +292,7 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     return o;
   }
 
+  @SuppressWarnings("deprecation")
   private <T> JsonObject ingredient(ITypedIngredient<T> typed) {
     Object value = typed.getIngredient();
     if (value instanceof ItemStack s) return stack(s);
@@ -294,7 +301,11 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     if (value instanceof FluidStack f) {
       o.addProperty("fluid", BuiltInRegistries.FLUID.getKey(f.getFluid()).toString());
       o.addProperty("amount_mb", f.getAmount());
-      if (f.hasTag()) o.addProperty("nbt", f.getTag().toString());
+      if (!f.isEmpty() && !f.isComponentsPatchEmpty()) {
+        var ops = NeoItemCompat.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+        var encoded = DataComponentPatch.CODEC.encodeStart(ops, f.getComponentsPatch()).result();
+        o.addProperty("nbt", encoded.map(Tag::toString).orElse(f.getComponentsPatch().toString()));
+      }
     } else {
       var helper = runtime.getIngredientManager().getIngredientHelper(typed.getType());
       o.addProperty("name", Rules.clean(helper.getDisplayName(typed.getIngredient()), 200));
@@ -312,7 +323,7 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
   }
 
   @Override
-  @SuppressWarnings({"unchecked", "rawtypes"})
+  @SuppressWarnings({"unchecked", "rawtypes", "deprecation"})
   public JsonObject transfer(String token, boolean execute, boolean max) {
     var e = entry(token);
     var mc = Minecraft.getInstance();
@@ -348,24 +359,32 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     mezz.jei.api.recipe.transfer.IRecipeTransferHandler h =
         (mezz.jei.api.recipe.transfer.IRecipeTransferHandler) handler.get();
     var error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, false);
-    if (error != null) {
+    if (blocksTransfer(error)) {
+      o.addProperty("ready", false);
       o.addProperty("error_type", error.getType().name());
       var tips = new JsonArray();
-      error.getTooltip().forEach(t -> tips.add(t.getString()));
+      extractTransferErrorTips(error).forEach(tips::add);
       o.add("reasons", tips);
-      if (!error.getType().allowsTransfer) {
-        o.addProperty("ready", false);
-        return o;
-      }
+      return o;
+    }
+    if (error != null) {
+      // COSMETIC errors only decorate the JEI button; the transfer itself may still proceed.
+      o.addProperty("cosmetic_warning", error.getType().name());
+      var warnings = new JsonArray();
+      extractTransferErrorTips(error).forEach(warnings::add);
+      if (warnings.size() > 0) o.add("warnings", warnings);
     }
     o.addProperty("ready", true);
     if (execute) {
       o.addProperty("dispatched", true);
       try {
         error = h.transferRecipe(mc.player.containerMenu, e.recipe, slots, mc.player, max, true);
-        if (error != null)
-          o.addProperty(error.getType().allowsTransfer ? "transfer_notice" : "transfer_error",
-              error.getType().name());
+        if (error != null) {
+          o.addProperty(blocksTransfer(error) ? "transfer_error" : "transfer_notice", error.getType().name());
+          var tips = new JsonArray();
+          extractTransferErrorTips(error).forEach(tips::add);
+          if (tips.size() > 0) o.add("reasons", tips);
+        }
       } catch (RuntimeException failure) {
         o.addProperty("status", "unverified");
         o.addProperty("dispatch_result_unknown", true);
@@ -377,5 +396,61 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
     o.addProperty("business_success", false);
     o.addProperty("next", "转移可能填草稿或直接编码；先inspect_gui检查槽与样板NBT，再决定编码，不重复触发。");
     return o;
+  }
+
+  /** JEI COSMETIC errors are display-only hints and must not block a legitimate transfer. */
+  static boolean blocksTransfer(mezz.jei.api.recipe.transfer.IRecipeTransferError error) {
+    return error != null
+        && error.getType() != mezz.jei.api.recipe.transfer.IRecipeTransferError.Type.COSMETIC;
+  }
+
+  static List<String> extractTransferErrorTips(
+      mezz.jei.api.recipe.transfer.IRecipeTransferError error) {
+    if (error == null) return List.of();
+    Set<String> ordered = new LinkedHashSet<>();
+    var builder =
+        new mezz.jei.api.gui.builder.ITooltipBuilder() {
+          private final List<com.mojang.datafixers.util.Either<net.minecraft.network.chat.FormattedText, net.minecraft.world.inventory.tooltip.TooltipComponent>> lines =
+              new ArrayList<>();
+
+          @Override
+          public void add(net.minecraft.network.chat.FormattedText component) {
+            if (component != null) {
+              lines.add(com.mojang.datafixers.util.Either.left(component));
+              String text = component.getString();
+              if (text != null && !text.isBlank()) ordered.add(text);
+            }
+          }
+
+          @Override
+          public void addAll(java.util.Collection<? extends net.minecraft.network.chat.FormattedText> components) {
+            if (components != null) components.forEach(this::add);
+          }
+
+          @Override
+          public void add(net.minecraft.world.inventory.tooltip.TooltipComponent component) {
+            if (component != null) lines.add(com.mojang.datafixers.util.Either.right(component));
+          }
+
+          @Override
+          public void addKeyUsageComponent(String translationKey, mezz.jei.api.runtime.IJeiKeyMapping keyMapping) {}
+
+          @Override
+          public void setIngredient(ITypedIngredient<?> typedIngredient) {}
+
+          @Override
+          public void clearIngredient() {}
+
+          @Override
+          public List<com.mojang.datafixers.util.Either<net.minecraft.network.chat.FormattedText, net.minecraft.world.inventory.tooltip.TooltipComponent>> getLines() {
+            return lines;
+          }
+
+        };
+    try {
+      error.getTooltip(builder);
+    } catch (RuntimeException | LinkageError ignored) {
+    }
+    return List.copyOf(ordered);
   }
 }

@@ -36,6 +36,11 @@ public final class ClientDebug {
     o.addProperty("fall_flying", p.isFallFlying());
     o.addProperty("flying", p.getAbilities().flying);
     o.addProperty("may_fly", p.getAbilities().mayfly);
+    o.addProperty("can_fly", dev.mibao.companion.neo.nav.client.ChunkNavSnapshotBuilder.hasFlightCapability(p));
+    o.addProperty(
+        "creative_flight",
+        p.getAttributes().hasAttribute(net.neoforged.neoforge.common.NeoForgeMod.CREATIVE_FLIGHT)
+            && p.getAttributeValue(net.neoforged.neoforge.common.NeoForgeMod.CREATIVE_FLIGHT) > 0.0);
     o.addProperty("saturation", p.getFoodData().getSaturationLevel());
     o.addProperty("experience_level", p.experienceLevel);
     o.addProperty("experience_progress", p.experienceProgress);
@@ -48,11 +53,10 @@ public final class ClientDebug {
     var effects = new JsonArray();
     for (var effect : p.getActiveEffects()) {
       var row = new JsonObject();
-      row.addProperty(
-          "id",
+      var key =
           net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT
-              .getKey(effect.getEffect())
-              .toString());
+              .getKey(effect.getEffect().value());
+      row.addProperty("id", key == null ? "" : key.toString());
       row.addProperty("amplifier", effect.getAmplifier());
       row.addProperty("duration_ticks", effect.getDuration());
       effects.add(row);
@@ -60,15 +64,15 @@ public final class ClientDebug {
     o.add("effects", effects);
     o.addProperty("chunk_x", pos.getX() >> 4);
     o.addProperty("chunk_z", pos.getZ() >> 4);
-    o.addProperty("dimension", mc.level.dimension().location().toString());
+    o.addProperty("dimension", mc.level.dimension().identifier().toString());
     o.addProperty("fps", mc.getFps());
     o.addProperty("block_light", mc.level.getBrightness(LightLayer.BLOCK, pos));
     o.addProperty("sky_light", mc.level.getBrightness(LightLayer.SKY, pos));
     mc.level
         .getBiome(pos)
         .unwrapKey()
-        .ifPresent(k -> o.addProperty("biome", k.location().toString()));
-    var ray = p.pick(Math.min(4.5, mc.gameMode.getPickRange()), 1, false);
+        .ifPresent(k -> o.addProperty("biome", k.identifier().toString()));
+    var ray = p.pick(Math.min(4.5, NeoItemCompat.blockReach()), 1, false);
     if (ray instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
       var h = new JsonObject();
       h.addProperty("x", hit.getBlockPos().getX());
@@ -91,7 +95,7 @@ public final class ClientDebug {
         state
             .getValues()
             .forEach(
-                (property, value) -> properties.addProperty(property.getName(), value.toString()));
+                pv -> properties.addProperty(pv.property().getName(), pv.valueName()));
         t.add("properties", properties);
         t.addProperty("fluid", state.getFluidState().toString());
         t.addProperty("block_light", mc.level.getBrightness(LightLayer.BLOCK, target));

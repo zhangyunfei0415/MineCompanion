@@ -135,6 +135,7 @@ public final class ToolMenu {
                   "rs_inventory",
                   "rs_fetch",
                   "rs_deposit",
+                  "machine_adapters",
                   "auto_action",
                   "run_order",
                   "logistics_status",
@@ -197,6 +198,7 @@ public final class ToolMenu {
                   "chop_wood",
                   "collect_items",
                   "break_block",
+                  "use_hand",
                   "auto_action",
                   "inspect_scene",
                   "inventory_memory",
@@ -237,6 +239,7 @@ public final class ToolMenu {
                   "bundle_inspect",
                   "bundle_adapt",
                   "bundle_pack",
+                  "machine_adapters",
                   "demo_summarize",
                   "gui_slot_target",
                   "click_slot",
@@ -347,16 +350,67 @@ public final class ToolMenu {
       return "gathering";
     if (text.matches("(?s).*(指令|创造|/give|/home|传送).*")) return "commands";
     if (text.matches("(?s).*(蓝图|blueprint|litematic|schematic).*")) return "construction";
-    if (text.matches("(?s).*(任务书|gui|界面|按钮|tooltip).*")) return "gui";
-    if (text.matches("(?s).*(整平|平地|填平|区域填充|水田开荒|terraform).*")) return "construction";
-    if (text.matches("(?s).*(平台|搭建|建造|回滚|撤销|恢复方块|桥|照明|火把).*")) return "construction";
+    if (text.matches("(?s).*(任务书|ftbquests|quest).*")) return "gui";
     if (text.matches("(?s).*(?<![a-z0-9_])(?:ae2?|rs)(?![a-z0-9_]).*")
         || text.matches("(?s).*(applied energistics|refined storage|应用能源|精致存储|recipe|样板|配方|合成|制作|做饭|烹饪|生产|熔炼|酿造|抗火药水|治疗药水|机器|附魔|铁砧|改名|修理|记忆包|本地化|适配).*"))
       return "production";
+    if (text.matches("(?s).*(gui|界面|按钮|tooltip).*")) return "gui";
+    if (text.matches("(?s).*(整平|平地|填平|区域填充|水田开荒|terraform).*")) return "construction";
+    if (text.matches("(?s).*(平台|搭建|建造|回滚|撤销|恢复方块|桥|照明|火把).*")) return "construction";
     if (text.matches("(?s).*(农|种|收割|骨粉|田|作物|甘蔗|竹子|仙人掌|南瓜|西瓜).*")) return "farming";
     if (text.matches("(?s).*(战斗|攻击|防身|怪).*")) return "combat";
     if (text.matches("(?s).*(采|挖|矿|砍|木|拾取|收集|钓鱼|fishing).*")) return "gathering";
     return "logistics";
+  }
+
+  public static String currentMenuKind() {
+    try {
+      var mc = net.minecraft.client.Minecraft.getInstance();
+      if (mc == null || mc.player == null) return "";
+      if (mc.screen != null) {
+        String screenCls = mc.screen.getClass().getName().toLowerCase(Locale.ROOT);
+        if (screenCls.contains("ftbquests") || screenCls.contains("questscreen")) {
+          return "ftbquests:" + mc.screen.getClass().getSimpleName();
+        }
+      }
+      var menu = mc.player.containerMenu;
+      if (menu == null || menu == mc.player.inventoryMenu) return "";
+      String aeKind = AeWorkflowBridge.kind(menu);
+      if (!"unsupported".equals(aeKind)) return aeKind;
+      if (mc.screen
+          instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
+        var key = net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType());
+        if (key != null) {
+          String id = key.toString();
+          return id.startsWith("ae2:") ? id : "container:" + id;
+        }
+        return "container:" + menu.getClass().getSimpleName();
+      }
+      return "";
+    } catch (RuntimeException | LinkageError e) {
+      return "";
+    }
+  }
+
+  public static String suggestedProfileForTool(String toolName) {
+    if (toolName == null || toolName.isBlank()) return "auto";
+    if (COMMON.contains(toolName)) return "common";
+    for (String candidate :
+        List.of(
+            "production",
+            "logistics",
+            "gui",
+            "gathering",
+            "construction",
+            "farming",
+            "follow",
+            "combat",
+            "commands")) {
+      if (PROFILES.getOrDefault(candidate, Set.of()).contains(toolName)) {
+        return candidate;
+      }
+    }
+    return "all";
   }
 
   public static JsonObject use(String requested, String task) {
@@ -421,8 +475,12 @@ public final class ToolMenu {
   }
 
   public static JsonArray select(
-      JsonArray all, String taskInstanceId, String task, String activeMenuKind,
-      Set<String> installed, boolean deepSeekContractView) {
+      JsonArray all,
+      String taskInstanceId,
+      String task,
+      String activeMenuKind,
+      Set<String> installed,
+      boolean deepSeekContractView) {
     String profile = resolveProfile(taskInstanceId, task, activeMenuKind);
     var allowed = PROFILES.getOrDefault(profile, Set.of());
     boolean columnCrops = profile.equals("farming") && task != null

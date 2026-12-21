@@ -42,7 +42,7 @@ public final class EnvironmentWatch {
     if (player.isSleeping()) {
       daysSinceSleep = 0;
     }
-    long dayTime = level.getDayTime();
+    long dayTime = level.getDefaultClockTime();
     if (hasSky) {
       long dayIdx = Math.floorDiv(dayTime, 24000L);
       if (lastDayIndex >= 0 && dayIdx > lastDayIndex) {

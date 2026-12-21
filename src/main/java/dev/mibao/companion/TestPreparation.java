@@ -3,7 +3,7 @@ package dev.mibao.companion;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 
@@ -74,10 +74,10 @@ public final class TestPreparation {
       }
       if (expected == null) {
         String base = id.split("#", 2)[0];
-        var key = ResourceLocation.tryParse(base);
+        var key = Identifier.tryParse(base);
         if (key == null || !BuiltInRegistries.ITEM.containsKey(key))
           throw new IllegalArgumentException("未知物品注册ID");
-        expected = new ItemStack(BuiltInRegistries.ITEM.get(key));
+        expected = new ItemStack(BuiltInRegistries.ITEM.getValue(key));
         if (id.contains("#")) {
           boolean found = false;
           var rows = RecipeBridge.require().items(base, 0, 40).getAsJsonArray("items");
@@ -86,7 +86,8 @@ public final class TestPreparation {
             if (e.get("fingerprint").getAsString().equals(id)) {
               if (e.has("nbt"))
                 try {
-                  expected.setTag(net.minecraft.nbt.TagParser.parseTag(e.get("nbt").getAsString()));
+                  NeoItemCompat.applyTagOrPatch(
+                      expected, net.minecraft.nbt.TagParser.parseCompoundFully(e.get("nbt").getAsString()));
                 } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
                   throw new IllegalArgumentException("JEI变体NBT不可解析");
                 }

@@ -1,22 +1,19 @@
 package dev.mibao.companion;
 
 import com.google.gson.*;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 
 /** Local recipe desk. Human clicks query or display definitions, never start production. */
-public final class RecipeBrowserScreen extends Screen {
+public final class RecipeBrowserScreen extends Screen implements Panel.ManagedScreen {
   private final Screen parent;
   private EditBox search;
   private String query = "minecraft:iron_ingot", mode = "items", status = "按名称或ID搜索物品，再查看做法或用途";
   private int offset;
   private JsonArray rows = new JsonArray();
   private boolean more;
-  private static final ResourceLocation ART =
-      new ResourceLocation(Companion.ID, "textures/gui/workshop-077.png");
 
   public RecipeBrowserScreen(Screen parent) {
     super(Component.literal("配方工坊"));
@@ -201,21 +198,32 @@ public final class RecipeBrowserScreen extends Screen {
   }
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float partial) {
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
+
+  @Override
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partial) {
     UiTheme t = UiTheme.current();
     g.fill(0, 0, width, height, t.backdrop());
     UiDraw.fillRounded(g, 10, 8, width - 20, height - 16, t.windowBg(), t.border());
     UiDraw.fillAuroraBar(g, 11, 9, width - 22, 2, t);
 
     if (width > 360) {
-      g.setColor(1, 1, 1, 0.85f);
-      g.blit(ART, width - 82, 13, 60, 38, 0, 0, 1536, 1024, 1536, 1024);
-      g.setColor(1, 1, 1, 1);
+      int rx = width - 82, ry = 13, rw = 60, rh = 34;
+      UiDraw.fillCard(g, rx, ry, rw, rh, t);
+      UiDraw.fillHGradient(g, rx + 1, ry + 1, rw - 2, 3, t.accent(), t.accentAlt());
+      UiDraw.fillHGradient(
+          g,
+          rx + 2,
+          ry + 6,
+          rw - 4,
+          rh - 8,
+          UiTheme.withAlpha(t.accent(), 24),
+          UiTheme.withAlpha(t.accentAlt(), 24));
     }
-    g.drawString(font, "配方工坊 · Recipe Studio", 20, 18, t.accent(), false);
-    g.drawString(font, "材料 · 工序 · 实际核验", 20, 34, t.textSecondary(), false);
+    g.text(font, "配方工坊 · Recipe Studio", 20, 18, t.accent(), false);
+    g.text(font, "材料 · 工序 · 实际核验", 20, 34, t.textSecondary(), false);
     g.fill(18, 52, width - 18, 53, t.border());
-    g.drawString(
+    g.text(
         font,
         font.plainSubstrByWidth(status == null ? "操作失败" : status, width - 40),
         20,
@@ -231,9 +239,9 @@ public final class RecipeBrowserScreen extends Screen {
       String detail = Agent.str(r, mode.equals("items") ? "item" : "recipe_id", "");
       if (mode.equals("items") && r.has("nbt")) detail += " [NBT变体]";
       int space = width - (mode.equals("items") ? 124 : 180);
-      g.drawString(
+      g.text(
           font, font.plainSubstrByWidth(label, Math.max(40, space)), 28, y + 7, t.text(), false);
-      g.drawString(
+      g.text(
           font,
           font.plainSubstrByWidth(detail, Math.max(40, space)),
           28,
@@ -241,7 +249,7 @@ public final class RecipeBrowserScreen extends Screen {
           t.textSecondary(),
           false);
     }
-    super.render(g, mx, my, partial);
+    super.extractRenderState(g, mx, my, partial);
   }
 
   @Override

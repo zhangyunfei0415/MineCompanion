@@ -9,15 +9,15 @@ import net.minecraft.world.item.ItemStack;
 
 public final class LogisticsRuntime {
   public static String dimension() {
-    return Minecraft.getInstance().level.dimension().location().toString();
+    return Minecraft.getInstance().level.dimension().identifier().toString();
   }
 
   public static String filter(String item) {
     if (item.contains("#")) return item;
-    var key = net.minecraft.resources.ResourceLocation.tryParse(item);
+    var key = net.minecraft.resources.Identifier.tryParse(item);
     if (key == null || !BuiltInRegistries.ITEM.containsKey(key))
       throw new IllegalArgumentException("未知物品ID");
-    return WorldSense.fingerprint(new ItemStack(BuiltInRegistries.ITEM.get(key)));
+    return WorldSense.fingerprint(new ItemStack(BuiltInRegistries.ITEM.getValue(key)));
   }
 
   public static int count(String item) {
@@ -55,8 +55,8 @@ public final class LogisticsRuntime {
       net.minecraft.world.item.crafting.CraftingRecipe recipe) {
     if (!(Agent.routine instanceof LogisticsTask)) return;
     Map<String, Integer> actual = new HashMap<>();
-    for (var stack : Minecraft.getInstance().player.getInventory().items)
-      if (!stack.isEmpty() && !stack.hasTag())
+    for (var stack : Minecraft.getInstance().player.getInventory().getNonEquipmentItems())
+      if (!stack.isEmpty() && !NeoItemCompat.hasTag(stack))
         actual.merge(
             BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
             stack.getCount(),
@@ -67,9 +67,9 @@ public final class LogisticsRuntime {
       if (usable == entry.getValue()) continue;
       var stack =
           new ItemStack(
-              BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.tryParse(id)));
+              BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.tryParse(id)));
       int candidates =
-          (int) recipe.getIngredients().stream().filter(i -> !i.isEmpty() && i.test(stack)).count();
+          (int) ClientRecipes.nonEmptyIngredients(recipe).stream().filter(i -> !i.isEmpty() && i.test(stack)).count();
       if (candidates > usable)
         throw new IllegalArgumentException("配方可能消耗常备/待办预留或固定物资 " + id + "，请补料或调整配方，不重复试填");
     }

@@ -11,8 +11,8 @@ public final class ColumnProbe {
     BlockPos best = null;
     double score = Double.MAX_VALUE;
     var level = Minecraft.getInstance().level;
-    for (int y = Math.max(level.getMinBuildHeight() + 1, reference - range);
-        y <= Math.min(level.getMaxBuildHeight() - 2, reference + range);
+    for (int y = Math.max(level.getMinY() + 1, reference - range);
+        y <= Math.min(level.getMaxY() - 1, reference + range);
         y++) {
       BlockPos cell = new BlockPos(x, y, z);
       if (!level.hasChunkAt(cell) || !Navigator.stand(cell)) continue;
@@ -52,8 +52,8 @@ public final class ColumnProbe {
         }
         var candidates = new JsonArray();
         if (loaded)
-          for (int y = Math.max(mc.level.getMinBuildHeight() + 1, reference - range);
-              y <= Math.min(mc.level.getMaxBuildHeight() - 2, reference + range);
+          for (int y = Math.max(mc.level.getMinY() + 1, reference - range);
+              y <= Math.min(mc.level.getMaxY() - 1, reference + range);
               y++) {
             var candidate = new BlockPos(x + dx, y, z + dz);
             if (!Navigator.stand(candidate)) continue;
@@ -68,7 +68,7 @@ public final class ColumnProbe {
       }
     JsonObject result = new JsonObject();
     result.add("columns", columns);
-    result.addProperty("dimension", mc.level.dimension().location().toString());
+    result.addProperty("dimension", mc.level.dimension().identifier().toString());
     result.addProperty("source", "loaded_client_collision_shapes");
     result.addProperty("reference_y", reference);
     result.addProperty("selection", "nearest_collision_support_to_reference_y");

@@ -62,7 +62,7 @@ public final class ActionTrace {
     r.addProperty(
         "foreground_physical",
         org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(
-                mc.getWindow().getWindow(), org.lwjgl.glfw.GLFW.GLFW_FOCUSED)
+                mc.getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_FOCUSED)
             == 1);
     r.addProperty("screen", mc.screen == null ? "world" : mc.screen.getClass().getName());
     r.addProperty("phase", "running");

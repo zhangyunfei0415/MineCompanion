@@ -47,7 +47,7 @@ public final class InventoryMemory {
     long now = System.currentTimeMillis();
     var o = new JsonObject();
     o.addProperty("player", player());
-    o.addProperty("dimension", mc().level.dimension().location().toString());
+    o.addProperty("dimension", mc().level.dimension().identifier().toString());
     o.addProperty("observed_at", now);
     o.addProperty("source", "client_inventory");
     o.addProperty("session", session);
@@ -64,7 +64,7 @@ public final class InventoryMemory {
         v.addProperty("durability_remaining", s.getMaxDamage() - s.getDamageValue());
         v.addProperty("durability_maximum", s.getMaxDamage());
         var identity = s.copy();
-        if (identity.hasTag()) identity.getTag().remove("Damage");
+        identity.setDamageValue(0);
         v.addProperty("quantity_fingerprint", WorldSense.fingerprint(identity));
       }
       slots.add(v);
@@ -86,7 +86,7 @@ public final class InventoryMemory {
     if (full) {
       var confirmed = new JsonObject();
       confirmed.addProperty("confirmed_at", InventoryEvidence.receivedAt);
-      confirmed.addProperty("dimension", mc().level.dimension().location().toString());
+      confirmed.addProperty("dimension", mc().level.dimension().identifier().toString());
       confirmed.addProperty("historical", true);
       confirmed.add("slots", slots.deepCopy());
       confirmed.add("cursor", o.get("cursor").deepCopy());

@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
@@ -47,7 +47,7 @@ public final class RollbackJob extends Actions.Job {
     if (recordingSuppressed || pos == null || beforeState == null) return;
     var mc = mc();
     if (mc.level == null || Store.data == null) return;
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     String beforeId = BuiltInRegistries.BLOCK.getKey(beforeState.getBlock()).toString();
     if (BlueprintFormat.isAirBlock(beforeId)) return;
     RollbackJournal.record(
@@ -78,7 +78,7 @@ public final class RollbackJob extends Actions.Job {
     if (recordingSuppressed || pos == null || afterState == null) return;
     var mc = mc();
     if (mc.level == null || Store.data == null) return;
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     String beforeId =
         beforeState == null
             ? "minecraft:air"
@@ -130,7 +130,7 @@ public final class RollbackJob extends Actions.Job {
       finish("失败：[WRONG_CONTEXT] 世界未就绪");
       return;
     }
-    String currentDim = mc.level.dimension().location().toString();
+    String currentDim = mc.level.dimension().identifier().toString();
     Actions.status =
         "物理回滚中 · "
             + cursor
@@ -284,9 +284,9 @@ public final class RollbackJob extends Actions.Job {
 
   private boolean hasBagItem(String itemId) {
     if (itemId == null || itemId.isBlank()) return false;
-    var rl = ResourceLocation.tryParse(itemId);
+    var rl = Identifier.tryParse(itemId);
     if (rl == null || !BuiltInRegistries.ITEM.containsKey(rl)) return false;
-    var item = BuiltInRegistries.ITEM.get(rl);
+    var item = BuiltInRegistries.ITEM.getValue(rl);
     if (!(item instanceof BlockItem)) return false;
     var p = mc().player;
     if (p == null) return false;

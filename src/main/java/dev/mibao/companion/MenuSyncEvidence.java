@@ -5,9 +5,6 @@ import java.util.function.BiPredicate;
 
 /** Server receipt evidence, separate from the menu's locally predicted contents. */
 public final class MenuSyncEvidence<T> {
-  static boolean acceptsMenuSlot(int packetMenu, int activeMenu, boolean hotbar, boolean creativeCatalog) {
-    return packetMenu == 0 && hotbar || packetMenu == activeMenu && !(packetMenu == 0 && creativeCatalog);
-  }
   private final BiPredicate<T, T> same;
   private Object owner;
   private int id, state;

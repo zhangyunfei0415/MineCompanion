@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
@@ -19,7 +19,7 @@ final class RegionSurvey {
   final Set<BlockPos> torchSites = new HashSet<>();
   final JsonArray matches = new JsonArray();
   private final String filter;
-  private final ResourceLocation id;
+  private final Identifier id;
   private final boolean lights;
   private int cursor, unknown, observed, surfaces, matching;
   private int outsideWorld;
@@ -42,7 +42,7 @@ final class RegionSurvey {
     threshold = SkillCatalog.bounded(args, "min_light", 8, 1, 15);
     this.lights = lights;
     filter = lights ? "" : SkillCatalog.required(args, "block");
-    id = ResourceLocation.tryParse(filter.startsWith("#") ? filter.substring(1) : filter);
+    id = Identifier.tryParse(filter.startsWith("#") ? filter.substring(1) : filter);
     if (!lights
         && (id == null || !filter.startsWith("#") && !BuiltInRegistries.BLOCK.containsKey(id)))
       throw new IllegalArgumentException("[INVALID_ARGUMENT] block须为注册ID或#标签");
@@ -77,7 +77,7 @@ final class RegionSurvey {
       int i = cursor++;
       BlockPos pos =
           origin.offset(i % side - radius, i / (side * side) - vertical, i / side % side - radius);
-      if (pos.getY() < level.getMinBuildHeight() || pos.getY() >= level.getMaxBuildHeight()) {
+      if (pos.getY() < level.getMinY() || pos.getY() >= (level.getMaxY() + 1)) {
         outsideWorld++;
         continue;
       }
@@ -161,7 +161,7 @@ final class RegionSurvey {
     var result = new JsonObject();
     var level = Minecraft.getInstance().level;
     result.addProperty("source", "loaded_client_region");
-    result.addProperty("dimension", level.dimension().location().toString());
+    result.addProperty("dimension", level.dimension().identifier().toString());
     result.addProperty("observed_tick", level.getGameTime());
     result.addProperty("observed_cells", observed);
     result.addProperty("unknown_cells", unknown + staleSamples.size());

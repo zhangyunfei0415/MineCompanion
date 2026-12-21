@@ -39,7 +39,7 @@ final class WirelessTerminalAdapter {
     var menu = mc.player.containerMenu;
     String menuClass = menu.getClass().getName();
     boolean wireless = isWirelessMenuClass(menuClass);
-    String dim = mc.level.dimension().location().toString();
+    String dim = mc.level.dimension().identifier().toString();
     if (!wireless) {
       return new Binding(false, false, menuClass, "", "wired_or_other", menu.containerId, dim, "unknown", "");
     }
@@ -88,7 +88,7 @@ final class WirelessTerminalAdapter {
           "随身及穿戴栏均找不到已绑定的无线终端（可能换手/收纳/丢弃），失效且不读旧网络");
     }
     String fp = WorldSense.fingerprint(found);
-    boolean hasLinkTag = found.hasTag();
+    boolean hasLinkTag = NeoItemCompat.hasTag(found);
     if (!hasLinkTag) {
       return new Binding(
           false,

@@ -46,8 +46,8 @@ public final class DynamicScene {
             e ->
                 e.isAlive()
                     && (e instanceof LivingEntity
-                        || e instanceof net.minecraft.world.entity.vehicle.Boat
-                        || e instanceof net.minecraft.world.entity.vehicle.AbstractMinecart
+                        || e instanceof net.minecraft.world.entity.vehicle.boat.Boat
+                        || e instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart
                         || e instanceof net.minecraft.world.entity.decoration.HangingEntity
                         || e instanceof ItemEntity
                         || e instanceof net.minecraft.world.entity.projectile.Projectile));
@@ -86,30 +86,30 @@ public final class DynamicScene {
                 || Objects.equals(HuntJob.focus, e.getUUID()));
       }
       if (e instanceof AgeableMob ageable) o.addProperty("baby", ageable.isBaby());
-      if (e instanceof net.minecraft.world.entity.animal.Sheep sheep) {
+      if (e instanceof net.minecraft.world.entity.animal.sheep.Sheep sheep) {
         o.addProperty("sheared", sheep.isSheared());
         o.addProperty("wool_color", sheep.getColor().getName());
       }
       if (e instanceof TamableAnimal pet) {
         o.addProperty("tamed", pet.isTame());
         o.addProperty("sitting", pet.isInSittingPose());
-        if (pet.getOwnerUUID() != null) o.addProperty("owner_uuid", pet.getOwnerUUID().toString());
+        if (pet.getOwnerReference() != null) o.addProperty("owner_uuid", pet.getOwnerReference().getUUID().toString());
       }
-      if (e instanceof net.minecraft.world.entity.animal.horse.AbstractHorse horse) {
+      if (e instanceof net.minecraft.world.entity.animal.equine.AbstractHorse horse) {
         o.addProperty("tamed", horse.isTamed());
         o.addProperty("saddled", horse.isSaddled());
       }
-      if (e instanceof net.minecraft.world.entity.animal.Pig pig)
+      if (e instanceof net.minecraft.world.entity.animal.pig.Pig pig)
         o.addProperty("saddled", pig.isSaddled());
       if (e instanceof net.minecraft.world.entity.monster.Strider strider)
         o.addProperty("saddled", strider.isSaddled());
-      if (e instanceof net.minecraft.world.entity.npc.Villager villager) {
+      if (e instanceof net.minecraft.world.entity.npc.villager.Villager villager) {
         o.addProperty(
             "profession",
             BuiltInRegistries.VILLAGER_PROFESSION
-                .getKey(villager.getVillagerData().getProfession())
+                .getKey(villager.getVillagerData().profession().value())
                 .toString());
-        o.addProperty("trade_level", villager.getVillagerData().getLevel());
+        o.addProperty("trade_level", villager.getVillagerData().level());
       }
       if (e instanceof ItemEntity item) {
         o.add("stack", Actions.item(item.getItem()));
@@ -117,7 +117,7 @@ public final class DynamicScene {
         for (int n = 0; n < 36; n++) {
           var s = mc.player.getInventory().getItem(n);
           if (s.isEmpty()) capacity += item.getItem().getMaxStackSize();
-          else if (net.minecraft.world.item.ItemStack.isSameItemSameTags(s, item.getItem()))
+          else if (NeoItemCompat.isSameItemSameTags(s, item.getItem()))
             capacity += Math.max(0, s.getMaxStackSize() - s.getCount());
         }
         o.addProperty("inventory_capacity_for_stack", capacity);

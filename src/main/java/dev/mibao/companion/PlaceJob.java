@@ -106,10 +106,10 @@ public final class PlaceJob extends Actions.Job {
   public PlaceJob(String item, BlockPos position, int stanceRadius, Consumer<String> done) {
     super(done);
     filter = item;
-    var itemKey = net.minecraft.resources.ResourceLocation.tryParse(item.split("#", 2)[0]);
+    var itemKey = net.minecraft.resources.Identifier.tryParse(item.split("#", 2)[0]);
     if (itemKey != null
         && BuiltInRegistries.ITEM.containsKey(itemKey)
-        && !(BuiltInRegistries.ITEM.get(itemKey) instanceof BlockItem))
+        && !(BuiltInRegistries.ITEM.getValue(itemKey) instanceof BlockItem))
       throw new IllegalArgumentException(
           "[ITEM_REQUIRES_USE] 不是普通BlockItem（可能为AE部件）；使用interact_block指定真实支撑坐标和face安装，不是缺少材料");
     pos = position;
@@ -194,7 +194,7 @@ public final class PlaceJob extends Actions.Job {
           if (ready == 0) return;
           slot = prepare.readySlot;
         }
-        mc().player.getInventory().selected = slot;
+        mc().player.getInventory().setSelectedSlot(slot);
       } else {
         int r = prepare.tick();
         if (r < 0) {
@@ -202,7 +202,7 @@ public final class PlaceJob extends Actions.Job {
           return;
         }
         if (r == 0) return;
-        mc().player.getInventory().selected = prepare.readySlot;
+        mc().player.getInventory().setSelectedSlot(prepare.readySlot);
       }
       var stack = mc().player.getMainHandItem();
       block = ((BlockItem) stack.getItem()).getBlock();
@@ -401,7 +401,7 @@ public final class PlaceJob extends Actions.Job {
       if (player.connection != null) {
         player.connection.send(
             new ServerboundMovePlayerPacket.Rot(
-                player.getYRot(), player.getXRot(), player.onGround()));
+                player.getYRot(), player.getXRot(), player.onGround(), player.horizontalCollision));
       }
       if (!dispatchGuard.getAsBoolean()) {
         finish("失败：[CHECKPOINT_WRITE_FAILED] 现场或工程断点未通过派发前复核，未放置。");

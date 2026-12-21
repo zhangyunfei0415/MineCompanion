@@ -13,7 +13,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 
 /**
  * Thin Minecraft runtime adapter executing {@link GenericMachineEngine} against any loaded custom
@@ -81,7 +81,7 @@ final class GenericMachineJob extends Actions.Job {
           stack.isEmpty()
               ? Set.of()
               : stack
-                  .getTags()
+                  .tags()
                   .limit(32)
                   .map(tk -> tk.location().toString())
                   .collect(Collectors.toUnmodifiableSet());
@@ -140,7 +140,7 @@ final class GenericMachineJob extends Actions.Job {
     String cursorId =
         carried.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(carried.getItem()).toString();
     String cursorFp = carried.isEmpty() ? "" : WorldSense.fingerprint(carried);
-    String dim = mc.level == null ? "" : mc.level.dimension().location().toString();
+    String dim = mc.level == null ? "" : mc.level.dimension().identifier().toString();
     return new GenericMachineLayoutResolver.LiveMenuObservation(
         dim,
         blockId,
@@ -327,7 +327,7 @@ final class GenericMachineJob extends Actions.Job {
     @Override
     public boolean clickSlot(int menuSlot, int button, String clickType) {
       if (mc.player == null || mc.player.containerMenu == null) return false;
-      ClickType type = ClickType.valueOf(clickType);
+      ContainerInput type = ContainerInput.valueOf(clickType);
       Actions.click(menuSlot, button, type);
       GuiContext.invalidate();
       return true;
@@ -342,7 +342,7 @@ final class GenericMachineJob extends Actions.Job {
         AbstractWidget w = widgets.get(idx);
         if (w.active && w.visible) {
           if (w instanceof AbstractButton b) {
-            b.onPress();
+            b.onPress(new net.minecraft.client.input.MouseButtonInfo(0, 0));
             GuiContext.invalidate();
             return true;
           }

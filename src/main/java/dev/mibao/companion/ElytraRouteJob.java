@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.item.ElytraItem;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
@@ -28,7 +28,7 @@ final class ElytraRouteJob extends Actions.Job {
     if (p.onGround() || p.isPassenger() || p.isInWater() || p.isInLava())
       throw new IllegalArgumentException("[FLIGHT_START_REQUIRED] 先从安全高台离地，或在已滑翔时开始");
     var elytra = p.getItemBySlot(EquipmentSlot.CHEST);
-    if (!elytra.is(Items.ELYTRA) || !ElytraItem.isFlyEnabled(elytra))
+    if (!elytra.is(Items.ELYTRA) || !elytra.has(DataComponents.GLIDER) || elytra.nextDamageWillBreak())
       throw new IllegalArgumentException("[ELYTRA_REQUIRED] 胸甲槽需要耐久可用的鞘翅");
     double distance = horizontal(p.position());
     double drop = p.getY() - landing.getY();
@@ -102,9 +102,8 @@ final class ElytraRouteJob extends Actions.Job {
       for (int i = 0; i < 9; i++) {
         var stack = p.getInventory().getItem(i);
         if (!stack.is(Items.FIREWORK_ROCKET)) continue;
-        var fireworks = stack.getTagElement("Fireworks");
-        if (fireworks != null
-            && !fireworks.getList("Explosions", net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty()) continue;
+        var fireworks = stack.get(net.minecraft.core.component.DataComponents.FIREWORKS);
+        if (fireworks != null && !fireworks.explosions().isEmpty()) continue;
         safeRocket = WorldSense.fingerprint(stack);
         rocketSlot = i;
         break;
@@ -114,11 +113,11 @@ final class ElytraRouteJob extends Actions.Job {
         return;
       }
       // Inline hotbar use keeps steering and clearAhead running during the boost.
-      int previous = p.getInventory().selected;
+      int previous = p.getInventory().getSelectedSlot();
       boostCount = p.getInventory().getItem(rocketSlot).getCount();
-      p.getInventory().selected = rocketSlot;
+      p.getInventory().setSelectedSlot(rocketSlot);
       var used = mc.gameMode.useItem(p, net.minecraft.world.InteractionHand.MAIN_HAND);
-      p.getInventory().selected = previous;
+      p.getInventory().setSelectedSlot(previous);
       boostSlot = rocketSlot;
       boostWait = 0;
       boostReceipt =

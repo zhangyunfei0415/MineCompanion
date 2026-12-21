@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.*;
 import net.minecraft.world.phys.*;
 
@@ -46,7 +46,7 @@ public final class RangedHuntJob extends Actions.Job {
     this.radius = radius;
     this.allowCreeper = allowCreeper;
     center = mc().player.blockPosition();
-    oldSlot = mc().player.getInventory().selected;
+    oldSlot = mc().player.getInventory().getSelectedSlot();
     TaskReadiness.requireWorld(true);
     boolean accepted =
         allowCreeper && "minecraft:creeper".equals(type)
@@ -59,7 +59,7 @@ public final class RangedHuntJob extends Actions.Job {
     int n = 0;
     for (int i = 0; i < 41; i++) {
       var s = mc().player.getInventory().getItem(i);
-      if (s.is(Items.ARROW) && !s.hasTag()) n += s.getCount();
+      if (s.is(Items.ARROW) && !NeoItemCompat.hasTag(s)) n += s.getCount();
     }
     return n;
   }
@@ -76,7 +76,7 @@ public final class RangedHuntJob extends Actions.Job {
         return;
       }
       if (r > 0) {
-        mc().player.getInventory().selected = prepare.readySlot;
+        mc().player.getInventory().setSelectedSlot(prepare.readySlot);
         prepare = null;
       }
       return;
@@ -170,7 +170,7 @@ public final class RangedHuntJob extends Actions.Job {
         result("需要有耐久的原版弓");
         return;
       }
-      if (found < 9) mc().player.getInventory().selected = found;
+      if (found < 9) mc().player.getInventory().setSelectedSlot(found);
       else {
         String fp = WorldSense.fingerprint(mc().player.getInventory().getItem(found));
         prepare = InventoryMove.ensure(s -> !s.isEmpty() && WorldSense.fingerprint(s).equals(fp));
@@ -270,7 +270,7 @@ public final class RangedHuntJob extends Actions.Job {
       nav.stop();
       stance = null;
       var ammo = mc().player.getProjectile(mc().player.getMainHandItem());
-      if (!ammo.is(Items.ARROW) || ammo.hasTag()) {
+      if (!ammo.is(Items.ARROW) || NeoItemCompat.hasTag(ammo)) {
         result("基础弓模式只适配普通箭；未擅自使用药箭或未知弹药");
         return;
       }
@@ -380,9 +380,9 @@ public final class RangedHuntJob extends Actions.Job {
   private void cancelDraw() {
     if (drawing && mc().player != null) {
       // Cancel bow draw safely without calling releaseUsingItem (which fires an arrow on vanilla client).
-      int cur = mc().player.getInventory().selected;
+      int cur = mc().player.getInventory().getSelectedSlot();
       int other = (oldSlot >= 0 && oldSlot < 9 && oldSlot != cur) ? oldSlot : (cur + 1) % 9;
-      mc().player.getInventory().selected = other;
+      mc().player.getInventory().setSelectedSlot(other);
       if (mc().getConnection() != null) {
         mc().getConnection()
             .send(new net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket(other));
@@ -411,7 +411,7 @@ public final class RangedHuntJob extends Actions.Job {
     cancelDraw();
     if (prepare != null) prepare.stop();
     if (verify != null) verify.close();
-    if (mc().player != null) mc().player.getInventory().selected = oldSlot;
+    if (mc().player != null) mc().player.getInventory().setSelectedSlot(oldSlot);
     HuntJob.focus = null;
     HuntJob.detail = "战斗已停止";
     super.stop();

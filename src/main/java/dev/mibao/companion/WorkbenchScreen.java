@@ -3,7 +3,7 @@ package dev.mibao.companion;
 import com.google.gson.*;
 import java.util.*;
 import java.util.function.*;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -1338,10 +1338,10 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
           });
       SkillBundle b = eb.effective();
       var installed = new LinkedHashMap<String, String>();
-      net.minecraftforge.fml.ModList.get()
+      net.neoforged.fml.ModList.get()
           .getMods()
           .forEach(m -> installed.put(m.getModId(), m.getVersion().toString()));
-      String mcVer = net.minecraft.SharedConstants.getCurrentVersion().getName();
+      String mcVer = net.minecraft.SharedConstants.getCurrentVersion().name();
       String envKey = EnvironmentKey.current();
       var ts = BundleLibrary.buildTrackStatusJson(eb.upstream(), b, eb.adaptation(), installed.keySet(), envKey);
       String activeTrack = ts.get("active_track").getAsString();
@@ -1638,7 +1638,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               },
               "打开 bundles 目录",
               () ->
-                  net.minecraft.Util.getPlatform()
+                  net.minecraft.util.Util.getPlatform()
                       .openFile(
                           BundleLibrary.bundlesDir(SkillLibrary.root()).toFile()));
           row(
@@ -1775,7 +1775,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               },
               "打开技能文件夹",
               () ->
-                  net.minecraft.Util.getPlatform()
+                  net.minecraft.util.Util.getPlatform()
                       .openFile(SkillLibrary.root().resolve("skills").toFile()));
           mutedText("放入 JSON 后刷新；启用不代表运行或验证。地点参数填写当前世界命名地点。");
           var rows = SkillLibrary.list(query).getAsJsonArray("skills");
@@ -1862,7 +1862,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
           row(
               "打开知识目录",
               () ->
-                  net.minecraft.Util.getPlatform()
+                  net.minecraft.util.Util.getPlatform()
                       .openFile(SkillLibrary.root().resolve("knowledge").toFile()),
               "查看本地经验",
               () ->
@@ -1896,7 +1896,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   private void exploration() {
     UiTheme t = theme();
     var eg = ExplorationMemory.graph();
-    String curDim = minecraft.level == null ? "" : minecraft.level.dimension().location().toString();
+    String curDim = minecraft.level == null ? "" : minecraft.level.dimension().identifier().toString();
     long frontiers =
         eg == null
             ? 0
@@ -2121,7 +2121,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
 
   String capabilities() {
     var ids = new HashSet<String>();
-    net.minecraftforge.fml.ModList.get().getMods().forEach(m -> ids.add(m.getModId()));
+    net.neoforged.fml.ModList.get().getMods().forEach(m -> ids.add(m.getModId()));
     return Store.GSON.toJson(CapabilityCatalog.describe("", ids));
   }
 
@@ -2192,7 +2192,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     field("api/endpoint", "API 地址", Store.config.endpoint, v -> {});
     field("api/model", "模型名", Store.config.model, v -> {});
     var key = field("api/key", "API Key（仅保存本机）", Store.config.apiKey, v -> {});
-    key.setFormatter(
+    key.addFormatter(
         (v, i) ->
             net.minecraft.util.FormattedCharSequence.forward(
                 "•".repeat(v.length()), net.minecraft.network.chat.Style.EMPTY));
@@ -2308,7 +2308,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         });
     row(
         "查看导航后端",
-        () -> minecraft.setScreen(new NoticeScreen(this, BaritoneNavigation.status().toString())),
+        () -> minecraft.setScreen(new NoticeScreen(this, NavigationEngine.currentStatus().toString())),
         "查看输入能力与注册按键",
         () ->
             minecraft.setScreen(
@@ -2416,7 +2416,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         });
     if (value("team/online", "false").equals("true") && minecraft.getConnection() != null)
       for (var online : minecraft.getConnection().getOnlinePlayers().stream().limit(24).toList()) {
-        String name = online.getProfile().getName();
+        String name = online.getProfile().name();
         button(
             "选择在线玩家 · " + name,
             () -> {
@@ -2435,7 +2435,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               minecraft.getConnection() == null
                   ? null
                   : minecraft.getConnection().getPlayerInfo(name);
-          String uuid = online == null ? "" : online.getProfile().getId().toString();
+          String uuid = online == null ? "" : online.getProfile().id().toString();
           String oldName =
               Store.data.members.stream()
                   .filter(m -> m.id.equals(value("team/id", "")))
@@ -2858,9 +2858,11 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
 
   // --- Rendering & Input ---
 
+  @Override
+  public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float partial) {}
 
   @Override
-  public void render(GuiGraphics g, int mx, int my, float delta) {
+  public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
     UiTheme t = theme();
 
     // 1. Ambient backdrop + floating studio window
@@ -2874,14 +2876,14 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     g.fill(winX + box.nav(), winY + 3, winX + box.nav() + 1, winY + winH - 1, t.border());
 
     // Brand + Companion Name inside Rail (clean & non-clipped even at compact width)
-    g.drawString(
+    g.text(
         font,
         font.plainSubstrByWidth(Store.config.name, box.nav() - 16),
         winX + 10,
         winY + 10,
         t.text(),
         false);
-    g.drawString(
+    g.text(
         font,
         font.plainSubstrByWidth("v" + BuildInfo.VERSION, box.nav() - 16),
         winX + 10,
@@ -2903,14 +2905,14 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
                 + navTitle
                 + (section >= 0 ? " / " + DeskRoute.of(section, settings).title() : "");
     int topBtnReserve = box.width() >= 250 ? (Agent.enabled ? 156 : 110) : 72;
-    g.drawString(
+    g.text(
         font,
         font.plainSubstrByWidth(crumb, Math.max(40, box.width() - topBtnReserve)),
         box.left(),
         winY + 14,
         t.text(),
         false);
-    g.drawString(
+    g.text(
         font,
         font.plainSubstrByWidth(
             Hud.controlLine()
@@ -2944,7 +2946,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
       if (cmdProf.creativeBlockNbt || cmdProf.creativeItemComponents) {
         strip.append(" · 创造NBT");
       }
-      g.drawString(
+      g.text(
           font,
           font.plainSubstrByWidth(strip.toString(), Math.max(40, box.width() - recReserve - 6)),
           box.left(),
@@ -2954,7 +2956,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     }
 
     // Render Rail & Header Chrome Widgets outside content scissor
-    for (var cw : chromeWidgets) cw.render(g, mx, my, delta);
+    for (var cw : chromeWidgets) cw.extractRenderState(g, mx, my, delta);
 
     // 4. Scissored Scroll Viewport
     boolean mouseInView =
@@ -2997,7 +2999,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               UiTheme.withAlpha(bc, 110));
           rightReserve += bw + 8;
         }
-        g.drawString(
+        g.text(
             font,
             font.plainSubstrByWidth(c.title(), Math.max(20, c.w() - rightReserve - 10)),
             c.x() + 8,
@@ -3012,7 +3014,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     for (var l : lines) {
       int ly = l.y() - scroll;
       if (ly + 11 >= box.top() && ly <= box.bottom())
-        g.drawString(font, l.text(), l.x(), ly, l.color(), false);
+        g.text(font, l.text(), l.x(), ly, l.color(), false);
     }
     for (var b : badges) {
       int by = b.y() - scroll;
@@ -3031,7 +3033,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
       int ky = k.y() - scroll;
       if (ky + 16 >= box.top() && ky <= box.bottom()) {
         int kw = UiDraw.drawKeycap(g, font, k.x() + 2, ky, k.key(), t);
-        g.drawString(
+        g.text(
             font,
             font.plainSubstrByWidth(k.action(), Math.max(20, k.w() - kw - 12)),
             k.x() + kw + 10,
@@ -3043,7 +3045,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
 
     // Render Scrollable Content Widgets
     for (var sw : contentWidgets) {
-      if (sw.widget().visible) sw.widget().render(g, contentMx, contentMy, delta);
+      if (sw.widget().visible) sw.widget().extractRenderState(g, contentMx, contentMy, delta);
     }
 
     g.disableScissor();
@@ -3061,7 +3063,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         BuildInfo.ID
             + (ms > 0 ? " · 滚轮或右侧滚动条查看更多" : " · 本地工作台")
             + (!dirtyKeys.isEmpty() ? " · 存在未保存输入草稿" : "");
-    g.drawString(
+    g.text(
         font,
         font.plainSubstrByWidth(footerText, box.width()),
         box.left(),
@@ -3120,7 +3122,9 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   }
 
   @Override
-  public boolean mouseClicked(double mx, double my, int button) {
+  public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean isDoubleClick) {
+    double mx = event.x(), my = event.y();
+    int button = event.button();
     int sbX = winX + winW - 9;
     if (button == 0 && maxScroll() > 0 && mx >= sbX - 6 && mx <= sbX + 10 && my >= box.top() && my <= box.bottom()) {
       draggingScrollbar = true;
@@ -3130,7 +3134,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     }
     for (int i = chromeWidgets.size() - 1; i >= 0; i--) {
       var cw = chromeWidgets.get(i);
-      if (cw.mouseClicked(mx, my, button)) {
+      if (cw.mouseClicked(event, isDoubleClick)) {
         setFocused(cw);
         if (button == 0) setDragging(true);
         return true;
@@ -3139,7 +3143,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     if (mx >= viewLeft && mx <= viewRight && my >= box.top() && my <= box.bottom()) {
       for (int i = contentWidgets.size() - 1; i >= 0; i--) {
         var sw = contentWidgets.get(i).widget();
-        if (sw.visible && sw.mouseClicked(mx, my, button)) {
+        if (sw.visible && sw.mouseClicked(event, isDoubleClick)) {
           setFocused(sw);
           if (button == 0) setDragging(true);
           return true;
@@ -3151,7 +3155,9 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   }
 
   @Override
-  public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+  public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dx, double dy) {
+    double my = event.y();
+    int button = event.button();
     if (draggingScrollbar && button == 0) {
       int ms = maxScroll();
       int viewH = Math.max(1, box.bottom() - box.top());
@@ -3162,33 +3168,34 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
       repositionContentWidgets();
       return true;
     }
-    return super.mouseDragged(mx, my, button, dx, dy);
+    return super.mouseDragged(event, dx, dy);
   }
 
   @Override
-  public boolean mouseReleased(double mx, double my, int button) {
+  public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
+    int button = event.button();
     if (button == 0) setDragging(false);
     if (button == 0 && draggingScrollbar) {
       draggingScrollbar = false;
       return true;
     }
-    return super.mouseReleased(mx, my, button);
+    return super.mouseReleased(event);
   }
 
   @Override
-  public boolean mouseScrolled(double mx, double my, double delta) {
+  public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
     for (var dm : multiFields.values()) {
-      if (dm.tryScrollInside(mx, my, delta)) return true;
+      if (dm.tryScrollInside(mx, my, scrollX, scrollY)) return true;
     }
     if (mx >= winX + box.nav()) {
-      int next = Rules.bounded(scroll - (int) (delta * 28), 0, maxScroll());
+      int next = Rules.bounded(scroll - (int) (scrollY * 28), 0, maxScroll());
       if (next != scroll) {
         scroll = next;
         repositionContentWidgets();
       }
       return true;
     }
-    return super.mouseScrolled(mx, my, delta);
+    return super.mouseScrolled(mx, my, scrollX, scrollY);
   }
 
   @Override

@@ -20,7 +20,7 @@ final class WorkbenchRollbackView {
   void render() {
     UiTheme t = ui.theme();
     var mc = Minecraft.getInstance();
-    String dim = mc.level == null ? "" : mc.level.dimension().location().toString();
+    String dim = mc.level == null ? "" : mc.level.dimension().identifier().toString();
     var log = Store.data == null ? null : Store.rollbackLog();
     List<RollbackJournal.Entry> entries =
         log == null ? List.of() : RollbackJournal.list(log, dim, 24, "");

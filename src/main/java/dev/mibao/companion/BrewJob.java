@@ -1,30 +1,92 @@
 package dev.mibao.companion;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.mibao.companion.neo.identity.ItemIdentity;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.world.inventory.BrewingStandMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.Potion;
-import net.minecraft.world.item.alchemy.PotionUtils;
 import net.minecraft.world.item.alchemy.Potions;
 
 /** Bounded two-stage vanilla brewing. Each menu write waits for authoritative sync. */
 final class BrewJob extends Actions.Job {
-  private record Click(int slot, int button, ClickType type) {}
-  private record BrewStage(Potion before, Item ingredient, Potion after) {}
+  private record Click(int slot, int button, ContainerInput type) {}
+  private record BrewStage(Holder<Potion> before, Item ingredient, Holder<Potion> after) {}
 
-  private record Recipe(String name, Potion result, List<BrewStage> stages) {}
+  private record Recipe(String name, Holder<Potion> result, List<BrewStage> stages) {}
+
+  record OutputGroup(int count, boolean identityVerified, String itemFingerprint) {}
+
+  record OutputSummary(List<OutputGroup> groups) {
+    static final OutputSummary EMPTY = new OutputSummary(List.of());
+
+    boolean heterogeneousOutputs() {
+      return groups.size() > 1;
+    }
+
+    Optional<String> singleVerifiedFingerprint() {
+      if (groups.size() != 1) return Optional.empty();
+      OutputGroup only = groups.get(0);
+      if (!only.identityVerified()
+          || only.itemFingerprint() == null
+          || only.itemFingerprint().isEmpty()) {
+        return Optional.empty();
+      }
+      return Optional.of(only.itemFingerprint());
+    }
+
+    void applyTo(JsonObject out) {
+      if (groups.isEmpty()) return;
+      JsonArray arr = new JsonArray();
+      for (OutputGroup group : groups) {
+        JsonObject g = new JsonObject();
+        g.addProperty("count", group.count());
+        g.addProperty("identity_verified", group.identityVerified());
+        if (group.identityVerified() && group.itemFingerprint() != null) {
+          g.addProperty("item_fingerprint", group.itemFingerprint());
+        }
+        arr.add(g);
+      }
+      out.add("output_groups", arr);
+      if (heterogeneousOutputs()) {
+        out.addProperty("heterogeneous_outputs", true);
+      }
+      singleVerifiedFingerprint().ifPresent(fp -> out.addProperty("item_fingerprint", fp));
+    }
+  }
+
+  private static final class GroupAccumulator {
+    final ItemStack sample;
+    final String strictKey;
+    final String fingerprint;
+    final boolean identityVerified;
+    int count;
+
+    GroupAccumulator(
+        ItemStack sample, String strictKey, String fingerprint, boolean identityVerified, int count) {
+      this.sample = sample;
+      this.strictKey = strictKey;
+      this.fingerprint = fingerprint;
+      this.identityVerified = identityVerified;
+      this.count = count;
+    }
+  }
 
   private final Recipe recipe;
   private final int count;
@@ -43,9 +105,11 @@ final class BrewJob extends Actions.Job {
   private int lastBrewTicks = -1;
   private List<ItemStack> expected;
   private ItemStack expectedCursor;
-  private boolean opening, prepared, fuelNeeded, ingredientQueued;
-  private int stage, wait, received;
-  private Map<String, Integer> beforeOutput = Map.of(), receivedVariants = Map.of();
+  private boolean opening, prepared, fuelNeeded;
+  private int stage, wait, received, beforeOutput;
+  private boolean ingredientQueued;
+  private ItemStack[] beforeSlots = new ItemStack[0];
+  private OutputSummary outputSummary = OutputSummary.EMPTY;
 
   BrewJob(JsonObject args, Consumer<String> done) {
     super(done);
@@ -92,31 +156,31 @@ final class BrewJob extends Actions.Job {
 
   private static boolean waterBottle(ItemStack stack) {
     return stack.is(Items.POTION)
-        && PotionUtils.getCustomEffects(stack).isEmpty()
-        && PotionUtils.getPotion(stack) == Potions.WATER;
+        && NeoItemCompat.potionContents(stack).customEffects().isEmpty()
+        && NeoItemCompat.hasPotion(stack, Potions.WATER);
   }
 
   private static int countWaterBottles(Minecraft mc) {
     int n = 0;
-    for (var stack : mc.player.getInventory().items) if (waterBottle(stack)) n += stack.getCount();
+    for (var stack : mc.player.getInventory().getNonEquipmentItems()) if (waterBottle(stack)) n += stack.getCount();
     return n;
   }
 
   private static int countEmptyBottles(Minecraft mc) {
     int n = 0;
-    for (var stack : mc.player.getInventory().items) if (stack.is(Items.GLASS_BOTTLE)) n += stack.getCount();
+    for (var stack : mc.player.getInventory().getNonEquipmentItems()) if (stack.is(Items.GLASS_BOTTLE)) n += stack.getCount();
     return n;
   }
 
   private static int countEmptyBottleStacks(Minecraft mc) {
     int s = 0;
-    for (var stack : mc.player.getInventory().items) if (stack.is(Items.GLASS_BOTTLE)) s++;
+    for (var stack : mc.player.getInventory().getNonEquipmentItems()) if (stack.is(Items.GLASS_BOTTLE)) s++;
     return s;
   }
 
   private static int countFreeMainSlots(Minecraft mc) {
     int free = 0;
-    for (var stack : mc.player.getInventory().items) if (stack.isEmpty()) free++;
+    for (var stack : mc.player.getInventory().getNonEquipmentItems()) if (stack.isEmpty()) free++;
     return free;
   }
 
@@ -236,27 +300,21 @@ final class BrewJob extends Actions.Job {
     return false;
   }
 
-  private static boolean minecraftRuntimePresent() {
-    try {
-      Class.forName("net.minecraft.world.entity.player.Player", false, BrewJob.class.getClassLoader());
-      return true;
-    } catch (ClassNotFoundException | LinkageError unavailable) {
-      return false;
-    }
-  }
-
   static String bottleKey(String kind) {
     String id = "water".equals(kind) ? "minecraft:water" : BrewRecipePlan.of(kind).result();
-    if (!minecraftRuntimePresent()) return BrewRecipePlan.offlineBottleKey(kind);
+    var registries = NeoItemCompat.liveRegistryAccess();
+    if (registries.isEmpty()) {
+      return "minecraft:potion#offline:" + id;
+    }
     var stack = new ItemStack(Items.POTION);
-    PotionUtils.setPotion(stack, resolvePotion(id));
-    String key = WorldSense.fingerprint(stack);
+    stack.set(net.minecraft.core.component.DataComponents.POTION_CONTENTS, new net.minecraft.world.item.alchemy.PotionContents(resolvePotion(id)));
+    String key = WorldSense.fingerprint(stack, registries.get());
     if (!key.startsWith("minecraft:potion#sha256:"))
       throw new IllegalArgumentException("[IDENTITY_UNAVAILABLE] 无法校验药水指纹");
     return key;
   }
 
-  private static Potion resolvePotion(String id) {
+  private static Holder<Potion> resolvePotion(String id) {
     return switch (id) {
       case "minecraft:water" -> Potions.WATER;
       case "minecraft:awkward" -> Potions.AWKWARD;
@@ -379,8 +437,8 @@ final class BrewJob extends Actions.Job {
           return;
         }
         for (int i = 0; i < count; i++) {
-          clicks.add(new Click(water.get(i).index, 0, ClickType.PICKUP));
-          clicks.add(new Click(i, 0, ClickType.PICKUP));
+          clicks.add(new Click(water.get(i).index, 0, ContainerInput.PICKUP));
+          clicks.add(new Click(i, 0, ContainerInput.PICKUP));
         }
         prepared = true;
         activeNoProgressMs = 0L;
@@ -449,12 +507,12 @@ final class BrewJob extends Actions.Job {
       var expected = recipe.stages().get(ingredientStage);
       if (!ingredientQueued) {
         if (!readyPotions(expected.before())) return;
-        int from = source(expected.ingredient());
-        if (from < 0) {
+        int source = source(expected.ingredient());
+        if (source < 0) {
           finishResult("MISSING_MATERIAL", "阶段 " + (ingredientStage + 1) + " 缺少材料");
           return;
         }
-        enqueueOne(from, 3);
+        enqueueOne(source, 3);
         ingredientQueued = true;
         activeNoProgressMs = 0L;
         return;
@@ -467,16 +525,30 @@ final class BrewJob extends Actions.Job {
     }
     if (stage == 1 + recipe.stages().size()) {
       beforeOutput = inventoryPotions(recipe.result());
-      for (int i = 0; i < count; i++) clicks.add(new Click(i, 0, ClickType.QUICK_MOVE));
+      beforeSlots = new ItemStack[menu.slots.size()];
+      for (int i = 0; i < beforeSlots.length; i++) {
+        beforeSlots[i] = i >= 5 ? menu.getSlot(i).getItem().copy() : ItemStack.EMPTY;
+      }
+      outputSummary = OutputSummary.EMPTY;
+      for (int i = 0; i < count; i++) {
+        clicks.add(new Click(i, 0, ContainerInput.QUICK_MOVE));
+      }
       stage++;
       activeNoProgressMs = 0L;
       return;
     }
-    var gains = inventoryPotions(recipe.result());
-    gains.replaceAll((key, total) -> total - beforeOutput.getOrDefault(key, 0));
-    gains.values().removeIf(delta -> delta <= 0);
-    receivedVariants = gains;
-    received = gains.values().stream().mapToInt(Integer::intValue).sum();
+    received = Math.max(0, inventoryPotions(recipe.result()) - beforeOutput);
+    ItemStack[] afterSlots = new ItemStack[menu.slots.size()];
+    for (int i = 0; i < afterSlots.length; i++) {
+      afterSlots[i] = i >= 5 ? menu.getSlot(i).getItem() : ItemStack.EMPTY;
+    }
+    outputSummary =
+        summarizeAddedOutputs(
+            beforeSlots,
+            afterSlots,
+            5,
+            NeoItemCompat.liveRegistryAccess().orElse(null),
+            st -> potion(st, recipe.result()));
     if (received != count || menu.slots.subList(0, count).stream().anyMatch(s -> s.hasItem())) {
       finishResult("NO_CAPACITY", "取出数量不齐，请核对酿造台与背包空间");
       return;
@@ -490,13 +562,13 @@ final class BrewJob extends Actions.Job {
       finishResult("MISSING_MATERIAL", "材料、目标槽或鼠标状态已改变");
       return;
     }
-    clicks.add(new Click(source, 0, ClickType.PICKUP));
-    clicks.add(new Click(target, 1, ClickType.PICKUP));
+    clicks.add(new Click(source, 0, ContainerInput.PICKUP));
+    clicks.add(new Click(target, 1, ContainerInput.PICKUP));
     if (menu.getSlot(source).getItem().getCount() > 1)
-      clicks.add(new Click(source, 0, ClickType.PICKUP));
+      clicks.add(new Click(source, 0, ContainerInput.PICKUP));
   }
 
-  private boolean readyPotions(Potion result) {
+  private boolean readyPotions(Holder<Potion> result) {
     return !menu.getSlot(3).hasItem() && menu.slots.subList(0, count).stream()
         .allMatch(s -> potion(s.getItem(), result));
   }
@@ -531,7 +603,7 @@ final class BrewJob extends Actions.Job {
       if (slot.mayPickup(mc.player)
           && !LogisticsRuntime.protectedItem(stack)
           && stack.is(item)
-          && !stack.hasTag()) {
+          && !NeoItemCompat.hasTag(stack)) {
         total += stack.getCount();
       }
     }
@@ -546,25 +618,22 @@ final class BrewJob extends Actions.Job {
       if (slot.mayPickup(mc.player)
           && !LogisticsRuntime.protectedItem(stack)
           && stack.is(item)
-          && !stack.hasTag()) {
+          && !NeoItemCompat.hasTag(stack)) {
         return i;
       }
     }
     return -1;
   }
 
-  private Map<String, Integer> inventoryPotions(Potion result) {
-    Map<String, Integer> variants = new LinkedHashMap<>();
-    for (var slot : menu.slots.subList(5, menu.slots.size())) {
-      var stack = slot.getItem();
-      if (potion(stack, result)) variants.merge(WorldSense.fingerprint(stack), stack.getCount(), Integer::sum);
-    }
-    return variants;
+  private int inventoryPotions(Holder<Potion> result) {
+    return menu.slots.subList(5, menu.slots.size()).stream().map(s -> s.getItem())
+        .filter(s -> potion(s, result)).mapToInt(ItemStack::getCount).sum();
   }
 
-  private static boolean potion(ItemStack stack, Potion potion) {
-    return stack.is(Items.POTION) && PotionUtils.getCustomEffects(stack).isEmpty()
-        && PotionUtils.getPotion(stack) == potion;
+  private static boolean potion(ItemStack stack, Holder<Potion> potion) {
+    return stack.is(Items.POTION)
+        && NeoItemCompat.potionContents(stack).customEffects().isEmpty()
+        && NeoItemCompat.hasPotion(stack, potion);
   }
 
   private void refresh() {
@@ -586,10 +655,78 @@ final class BrewJob extends Actions.Job {
       out.addProperty("screen", screenNow == null ? "world" : screenNow.getClass().getName());
       out.addProperty("suggested_tool", "inspect_gui");
     }
-    if (receivedVariants.size() == 1)
-      out.addProperty("item_fingerprint", receivedVariants.keySet().iterator().next());
-    else if (!receivedVariants.isEmpty())
-      out.add("item_fingerprints", Store.GSON.toJsonTree(receivedVariants));
+    if (received > 0) {
+      outputSummary.applyTo(out);
+    }
     finish(out.toString());
+  }
+
+  /** Pure helper: groups newly added inventory stacks by exact component identity. */
+  static OutputSummary summarizeAddedOutputs(
+      ItemStack[] beforeSlots,
+      ItemStack[] afterSlots,
+      int startSlot,
+      HolderLookup.Provider registries) {
+    return summarizeAddedOutputs(beforeSlots, afterSlots, startSlot, registries, st -> true);
+  }
+
+  static OutputSummary summarizeAddedOutputs(
+      ItemStack[] beforeSlots,
+      ItemStack[] afterSlots,
+      int startSlot,
+      HolderLookup.Provider registries,
+      Predicate<ItemStack> filter) {
+    if (afterSlots == null || afterSlots.length == 0) return OutputSummary.EMPTY;
+    int start = Math.max(0, startSlot);
+    List<GroupAccumulator> groups = new ArrayList<>();
+    for (int i = start; i < afterSlots.length; i++) {
+      ItemStack after = afterSlots[i];
+      if (after == null || after.isEmpty() || (filter != null && !filter.test(after))) continue;
+      ItemStack before =
+          beforeSlots != null && i < beforeSlots.length && beforeSlots[i] != null
+              ? beforeSlots[i]
+              : ItemStack.EMPTY;
+      int added;
+      if (before.isEmpty()) {
+        added = after.getCount();
+      } else if (ItemStack.isSameItemSameComponents(before, after)) {
+        added = Math.max(0, after.getCount() - before.getCount());
+      } else {
+        added = after.getCount();
+      }
+      if (added <= 0) continue;
+
+      Optional<ItemIdentity.Key> strict =
+          registries != null ? ItemIdentity.strict(after, registries) : Optional.empty();
+      boolean verified = strict.isPresent();
+      String strictKey = strict.map(ItemIdentity.Key::fingerprint).orElse(null);
+      String fp = verified ? WorldSense.fingerprint(after, registries) : null;
+
+      GroupAccumulator match = null;
+      for (GroupAccumulator g : groups) {
+        if (verified) {
+          if (g.identityVerified
+              && Objects.equals(g.strictKey, strictKey)
+              && ItemStack.isSameItemSameComponents(g.sample, after)) {
+            match = g;
+            break;
+          }
+        } else if (!g.identityVerified && ItemStack.isSameItemSameComponents(g.sample, after)) {
+          match = g;
+          break;
+        }
+      }
+      if (match != null) {
+        match.count += added;
+      } else {
+        groups.add(new GroupAccumulator(after.copyWithCount(1), strictKey, fp, verified, added));
+      }
+    }
+    if (groups.isEmpty()) return OutputSummary.EMPTY;
+    List<OutputGroup> out = new ArrayList<>(groups.size());
+    for (GroupAccumulator g : groups) {
+      out.add(new OutputGroup(g.count, g.identityVerified, g.fingerprint));
+    }
+    return new OutputSummary(List.copyOf(out));
   }
 }

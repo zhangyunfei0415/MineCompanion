@@ -87,7 +87,7 @@ final class ExplorationMemory {
       leave();
       return;
     }
-    var next = new ExplorationStore.Key(Store.scope(), mc.level.dimension().location().toString());
+    var next = new ExplorationStore.Key(Store.scope(), mc.level.dimension().identifier().toString());
     if (!next.equals(key) || mc.level != world) {
       if (key != null && graph != null && last != null && key.scope().equals(next.scope())
           && !key.dimension().equals(next.dimension())) {

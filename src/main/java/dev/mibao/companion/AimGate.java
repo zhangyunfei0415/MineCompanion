@@ -37,7 +37,7 @@ final class AimGate {
       Actions.look(target);
       if (p.connection != null) {
         p.connection.send(
-            new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround()));
+            new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
       }
       return false;
     }
@@ -47,7 +47,7 @@ final class AimGate {
     if (++ticks >= 2 && converged(p.getYRot(), p.yRotO, desiredYaw)) {
       if (p.connection != null) {
         p.connection.send(
-            new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround()));
+            new ServerboundMovePlayerPacket.Rot(p.getYRot(), p.getXRot(), p.onGround(), p.horizontalCollision));
       }
       return true;
     }

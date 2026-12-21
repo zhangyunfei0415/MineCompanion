@@ -11,7 +11,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 
@@ -49,12 +49,13 @@ public final class GuiProfileActions {
   static boolean dispatchNativeButtonClick(Screen screen, int gx, int gy, int button, boolean shift) {
     var modifiers = shift ? Set.of(GLFW.GLFW_KEY_LEFT_SHIFT) : Set.<Integer>of();
     boolean handled;
+    var evt = new net.minecraft.client.input.MouseButtonEvent(gx, gy, new net.minecraft.client.input.MouseButtonInfo(button, shift ? GLFW.GLFW_MOD_SHIFT : 0));
     try (var scope = VirtualInput.modifierScope(screen, modifiers)) {
-      handled = screen.mouseClicked(gx, gy, button);
+      handled = screen.mouseClicked(evt, false);
     }
     if (Minecraft.getInstance().screen == screen) {
       try (var scope = VirtualInput.modifierScope(screen, modifiers)) {
-        screen.mouseReleased(gx, gy, button);
+        screen.mouseReleased(evt);
       }
     }
     return handled;
@@ -219,8 +220,9 @@ public final class GuiProfileActions {
           }
           AgentPointer.beginProbe(gx, gy);
           try {
-            ac.mouseClicked(gx, gy, 0);
-            ac.mouseReleased(gx, gy, 0);
+            var acEvt = new net.minecraft.client.input.MouseButtonEvent(gx, gy, new net.minecraft.client.input.MouseButtonInfo(0, 0));
+            ac.mouseClicked(acEvt, false);
+            ac.mouseReleased(acEvt);
           } finally {
             AgentPointer.endProbe();
             GuiContext.invalidate();
@@ -248,7 +250,7 @@ public final class GuiProfileActions {
             continue;
           }
           ItemStack existing = targetSlot.getItem();
-          if (!existing.isEmpty() && !ItemStack.isSameItemSameTags(existing, stack)) {
+          if (!existing.isEmpty() && !NeoItemCompat.isSameItemSameTags(existing, stack)) {
             blockedByExisting++;
             continue;
           }
@@ -296,7 +298,7 @@ public final class GuiProfileActions {
         this.placed = 0;
         this.targetBeforeCount = targetSlot.getItem().getCount();
         this.revBefore = MenuContext.revision();
-        Actions.click(sourceMenuSlot, 0, ClickType.PICKUP);
+        Actions.click(sourceMenuSlot, 0, ContainerInput.PICKUP);
         GuiContext.invalidate();
         phase = Phase.PLACE;
         return;
@@ -314,7 +316,7 @@ public final class GuiProfileActions {
           return;
         }
         if (toPlace >= carried.getCount() && placed == 0) {
-          Actions.click(targetMenuSlot, 0, ClickType.PICKUP);
+          Actions.click(targetMenuSlot, 0, ContainerInput.PICKUP);
           placed = carried.getCount();
           GuiContext.invalidate();
           if (!ExecutionStyle.fluent(style)) {
@@ -325,7 +327,7 @@ public final class GuiProfileActions {
           return;
         }
         if (placed < toPlace) {
-          Actions.click(targetMenuSlot, 1, ClickType.PICKUP);
+          Actions.click(targetMenuSlot, 1, ContainerInput.PICKUP);
           placed++;
           GuiContext.invalidate();
           if (placed >= toPlace) {
@@ -348,7 +350,7 @@ public final class GuiProfileActions {
             finish("部分完成：投料后背包无空位收回剩余鼠标物品，已停止点击。");
             return;
           }
-          Actions.click(stowSlot, 0, ClickType.PICKUP);
+          Actions.click(stowSlot, 0, ContainerInput.PICKUP);
           GuiContext.invalidate();
           stowSent = true;
           if (!ExecutionStyle.fluent(style)) {
@@ -480,7 +482,7 @@ public final class GuiProfileActions {
         this.menu = m;
         this.screen = ac;
         this.revBefore = MenuContext.revision();
-        Actions.click(targetMenuSlot, 0, ClickType.QUICK_MOVE);
+        Actions.click(targetMenuSlot, 0, ContainerInput.QUICK_MOVE);
         GuiContext.invalidate();
         clicked = true;
         if (!ExecutionStyle.fluent(style)) {
@@ -531,6 +533,7 @@ public final class GuiProfileActions {
     private UiProfile.ControlDef ctrl;
     private int gx, gy;
     private long menuRevBefore, dataRevBefore;
+    private Map<Integer, Integer> dataBefore;
     private boolean handled;
     private int waitTicks;
 
@@ -558,6 +561,7 @@ public final class GuiProfileActions {
         this.expectedScreen = ac;
         this.menuRevBefore = MenuContext.revision();
         this.dataRevBefore = MenuContext.dataRevision();
+        this.dataBefore = MenuContext.dataSnapshot();
 
         if (ctrl.kind().equals("widget_label")) {
           List<AbstractWidget> matches = GuiContext.findActiveWidgetsByLabel(ctrl.label());
@@ -588,12 +592,12 @@ public final class GuiProfileActions {
             return;
           }
           if (w instanceof AbstractButton b) {
-            b.onPress();
+            b.onPress(new net.minecraft.client.input.MouseButtonInfo(ctrl.button(), 0));
             handled = true;
           } else {
-            handled =
-                w.mouseClicked(w.getX() + w.getWidth() / 2.0, w.getY() + w.getHeight() / 2.0, ctrl.button());
-            w.mouseReleased(w.getX() + w.getWidth() / 2.0, w.getY() + w.getHeight() / 2.0, ctrl.button());
+            var wEvt = new net.minecraft.client.input.MouseButtonEvent(w.getX() + w.getWidth() / 2.0, w.getY() + w.getHeight() / 2.0, new net.minecraft.client.input.MouseButtonInfo(ctrl.button(), 0));
+            handled = w.mouseClicked(wEvt, false);
+            w.mouseReleased(wEvt);
           }
           GuiContext.invalidate();
           waitTicks = 0;
@@ -703,7 +707,16 @@ public final class GuiProfileActions {
                     + "；可能坐标偏移或界面改版，请重新 inspect_gui 校准 UiProfile。");
         return;
       }
-      finish("成功：已触发控件 " + controlName + evidence + "；最终生产结果仍须观察核验。");
+      finish(
+          triggerDispatchedResult(
+                  controlName,
+                  handled,
+                  screenChanged,
+                  menuUpdated,
+                  dataChanged,
+                  dataBefore,
+                  MenuContext.dataSnapshot())
+              .toString());
     }
 
     @Override
@@ -712,6 +725,28 @@ public final class GuiProfileActions {
       TooltipCapture.reset();
       return "部分完成：控件触发操作已中断，界面保留现场，请重新观察。";
     }
+  }
+
+  static JsonObject triggerDispatchedResult(
+      String controlName,
+      boolean handled,
+      boolean screenChanged,
+      boolean menuUpdated,
+      boolean dataChanged,
+      Map<Integer, Integer> dataBefore,
+      Map<Integer, Integer> dataAfter) {
+    JsonObject out = new JsonObject();
+    out.addProperty("status", "dispatched");
+    out.addProperty("control", controlName == null ? "" : controlName);
+    out.addProperty("handled", handled);
+    out.addProperty("business_success", false);
+    out.addProperty("screen_changed", screenChanged);
+    out.addProperty("menu_updated", menuUpdated);
+    out.addProperty("data_slots_changed", dataChanged);
+    out.add("data_delta", buildDeltaJson(dataBefore, dataAfter));
+    out.addProperty(
+        "note", "控件点击已派发并观察到界面/数据变化（可能含机器自身运行进度），尚未核验业务目标状态；请 inspect_gui / inspect_tooltip 核对，未重放。");
+    return out;
   }
 
   private static final class WaitOutputJob extends Actions.Job {

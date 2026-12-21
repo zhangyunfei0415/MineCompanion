@@ -215,6 +215,9 @@ public final class Rules {
           "inspect_block",
           "inspect_menu",
           "open_container",
+          "open_nearby_storage",
+          "chest_receipt",
+          "close_storage",
           "remember_place",
           "list_places",
           "go_to",
@@ -346,6 +349,8 @@ public final class Rules {
           "fetch",
           "use_block",
           "open_container",
+          "open_nearby_storage",
+          "close_storage",
           "click_slot",
           "craft_recipe",
           "use_crosshair");
