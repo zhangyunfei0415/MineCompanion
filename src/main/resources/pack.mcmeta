@@ -1,6 +1,7 @@
 {
   "pack": {
-    "description": "MineCompanion ATM10 resources",
-    "pack_format": 34
+    "description": "MineCompanion 26.2 resources",
+    "min_format": [88, 0],
+    "max_format": [107, 1]
   }
 }

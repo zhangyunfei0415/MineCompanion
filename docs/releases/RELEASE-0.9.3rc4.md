@@ -4,10 +4,10 @@
 > 源码分支：
 > - Forge 1.20.1 [`main`](https://github.com/zhangyunfei0415/MineCompanion/tree/main)（标签 `v0.9.3rc4`）
 > - NeoForge 1.21.1 [`neoforge-1.21.1`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1)（标签 `v0.9.3rc4-neoforge` / `v0.9.3rc4-neoforge-1.21.1-neonav`）
-> - NeoForge 26.1.2（ATM11 预备） [`neoforge-26.1.2`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.1.2)（标签 `v0.9.3rc4-neoforge-26.1.2-neonav`）
-> - NeoForge 26.2 [`neoforge-26.2`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.2)（标签 `v0.9.3rc4-neoforge-26.2-neonav`）
+> - NeoForge 26.1.2（ATM11 预备） [`neoforge-26.1.2`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.1.2)（标签 `v0.9.3rc4-neoforge-26.1.2-neonav-02`）
+> - NeoForge 26.2 [`neoforge-26.2`](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.2)（标签 `v0.9.3rc4-neoforge-26.2-neonav-02`）
 
-Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1.10.1）与 **1.21.1 NeoForge**（`neoforge-1.21.1-0.9.3rc4-baritone-03` · Java 21 · Baritone 1.11.3）于 2026-12-18 首发 `0.9.3rc4` Pre-release；2026-12-21 增补三个 **NeoNavigator v2** 无 Baritone 版本：**NeoForge 1.21.1**（`neoforge-1.21.1-0.9.3rc4-neonav-04` · Java 21）、**NeoForge 26.1.2 / ATM11 预备**（`neoforge-26.1.2-0.9.3rc4-neonav-01` · Java 25）与 **NeoForge 26.2**（`neoforge-26.2-0.9.3rc4-neonav-01` · Java 25）。每个客户端实例仅安装与游戏版本、加载器及导航引擎对应的单个运行包 JAR（跳过 `*-sources.jar`）。
+Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1.10.1）与 **1.21.1 NeoForge**（`neoforge-1.21.1-0.9.3rc4-baritone-03` · Java 21 · Baritone 1.11.3）于 2026-12-18 首发 `0.9.3rc4` Pre-release；2026-12-21 增补三个 **NeoNavigator v2** 无 Baritone 版本，并于同日依据代码审阅将 26.x 线更新至 `-neonav-02`：**NeoForge 1.21.1**（`neoforge-1.21.1-0.9.3rc4-neonav-04` · Java 21）、**NeoForge 26.1.2 / ATM11 预备**（`neoforge-26.1.2-0.9.3rc4-neonav-02` · Java 25）与 **NeoForge 26.2**（`neoforge-26.2-0.9.3rc4-neonav-02` · Java 25）。每个客户端实例仅安装与游戏版本、加载器及导航引擎对应的单个运行包 JAR（跳过 `*-sources.jar`）。
 
 ---
 
@@ -78,10 +78,10 @@ Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1
 
 - **NeoForge 1.21.1 · NeoNavigator v2（`neoforge-1.21.1-0.9.3rc4-neonav-04`）**：
   - Gradle `test --rerun`：**`314/314`** 通过（0 失败 / 0 错误 / 0 跳过）；Python `test-harness-neoforge.py` `9/9` 通过；ZIP CRC 校验通过，零 Baritone JAR / JarJar / 包 / GPL 许可。
-- **NeoForge 26.1.2 · ATM11 预备 · NeoNavigator v2（`neoforge-26.1.2-0.9.3rc4-neonav-01`）**：
-  - Gradle `test --rerun build`：**`314/314`** 通过（0 失败 / 0 错误 / 0 跳过）；Python `test-harness-neoforge.py` `9/9` 通过；7 个 Mixin / 21 个目标描述符与 MC 26.1.2 字节码逐一核验一致；ZIP CRC 校验通过，零 Baritone。
-- **NeoForge 26.2 · NeoNavigator v2（`neoforge-26.2-0.9.3rc4-neonav-01`）**：
-  - Gradle `test --rerun build`：**`314/314`** 通过（0 失败 / 0 错误 / 0 跳过）；Python `test-harness-neoforge.py` `9/9` 通过；7 个 Mixin / 21 个目标描述符与 MC 26.2 字节码逐一核验一致；ZIP CRC 校验通过，零 Baritone。
+- **NeoForge 26.1.2 · ATM11 预备 · NeoNavigator v2（`neoforge-26.1.2-0.9.3rc4-neonav-02`）**：
+  - Gradle `test --rerun build`：**`56` 套件 / `318/318`** 通过（0 失败 / 0 错误 / 0 跳过，新增 `ClientRecipesFallbackTest` 4/4）；Python `test-harness-neoforge.py` `9/9` 通过；7 个 Mixin / 21 个目标描述符与 MC 26.1.2 字节码一致，3 份 Mixin 配置均声明 `JAVA_25`；`pack.mcmeta` 采用 `[84, 0]..[101, 1]` 并通过客户端/服务端 codec 兼容性校验；ZIP CRC 校验通过，零 Baritone JAR / JarJar / GPL。
+- **NeoForge 26.2 · NeoNavigator v2（`neoforge-26.2-0.9.3rc4-neonav-02`）**：
+  - Gradle `test --rerun build`：**`56` 套件 / `318/318`** 通过（0 失败 / 0 错误 / 0 跳过，新增 `ClientRecipesFallbackTest` 4/4）；Python `test-harness-neoforge.py` `9/9` 通过；7 个 Mixin / 21 个目标描述符与 MC 26.2 字节码一致，3 份 Mixin 配置均声明 `JAVA_25`；`pack.mcmeta` 采用 `[88, 0]..[107, 1]` 并通过客户端/服务端 codec 兼容性校验；ZIP CRC 校验通过，零 Baritone JAR / JarJar / GPL。
 
 ### GitHub Release 附件清单（11 项）
 
@@ -93,10 +93,10 @@ Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1
 | `logistics-companion-neoforge-1.21.1-baritone-0.9.3rc4-sources.jar` | 11,948,612 | `4abc7b95df72e2d85d748a4c2d8ed96b1dce1e01530e932e772f43d42da7d9c1` |
 | `logistics-companion-neoforge-1.21.1-neonav-0.9.3rc4.jar` | 14,408,218 | `e2656133cb7e3fe5d4f321a1e2ed154f14efc85dd1d2177a6b3e69518e734a7a` |
 | `logistics-companion-neoforge-1.21.1-neonav-0.9.3rc4-sources.jar` | 11,952,947 | `9e167f1719086fd48cf8e16096435ce1ad8244da89be52604b524130c7d15df2` |
-| `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4.jar` | 14,406,697 | `713d07338d00be0dd42c2633db302436679df54f20aa09c0c0b4ac49f8140626` |
-| `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4-sources.jar` | 11,955,208 | `1be5afb5ed9e9d0e0285ac12c0dac98a640d28734de7d13b015f67631bdabade` |
-| `logistics-companion-neoforge-26.2-neonav-0.9.3rc4.jar` | 14,411,459 | `c624fc16b3fa9ed62d46a00734e4dbe4b302a8f74346e4ab6ae2bb11ec21221f` |
-| `logistics-companion-neoforge-26.2-neonav-0.9.3rc4-sources.jar` | 11,953,001 | `cf04b3496093acc60bdf595b53ae6c429133214a8a2b634ccf6e7c77b69350f7` |
+| `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4.jar` | 14,413,861 | `94c02ed91e40fd45d38644fc72d065b204908c7af7f043d35907769d60e09111` |
+| `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc4-sources.jar` | 11,958,068 | `2563ca46c3f31deb1d196751555721309dab1260397bdfa8c6d7a389b8dbbb22` |
+| `logistics-companion-neoforge-26.2-neonav-0.9.3rc4.jar` | 14,418,621 | `0f0ccf749c7dfd9ffdd8681260bba01c003a2c26a139ff624133854744f1eb8c` |
+| `logistics-companion-neoforge-26.2-neonav-0.9.3rc4-sources.jar` | 11,955,859 | `ba11e5e931bfd6ae6b8e66f96bd5352ffb6ddbbed3333a2ca773e0f68da5e9cf` |
 | `SHA256SUMS.txt` | — | 请见发布页校验文件（覆盖以上 10 个 JAR） |
 
 ---
@@ -129,4 +129,8 @@ Minecraft **1.20.1 Forge**（`forge-1.20.1-0.9.3rc4-03` · Java 17 · Baritone 1
   - **配方 / JEI / 石切机**：`ClientRecipes` 缓存 `RecipesReceivedEvent` 的 `RecipeMap` 与代际计数（并在断线时 `clear()`），配套 `OnDatapackSyncEvent` 同步原版配方类型；`JeiCompanionPlugin` 适配 JEI `30.48` / `29.54`；`VanillaMenuModel` 适配 `StonecutterMenu.getVisibleRecipes()`。
   - **稳定性与差异修复**：修正 13 处 `WorldMemory.Inventory.items` 误替换；修复 `BedRestJob` `BED_RULE` 判定避免主世界被反向拒绝；迁移新实体/方块包名、`EnvironmentAttributes`、`Permissions.COMMANDS_GAMEMASTER`、`ServerboundMovePlayerPacket.Rot`（4 参数）、容器包记录、`FramerateLimitTracker`、`SoundManager#updateCategoryVolume` 与测试组件绑定。
   - **26.2 → 26.1.2 增量回退**（6 处）：`.gui.screen()` → `.screen`、`.gui.setScreen(` → `.setScreen(`、`.gui.hud.isHidden()` → `.options.hideGui`、`.gameRenderer.mainRenderTarget()` → `.getMainRenderTarget()`、`Items.BED.white()` → `Items.WHITE_BED`、`EntityTypes.*` → `EntityType.*`。
+- **26.1.2 / 26.2 审阅修订（`-neonav-02`）**：
+  - **原版/插件服配方书回退（`ClientRecipes`）**：当 `RecipesReceivedEvent` 未触发且 `cachedMap` 为空时，自动从 `mc.player.getRecipeBook().getCollections()` 合成真实 `RecipeMap`（覆盖 `ShapedRecipe`、`ShapelessRecipe`、`SmeltingRecipe`、`BlastingRecipe`、`SmokingRecipe`，跳过营火显示项，使用 `minecraft` 命名空间 ID 以兼容既有熔炼/物流过滤，并按 `(level, player, collections)` 签名缓存及同步递增代际计数）；服务端同步的 `RecipeMap` 始终优先，断线 `clear()` 同时清空两套缓存。
+  - **资源包格式升级（`pack.mcmeta`）**：移除遗留 `pack_format: 34` 与 `ATM10` 描述，升级至 26.x 官方 `min_format` / `max_format`（`26.1.2`：`[84, 0]`–`[101, 1]`；`26.2`：`[88, 0]`–`[107, 1]`），通过 `PackMetadataSection.forPackType(...)` 对 `CLIENT_RESOURCES` 与 `SERVER_DATA` 双端 codec 兼容性校验。
+  - **Mixin 兼容等级升级**：`minecompanion.input.mixins.json`、`minecompanion.receipts.mixins.json` 与 `minecompanion.compat.mixins.json` 全部由 `JAVA_21` 升级为 `JAVA_25`。
 - **设置页规划**：按当前产品路线，F8 设置界面精简延后至 `1.0` 正式版进行。
