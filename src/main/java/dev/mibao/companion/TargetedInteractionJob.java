@@ -170,7 +170,7 @@ public final class TargetedInteractionJob extends Actions.Job {
         Actions.look(hit.getLocation());
         return;
       }
-      if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu
+      if (mc().gui.screen() != null || mc().player.containerMenu != mc().player.inventoryMenu
           || mc().player.isSpectator() || !mc().level.getWorldBorder().isWithinBounds(pos)) {
         finish("[WRONG_CONTEXT] 当前菜单、模式或边界已变化，未发送定向交互");
         return;

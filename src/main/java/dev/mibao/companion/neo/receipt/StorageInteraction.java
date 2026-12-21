@@ -26,7 +26,7 @@ public final class StorageInteraction {
         boolean authorized = InputControl.isArmed() || dev.mibao.companion.Agent.enabled;
         if (!authorized || mc.player == null || mc.level == null || mc.gameMode == null)
             return result("refused", "NO_LOCAL_AUTHORITY");
-        if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu)
+        if (mc.gui.screen() != null || mc.player.containerMenu != mc.player.inventoryMenu)
             return result("refused", "MENU_ALREADY_OPEN");
         long currentEpoch = InputControl.isArmed() ? InputControl.epoch() : dev.mibao.companion.Agent.epoch;
         if (pendingEpoch == currentEpoch && pendingUntil - System.nanoTime() > 0)
@@ -96,7 +96,7 @@ public final class StorageInteraction {
     public static JsonObject close(JsonObject args) {
         var mc = Minecraft.getInstance();
         boolean authorized = InputControl.isArmed() || dev.mibao.companion.Agent.enabled;
-        if (!authorized || mc.player == null || !(mc.screen instanceof ContainerScreen))
+        if (!authorized || mc.player == null || !(mc.gui.screen() instanceof ContainerScreen))
             return result("refused", "NO_OPEN_VANILLA_STORAGE");
         if (!mc.player.containerMenu.getCarried().isEmpty())
             return result("refused", "CURSOR_NOT_EMPTY");

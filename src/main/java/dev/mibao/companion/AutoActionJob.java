@@ -96,7 +96,7 @@ public final class AutoActionJob extends Actions.Job {
       finish("失败：[WRONG_CONTEXT] 世界未就绪。");
       return;
     }
-    if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu) {
+    if (mc.gui.screen() != null || mc.player.containerMenu != mc.player.inventoryMenu) {
       finishSummary("打开了菜单界面，后台挂机已安全停手");
       return;
     }

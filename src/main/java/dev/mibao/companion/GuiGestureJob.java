@@ -95,7 +95,7 @@ public final class GuiGestureJob extends Actions.Job {
   private static void validateMenu(
       long view, int source, List<Integer> targets, String mode, List<Integer> perSlot) {
     var mc = Minecraft.getInstance();
-    if (mc.player == null || !(mc.screen instanceof AbstractContainerScreen<?> screen))
+    if (mc.player == null || !(mc.gui.screen() instanceof AbstractContainerScreen<?> screen))
       throw invalid("需要已打开并观察的物品菜单");
     var m = mc.player.containerMenu;
     if (screen.getMenu() != m) throw invalid("当前屏幕与服务器菜单不一致");
@@ -186,14 +186,14 @@ public final class GuiGestureJob extends Actions.Job {
     var m = mc.player.containerMenu;
     if (plan == null) {
       validateMenu(view, source, targets, mode, perSlot);
-      var screenObj = (AbstractContainerScreen<?>) mc.screen;
+      var screenObj = (AbstractContainerScreen<?>) mc.gui.screen();
       var srcStack = m.getSlot(source).getItem();
       sourceFingerprint = WorldSense.fingerprint(srcStack);
       boolean drag =
           Store.config.craftGestures && targets.stream().allMatch(t -> m.canDragTo(m.getSlot(t)));
       plan = buildPlan(m, screenObj, source, targets, mode, perSlot, drag);
       menu = m;
-      screen = mc.screen;
+      screen = mc.gui.screen();
       watchedSlots.add(source);
       watchedSlots.addAll(targets);
       if (plan.groups().isEmpty()) {
@@ -207,7 +207,7 @@ public final class GuiGestureJob extends Actions.Job {
       }
       snapshotPrevious(m);
     }
-    if (menu != m || screen != mc.screen) {
+    if (menu != m || screen != mc.gui.screen()) {
       recordTelemetry();
       finish("部分完成：手势期间菜单改变，保留现场");
       return;

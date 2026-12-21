@@ -43,9 +43,9 @@ public final class RsTerminalBridge {
 
   public static boolean available() {
     var mc = Minecraft.getInstance();
-    if (mc.player == null || mc.screen == null) return false;
+    if (mc.player == null || mc.gui.screen() == null) return false;
     return isInstanceOf(mc.player.containerMenu, RS2_MENU)
-        || isInstanceOf(mc.screen, RS2_SCREEN);
+        || isInstanceOf(mc.gui.screen(), RS2_SCREEN);
   }
 
   public static List<Entry> entries() {

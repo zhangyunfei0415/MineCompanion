@@ -78,8 +78,8 @@ public final class NeoHudOverlay {
       HudState state) {
     var mc = Minecraft.getInstance();
     if (mc.player == null
-        || mc.options.hideGui
-        || mc.screen instanceof NeoWorkbenchScreen
+        || mc.gui.hud.isHidden()
+        || mc.gui.screen() instanceof NeoWorkbenchScreen
         || state == null
         || !state.visible()) {
       return;

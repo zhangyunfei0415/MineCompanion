@@ -105,7 +105,7 @@ final class VanillaGearJob extends Actions.Job {
       connectMenu();
       return;
     }
-    if (mc().screen != screen || mc().player.containerMenu != menu) {
+    if (mc().gui.screen() != screen || mc().player.containerMenu != menu) {
       result("STALE_VIEW", "工作台界面已经改变，请核对现场");
       return;
     }
@@ -140,16 +140,16 @@ final class VanillaGearJob extends Actions.Job {
   private void connectMenu() {
     var mc = mc();
     var actual = mc.player.containerMenu;
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       boolean supported = operation == Operation.ENCHANT
-          ? actual instanceof EnchantmentMenu && mc.screen instanceof EnchantmentScreen
-          : actual instanceof AnvilMenu && mc.screen instanceof AnvilScreen;
+          ? actual instanceof EnchantmentMenu && mc.gui.screen() instanceof EnchantmentScreen
+          : actual instanceof AnvilMenu && mc.gui.screen() instanceof AnvilScreen;
       if (!supported || position != null && !MenuContext.matches(position)) {
         result("SCREEN_BLOCKING", "当前菜单类型或来源与指定原版工作站不一致或无法核实");
         return;
       }
       menu = actual;
-      screen = mc.screen;
+      screen = mc.gui.screen();
       refresh();
     } else if (position == null || opening) {
       result("NO_STATION", "需要已打开的原版工作站或指定工作站位置");
@@ -283,7 +283,7 @@ final class VanillaGearJob extends Actions.Job {
       return;
     }
     if (operation == Operation.RENAME && !renameSent) {
-      var boxes = mc().screen.children().stream().filter(EditBox.class::isInstance)
+      var boxes = mc().gui.screen().children().stream().filter(EditBox.class::isInstance)
           .map(EditBox.class::cast).toList();
       if (boxes.size() != 1) {
         result("RENAME_FIELD_UNAVAILABLE", "当前铁砧名称控件不唯一");
@@ -419,7 +419,7 @@ final class VanillaGearJob extends Actions.Job {
     out.addProperty("phase", phase.name().toLowerCase(java.util.Locale.ROOT));
     out.addProperty("detail", Rules.clean(detail, 450));
     if (code.equals("STALE_VIEW") || code.equals("SCREEN_BLOCKING")) {
-      var screenNow = mc().screen;
+      var screenNow = mc().gui.screen();
       out.addProperty("screen", screenNow == null ? "world" : screenNow.getClass().getName());
       out.addProperty("suggested_tool", "inspect_gui");
     }

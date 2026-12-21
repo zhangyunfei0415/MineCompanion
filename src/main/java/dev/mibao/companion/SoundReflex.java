@@ -93,7 +93,7 @@ public final class SoundReflex {
     boolean inspectAlert = checkAlert && now < alertUntil;
     checkAlert = false;
     if (!packet && !healthLoss && !inspectAlert) return;
-    if (!Store.config.selfDefense || !canAct() || mc.screen != null) {
+    if (!Store.config.selfDefense || !canAct() || mc.gui.screen() != null) {
       damageAt = 0;
       return;
     }
@@ -171,7 +171,7 @@ public final class SoundReflex {
         && mc.level != null
         && !mc.player.isDeadOrDying()
         && !HealthRecovery.active()
-        && !Panel.managing(mc.screen);
+        && !Panel.managing(mc.gui.screen());
   }
 
   public static void triggerDanger(String soundId, double sx, double sy, double sz, double dist) {
@@ -247,7 +247,7 @@ public final class SoundReflex {
     if (!active) return false;
     var mc = Minecraft.getInstance();
     if (!(damageWindow ? Store.config.selfDefense && canAct() : canReflexNow())
-        || mc.screen != null || --ticksLeft <= 0) {
+        || mc.gui.screen() != null || --ticksLeft <= 0) {
       end("声音避险撤离结束；请重新观察现场安全。");
       return false;
     }

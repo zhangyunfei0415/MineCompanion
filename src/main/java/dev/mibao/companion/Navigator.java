@@ -571,8 +571,8 @@ public final class Navigator {
     passage = new NavigationPassage();
     resetParkour();
     climbHysteresis.reset();
-    if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu) {
-      if (!(mc().screen
+    if (mc().gui.screen() != null || mc().player.containerMenu != mc().player.inventoryMenu) {
+      if (!(mc().gui.screen()
               instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen)
           || !InventorySession.canClose()) {
         error = "移动前需收好鼠标/合成栏物品并正常关闭界面";
@@ -867,7 +867,7 @@ public final class Navigator {
     if (!aerialAbort.isEmpty()) {
       return fail(aerialAbort);
     }
-    if (!motionAllowed() || mc().screen != null
+    if (!motionAllowed() || mc().gui.screen() != null
         || (!flightNav && !baritone && dev.mibao.companion.neo.input.InputControl.isArmed())) {
       return fail("[INPUT_BLOCKED] Navigation stopped while input is unavailable");
     }

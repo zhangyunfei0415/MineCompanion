@@ -151,7 +151,7 @@ public final class RoamExplorationJob extends Actions.Job {
       finishProgress("世界未就绪");
       return;
     }
-    if (mc.screen != null
+    if (mc.gui.screen() != null
         || mc.player.containerMenu != mc.player.inventoryMenu
         || mc.player.isPassenger()
         || mc.player.getAbilities().flying) {

@@ -156,6 +156,6 @@ public final class TaskTimelineScreen extends Screen implements Panel.ManagedScr
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 }

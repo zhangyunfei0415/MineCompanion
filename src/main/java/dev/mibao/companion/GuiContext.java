@@ -27,8 +27,8 @@ public final class GuiContext {
   }
 
   private static void require() {
-    if (!(mc().screen instanceof AbstractContainerScreen)
-            && !(mc().screen instanceof net.minecraft.client.gui.screens.inventory.LecternScreen)
+    if (!(mc().gui.screen() instanceof AbstractContainerScreen)
+            && !(mc().gui.screen() instanceof net.minecraft.client.gui.screens.inventory.LecternScreen)
         || mc().player.containerMenu.slots.size() > 512)
       throw new IllegalArgumentException("仅支持当前物品GUI且最多512槽；其他界面或虚拟仓储需专用适配");
   }
@@ -64,11 +64,11 @@ public final class GuiContext {
                 + ":"
                 + m.getStateId()
                 + ":"
-                + mc().screen.width
+                + mc().gui.screen().width
                 + ":"
-                + mc().screen.height);
+                + mc().gui.screen().height);
     if (!contents)
-      s = new StringBuilder(m.containerId + ":" + mc().screen.width + ":" + mc().screen.height);
+      s = new StringBuilder(m.containerId + ":" + mc().gui.screen().width + ":" + mc().gui.screen().height);
     if (contents) {
       if (m instanceof net.minecraft.world.inventory.LecternMenu lectern)
         s.append("|page:").append(lectern.getPage());
@@ -147,8 +147,8 @@ public final class GuiContext {
       geometry.addProperty("image_height", ac.getYSize());
     }
     geometry.addProperty("gui_scale", mc().getWindow().getGuiScale());
-    geometry.addProperty("framebuffer_width", mc().getMainRenderTarget().width);
-    geometry.addProperty("framebuffer_height", mc().getMainRenderTarget().height);
+    geometry.addProperty("framebuffer_width", mc().gameRenderer.mainRenderTarget().width);
+    geometry.addProperty("framebuffer_height", mc().gameRenderer.mainRenderTarget().height);
     geometry.addProperty("slot_coordinates", "container_local; add gui_left/gui_top");
     geometry.addProperty("widget_coordinates", "logical_gui_absolute");
     out.add("geometry", geometry);
@@ -233,13 +233,13 @@ public final class GuiContext {
   }
 
   static void captureMenuSnapshot(JsonObject result) {
-    if (!(mc().screen instanceof AbstractContainerScreen<?>)
+    if (!(mc().gui.screen() instanceof AbstractContainerScreen<?>)
         || mc().player.containerMenu.slots.size() > 512) return;
     capture(result);
   }
 
   private static void capture(JsonObject result) {
-    screen = mc().screen;
+    screen = mc().gui.screen();
     widgets.clear();
     collect(screen, 0);
     stamp = stamp();
@@ -253,8 +253,8 @@ public final class GuiContext {
   public static void validate(long expected) {
     require();
     widgets.clear();
-    collect(mc().screen, 0);
-    if (!GuiGuard.valid(expected, view, screen, mc().screen, stamp, stamp()))
+    collect(mc().gui.screen(), 0);
+    if (!GuiGuard.valid(expected, view, screen, mc().gui.screen(), stamp, stamp()))
       throw new IllegalArgumentException(
           ViewReject.stale("界面/内容/按钮/尺寸已改变，请重新inspect_gui，不复用旧GUI编号", expected, view));
   }
@@ -262,8 +262,8 @@ public final class GuiContext {
   private static void validateWidgets(long expected) {
     require();
     widgets.clear();
-    collect(mc().screen, 0);
-    if (!GuiGuard.valid(expected, view, screen, mc().screen, widgetStamp, stamp(false)))
+    collect(mc().gui.screen(), 0);
+    if (!GuiGuard.valid(expected, view, screen, mc().gui.screen(), widgetStamp, stamp(false)))
       throw new IllegalArgumentException(
           ViewReject.stale("界面/控件已改变，请重新inspect_gui", expected, view));
   }
@@ -340,8 +340,8 @@ public final class GuiContext {
           GuiGeometry.toGui(
               x,
               y,
-              mc().getMainRenderTarget().width,
-              mc().getMainRenderTarget().height,
+              mc().gameRenderer.mainRenderTarget().width,
+              mc().gameRenderer.mainRenderTarget().height,
               screen.width,
               screen.height);
       x = p.x();
@@ -438,7 +438,7 @@ public final class GuiContext {
   public static List<AbstractWidget> findActiveWidgetsByLabel(String label) {
     require();
     widgets.clear();
-    collect(mc().screen, 0);
+    collect(mc().gui.screen(), 0);
     List<AbstractWidget> found = new ArrayList<>();
     for (var w : widgets.values()) {
       if (w.active && w.visible && w.getMessage().getString().equals(label)) found.add(w);
@@ -448,10 +448,10 @@ public final class GuiContext {
 
   public static int[] validateRelativePoint(long expectedView, int dx, int dy) {
     validate(expectedView);
-    if (Panel.managing(mc().screen)) {
+    if (Panel.managing(mc().gui.screen())) {
       throw new IllegalArgumentException("禁止操作伴侣管理面板");
     }
-    if (!(mc().screen instanceof AbstractContainerScreen<?> ac)) {
+    if (!(mc().gui.screen() instanceof AbstractContainerScreen<?> ac)) {
       throw new IllegalArgumentException("[WRONG_CONTEXT] gui_relative_point 需要容器界面");
     }
     int x = ac.getGuiLeft() + dx;

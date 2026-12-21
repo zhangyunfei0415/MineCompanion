@@ -367,17 +367,17 @@ public final class ToolMenu {
     try {
       var mc = net.minecraft.client.Minecraft.getInstance();
       if (mc == null || mc.player == null) return "";
-      if (mc.screen != null) {
-        String screenCls = mc.screen.getClass().getName().toLowerCase(Locale.ROOT);
+      if (mc.gui.screen() != null) {
+        String screenCls = mc.gui.screen().getClass().getName().toLowerCase(Locale.ROOT);
         if (screenCls.contains("ftbquests") || screenCls.contains("questscreen")) {
-          return "ftbquests:" + mc.screen.getClass().getSimpleName();
+          return "ftbquests:" + mc.gui.screen().getClass().getSimpleName();
         }
       }
       var menu = mc.player.containerMenu;
       if (menu == null || menu == mc.player.inventoryMenu) return "";
       String aeKind = AeWorkflowBridge.kind(menu);
       if (!"unsupported".equals(aeKind)) return aeKind;
-      if (mc.screen
+      if (mc.gui.screen()
           instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
         var key = net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType());
         if (key != null) {

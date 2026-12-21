@@ -31,7 +31,7 @@ final class GuiSlotTargetJob extends Actions.Job {
     var mc = Minecraft.getInstance();
     if (!sent) {
       GuiContext.validateSlot(view, slot);
-      if (!(mc.screen instanceof AbstractContainerScreen<?> s))
+      if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> s))
         throw new IllegalArgumentException("[WRONG_CONTEXT] 需要容器界面");
       var target = mc.player.containerMenu.getSlot(slot);
       double x = s.getGuiLeft() + target.x + 8, y = s.getGuiTop() + target.y + 8;
@@ -56,7 +56,7 @@ final class GuiSlotTargetJob extends Actions.Job {
     out.addProperty("status", "dispatched");
     out.addProperty("native_handled", handled);
     out.addProperty("business_success", false);
-    boolean same = screen == mc.screen && menu == mc.player.containerMenu;
+    boolean same = screen == mc.gui.screen() && menu == mc.player.containerMenu;
     out.addProperty("same_menu", same);
     if (same) {
       var actual = mc.player.containerMenu.getSlot(slot).getItem();

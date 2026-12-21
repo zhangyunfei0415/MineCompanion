@@ -68,11 +68,12 @@ final class WorkbenchSettingsViews {
               "待核实订单与物料 (" + recCount + ")",
               () -> {
                 if (recCount > 0) {
-                  Minecraft.getInstance().setScreen(
+                  Minecraft.getInstance().gui
+                      .setScreen(
                           new WorkbenchRecoveryScreen(
                               ui, recSnap.actionable().get(0).review().operation(), true));
                 } else {
-                  Minecraft.getInstance().setScreen(new WorkbenchRecoveryScreen(ui));
+                  Minecraft.getInstance().gui.setScreen(new WorkbenchRecoveryScreen(ui));
                 }
               });
           var cmdProf = CommandSettings.profile();
@@ -1911,7 +1912,7 @@ final class WorkbenchSettingsViews {
                 ui.rebuild();
               },
               "调整 HUD 位置",
-              () -> Minecraft.getInstance().setScreen(new HudLayoutEditor(ui)));
+              () -> Minecraft.getInstance().gui.setScreen(new HudLayoutEditor(ui)));
 
           var env = EnvironmentWatch.observe();
           if (env.size() > 0) {
@@ -2152,7 +2153,7 @@ final class WorkbenchSettingsViews {
         () -> {
           ui.row(
               "拖动编辑观看布局 / 缩放",
-              () -> Minecraft.getInstance().setScreen(new HudLayoutEditor(ui)),
+              () -> Minecraft.getInstance().gui.setScreen(new HudLayoutEditor(ui)),
               "恢复默认侧栏布局",
               () -> {
                 HudPlacement.DEFAULT.save();
@@ -2200,7 +2201,7 @@ final class WorkbenchSettingsViews {
                       + " 条待人工核实原单；点击下方按钮查看并安全解除。");
           ui.row(
               "打开待核实订单与物料",
-              () -> Minecraft.getInstance().setScreen(new WorkbenchRecoveryScreen(ui)),
+              () -> Minecraft.getInstance().gui.setScreen(new WorkbenchRecoveryScreen(ui)),
               "查看恢复摘要",
               () ->
                   ui.openNotice(RecoveryReview.humanSummary(recSnap)));

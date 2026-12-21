@@ -96,7 +96,7 @@ final class DeathRecovery {
       Agent.state = "自动重生等待超时；接管与连接保留，请检查死亡界面";
       return;
     }
-    if (!sent && wait >= 20 && mc.screen instanceof DeathScreen) {
+    if (!sent && wait >= 20 && mc.gui.screen() instanceof DeathScreen) {
       mc.player.respawn();
       sent = true;
     }

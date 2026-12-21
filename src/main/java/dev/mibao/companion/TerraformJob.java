@@ -359,9 +359,9 @@ public final class TerraformJob extends Actions.Job {
       return;
     }
     boolean isInvScreen =
-        mc.screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen;
+        mc.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen;
     boolean managingScreen = activeOp != null && activeOp.isManagingScreen();
-    if (TerraformPlanner.shouldPauseForScreen(mc.screen != null, isInvScreen, managingScreen)) {
+    if (TerraformPlanner.shouldPauseForScreen(mc.gui.screen() != null, isInvScreen, managingScreen)) {
       pauseWithCode("SCREEN_OPEN", "检测到界面打开，已暂停地形作业");
       return;
     }

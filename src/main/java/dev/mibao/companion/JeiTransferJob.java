@@ -39,7 +39,7 @@ final class JeiTransferJob extends Actions.Job {
     var mc = Minecraft.getInstance();
     if (result == null) {
       menu = mc.player.containerMenu;
-      screen = mc.screen;
+      screen = mc.gui.screen();
       var provider = RecipeBridge.require();
       if (execute) {
         if (menu.getClass() == CraftingMenu.class || menu.getClass() == InventoryMenu.class) {
@@ -75,7 +75,7 @@ final class JeiTransferJob extends Actions.Job {
         return;
       }
     }
-    if (mc.player.containerMenu != menu || mc.screen != screen || !menu.getCarried().isEmpty()) {
+    if (mc.player.containerMenu != menu || mc.gui.screen() != screen || !menu.getCarried().isEmpty()) {
       result.addProperty("verification", "menu_or_cursor_changed");
       result.addProperty("next", "鼠标或界面改变，保留现场，不重复转移");
       finish(result.toString());

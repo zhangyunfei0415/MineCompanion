@@ -39,9 +39,9 @@ public final class TestPreparation {
     var at = mc().player;
     var plan =
         GameCommandPolicy.parse(value, CommandSettings.profile(), at.getX(), at.getY(), at.getZ());
-    if (mc().screen != null)
+    if (mc().gui.screen() != null)
       throw new IllegalArgumentException(
-          "[SCREEN_BLOCKING] 当前界面=" + mc().screen.getClass().getName()
+          "[SCREEN_BLOCKING] 当前界面=" + mc().gui.screen().getClass().getName()
               + "；game_command 需要世界界面，请先 inspect_gui / gui_back。");
     return plan.command();
   }
@@ -66,7 +66,7 @@ public final class TestPreparation {
         finish("失败：creative_take只在当前服务器已授予创造模式时可用");
         return;
       }
-      if (mc().screen != null
+      if (mc().gui.screen() != null
           || mc().player.containerMenu != mc().player.inventoryMenu
           || !mc().player.containerMenu.getCarried().isEmpty()) {
         finish("失败：先关闭菜单并收好鼠标物品");

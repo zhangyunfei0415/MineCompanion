@@ -60,7 +60,7 @@ public final class LocalDialogue {
 
   private static void open() {
     var mc = mc();
-    if (mc == null || mc.player == null || mc.level == null || mc.screen != null
+    if (mc == null || mc.player == null || mc.level == null || mc.gui.screen() != null
         || !Companion.physicalWindowFocused()) return;
     if (!WatchMode.keyHookSeen) {
       Companion.notifyUser("[LOCAL_INPUT_UNAVAILABLE]");
@@ -109,7 +109,7 @@ public final class LocalDialogue {
   static void validateContext() {
     if (!editing) return;
     var mc = mc();
-    if (mc == null || mc.player != editingPlayer || mc.level != editingLevel || mc.screen != null
+    if (mc == null || mc.player != editingPlayer || mc.level != editingLevel || mc.gui.screen() != null
         || !Companion.physicalWindowFocused()) close("dialogue context changed", false);
   }
 
@@ -143,7 +143,7 @@ public final class LocalDialogue {
     layout();
     if (key == GLFW.GLFW_KEY_TAB) {
       close("opening timeline", false);
-      mc().setScreen(new TaskTimelineScreen(null));
+      mc().gui.setScreen(new TaskTimelineScreen(null));
       return true;
     }
     if (key == GLFW.GLFW_KEY_ESCAPE) {
@@ -232,8 +232,8 @@ public final class LocalDialogue {
   public static void render(GuiGraphicsExtractor g) {
     if (mc().player == null
         || !Store.config.localDialogue
-        || mc().options.hideGui
-        || mc().screen != null && !editing) return;
+        || mc().gui.hud.isHidden()
+        || mc().gui.screen() != null && !editing) return;
     layout();
     var r = Hud.layout(width, height).dialogue();
     int size = r.width(), x = r.x(), y = r.y();

@@ -59,7 +59,7 @@ public final class LocalExecutor {
       return;
     }
     var mc = Minecraft.getInstance();
-    boolean managing = Panel.managing(mc.screen);
+    boolean managing = Panel.managing(mc.gui.screen());
     if (Cooperation.yielding()) {
       SoundReflex.relinquish();
       interruptInput("输入已释放：人工协同介入，请重新观察。");
@@ -131,7 +131,7 @@ public final class LocalExecutor {
             managing,
             !Agent.pendingTool.isBlank(),
             defending,
-            mc.screen != null,
+            mc.gui.screen() != null,
             Actions.job != null,
             Agent.production != null
                 || Agent.resource != null
@@ -145,17 +145,17 @@ public final class LocalExecutor {
     if (!defending) Agent.tick();
     if (!defending) {
       if (DutyScheduler.isArmed()) {
-        if (mc.screen != null || HarnessController.busy() || !Agent.task.isBlank()) {
+        if (mc.gui.screen() != null || HarnessController.busy() || !Agent.task.isBlank()) {
           DutyScheduler.suspend("等待当前任务或界面结束");
           if (FollowControl.active()) FollowControl.suspend("等待当前任务或界面结束");
         } else {
           DutyScheduler.tick();
         }
       } else if (FollowControl.active()) {
-        if (mc.screen != null || HarnessController.busy() || !Agent.task.isBlank())
+        if (mc.gui.screen() != null || HarnessController.busy() || !Agent.task.isBlank())
           FollowControl.suspend("等待当前任务或界面结束");
         else FollowControl.tick();
-      } else if (mc.screen == null && !HarnessController.busy() && Agent.task.isBlank()) {
+      } else if (mc.gui.screen() == null && !HarnessController.busy() && Agent.task.isBlank()) {
         DutyScheduler.tickStandby();
       }
     }

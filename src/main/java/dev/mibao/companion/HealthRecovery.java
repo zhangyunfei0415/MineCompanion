@@ -99,7 +99,7 @@ public final class HealthRecovery {
       }
     }
     boolean safe =
-        mc().screen == null && p.containerMenu == p.inventoryMenu && InventorySession.canClose();
+        mc().gui.screen() == null && p.containerMenu == p.inventoryMenu && InventorySession.canClose();
     var next =
         window.step(
             System.currentTimeMillis(),

@@ -521,7 +521,7 @@ public final class BlueprintBuildJob extends Actions.Job {
   }
 
   private static boolean manualReviewAllowed() {
-    return mc().level != null && mc().player != null && mc().screen instanceof WorkbenchScreen
+    return mc().level != null && mc().player != null && mc().gui.screen() instanceof WorkbenchScreen
         && !GameInputJob.injecting && Actions.job == null && !Agent.busy
         && Agent.production == null && Agent.routine == null && Agent.session == null
         && Agent.pendingTool.isEmpty();
@@ -1517,7 +1517,7 @@ public final class BlueprintBuildJob extends Actions.Job {
       pendingDropCollectIds.clear();
       return false;
     }
-    if (mc.player.containerMenu != mc.player.inventoryMenu || mc.screen != null) {
+    if (mc.player.containerMenu != mc.player.inventoryMenu || mc.gui.screen() != null) {
       pendingDropCollectIds.clear();
       return false;
     }

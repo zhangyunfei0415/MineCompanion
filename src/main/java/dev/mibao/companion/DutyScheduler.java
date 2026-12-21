@@ -238,7 +238,7 @@ public final class DutyScheduler {
   }
 
   private static void tickStandbyAutoEat(Minecraft mc, CompanionDuty d, CompanionDuty.Mode mode) {
-    if (mc.screen == null
+    if (mc.gui.screen() == null
         && Actions.job == null
         && !HarnessController.busy()
         && Agent.task.isBlank()
@@ -281,7 +281,7 @@ public final class DutyScheduler {
       tickStandbyAutoEat(mc, d, mode);
       return;
     }
-    if (mc.screen != null || Actions.job != null || HarnessController.busy() || !Agent.task.isBlank()) {
+    if (mc.gui.screen() != null || Actions.job != null || HarnessController.busy() || !Agent.task.isBlank()) {
       if (FollowControl.active()) FollowControl.suspend("等待当前任务或界面结束");
       if (!ownsCurrentJob()) resetOwnerTracking();
       return;
@@ -1256,17 +1256,17 @@ public final class DutyScheduler {
           return;
         }
         if (++waitTicks <= 15) {
-          if (mc.screen != null) {
+          if (mc.gui.screen() != null) {
             mc.player.closeContainer();
-            mc.setScreen(null);
+            mc.gui.setScreen(null);
             waitTicks = 16;
           } else {
             return;
           }
         }
-        if (mc.screen != null) {
+        if (mc.gui.screen() != null) {
           mc.player.closeContainer();
-          mc.setScreen(null);
+          mc.gui.setScreen(null);
         }
         BlockPos safePos = safePointNear(ws);
         ExplorationMemory.note(safePos, ExplorationGraph.Kind.SAFE_POINT);

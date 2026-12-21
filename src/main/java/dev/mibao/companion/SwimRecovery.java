@@ -31,7 +31,7 @@ public final class SwimRecovery {
       error = "[DANGEROUS_FLUID] 岩浆不按普通水中脱困处理";
       return -1;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       stop();
       error = "[SCREEN_BLOCKING] 先正常退出菜单再脱困";
       return -1;

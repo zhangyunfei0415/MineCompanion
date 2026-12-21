@@ -48,7 +48,7 @@ final class ElytraRouteJob extends Actions.Job {
   @Override void tick() {
     var mc = Minecraft.getInstance();
     var p = mc.player;
-    if (mc.screen != null || p.isPassenger() || p.isInWater() || p.isInLava()) {
+    if (mc.gui.screen() != null || p.isPassenger() || p.isInWater() || p.isInLava()) {
       result("FLIGHT_INTERRUPTED", "滑翔中断，检查角色当前状态");
       return;
     }

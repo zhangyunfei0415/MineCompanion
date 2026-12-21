@@ -29,7 +29,7 @@ final class CreativeClearJob extends Actions.Job {
       return;
     }
     if (!sent) {
-      if (mc.screen != null
+      if (mc.gui.screen() != null
           || mc.player.containerMenu != mc.player.inventoryMenu
           || !mc.player.inventoryMenu.getCarried().isEmpty())
         throw new IllegalArgumentException("[WRONG_CONTEXT] 先退出菜单并归位鼠标物品");

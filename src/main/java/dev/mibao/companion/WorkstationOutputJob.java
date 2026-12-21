@@ -29,7 +29,7 @@ final class WorkstationOutputJob extends Actions.Job {
   WorkstationOutputJob(JsonObject args, Consumer<String> done) {
     super(done);
     var mc = Minecraft.getInstance();
-    screen = mc.screen;
+    screen = mc.gui.screen();
     menu = mc.player.containerMenu;
     if (screen == null)
       throw new IllegalArgumentException("[NO_STATION] 先打开原版工作站或交易菜单");
@@ -46,7 +46,7 @@ final class WorkstationOutputJob extends Actions.Job {
 
   @Override void tick() {
     var mc = Minecraft.getInstance();
-    if (mc.screen != screen || mc.player.containerMenu != menu) {
+    if (mc.gui.screen() != screen || mc.player.containerMenu != menu) {
       result("STALE_VIEW", "菜单已变化，先核对鼠标和背包", 0);
       return;
     }

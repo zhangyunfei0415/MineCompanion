@@ -756,7 +756,7 @@ public final class Store {
   /** Persist only settings.json (skipping world data normalization/serialization) for snappy UI toggles. */
   public static void saveSettingsOnly() {
     if (controlLock == null || !controlLock.isValid()) {
-      if (!Panel.managing(Minecraft.getInstance().screen) && !Agent.enabled) return;
+      if (!Panel.managing(Minecraft.getInstance().gui.screen()) && !Agent.enabled) return;
       if (!claimControl()) return;
     }
     try {
@@ -802,7 +802,7 @@ public final class Store {
     // Two launchers may share one game directory. The window selected in the
     // panel owns persistence until it exits; the passive window never overwrites it.
     if (controlLock == null || !controlLock.isValid()) {
-      if (!Panel.managing(Minecraft.getInstance().screen) && !Agent.enabled) return;
+      if (!Panel.managing(Minecraft.getInstance().gui.screen()) && !Agent.enabled) return;
       if (!claimControl()) return;
     }
     try {

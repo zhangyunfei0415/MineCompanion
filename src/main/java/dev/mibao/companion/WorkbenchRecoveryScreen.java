@@ -52,7 +52,7 @@ final class WorkbenchRecoveryScreen extends Screen implements Panel.ManagedScree
                 footerY,
                 118,
                 20,
-                () -> minecraft.setScreen(new NoticeScreen(this, RecoveryLedger.human())))
+                () -> minecraft.gui.setScreen(new NoticeScreen(this, RecoveryLedger.human())))
             .variant(DeskButton.Variant.DEFAULT));
     addRenderableWidget(
         new DeskButton(
@@ -248,7 +248,7 @@ final class WorkbenchRecoveryScreen extends Screen implements Panel.ManagedScree
 
   private void confirmReview() {
     // Only real local clicks on this screen can verify an uncertain order/operation.
-    if (GameInputJob.injecting || minecraft.screen != this || selected == null) return;
+    if (GameInputJob.injecting || minecraft.gui.screen() != this || selected == null) return;
     var result =
         RecoveryReview.commit(
             selected.review(),
@@ -411,6 +411,6 @@ final class WorkbenchRecoveryScreen extends Screen implements Panel.ManagedScree
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 }

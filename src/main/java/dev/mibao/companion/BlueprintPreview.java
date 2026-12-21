@@ -27,7 +27,7 @@ final class BlueprintPreview {
       WeakReference<WorkbenchScreen> workbench, Consumer<String> done) {
     boolean currentFor(Minecraft client) {
       WorkbenchScreen wb = workbench.get();
-      boolean authorized = wb != null ? client.screen == wb : Agent.enabled && epoch == Agent.epoch;
+      boolean authorized = wb != null ? client.gui.screen() == wb : Agent.enabled && epoch == Agent.epoch;
       return authorized && level.get() != null && level.get() == client.level
           && connection.get() != null && connection.get() == client.getConnection()
           && scope.equals(Store.worldDimKey());
@@ -44,7 +44,7 @@ final class BlueprintPreview {
   static void begin(String name, int x, int y, int z, int rotation, String mirror,
       int lo, int hi, WorkbenchScreen workbench, Consumer<String> done) {
     var client = Minecraft.getInstance();
-    if (client.level == null || (workbench == null ? !Agent.enabled : client.screen != workbench)) {
+    if (client.level == null || (workbench == null ? !Agent.enabled : client.gui.screen() != workbench)) {
       done.accept("失败：[WRONG_CONTEXT] 蓝图预检需要当前已连接的工地");
       return;
     }

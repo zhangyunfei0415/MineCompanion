@@ -113,7 +113,7 @@ public final class UseHandJob extends Actions.Job {
         initial.close();
         baselineReady = true;
       }
-      if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu) {
+      if (mc().gui.screen() != null || mc().player.containerMenu != mc().player.inventoryMenu) {
         finish("失败：[WRONG_CONTEXT] 使用物品前请关闭界面。");
         return;
       }
@@ -148,7 +148,7 @@ public final class UseHandJob extends Actions.Job {
               && mc().player.getUsedItemHand() == hand
               && NeoItemCompat.isSameItemSameTags(mc().player.getUseItem(), before);
       boolean changed = !stack().is(before.getItem()) || stack().getCount() < before.getCount();
-      if (mc().screen != null) {
+      if (mc().gui.screen() != null) {
         finish("部分完成：[INPUT_INTERRUPTED] 使用期间界面改变，已释放。");
         return;
       }
@@ -163,13 +163,13 @@ public final class UseHandJob extends Actions.Job {
       }
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       releaseUse();
       finish(
           "输入已执行并释放：已打开 "
-              + mc().screen.getTitle().getString()
+              + mc().gui.screen().getTitle().getString()
               + " ("
-              + mc().screen.getClass().getName()
+              + mc().gui.screen().getClass().getName()
               + ")；请inspect_gui/quest_book_state核对，界面打开不代表奖励或生产完成，不重复使用。");
       return;
     }
@@ -291,27 +291,27 @@ public final class UseHandJob extends Actions.Job {
 
   private static java.util.Set<net.minecraft.world.entity.EntityType<?>> projectileTypes(
       Item item) {
-    var arrow = net.minecraft.world.entity.EntityType.ARROW;
-    var spectral = net.minecraft.world.entity.EntityType.SPECTRAL_ARROW;
+    var arrow = net.minecraft.world.entity.EntityTypes.ARROW;
+    var spectral = net.minecraft.world.entity.EntityTypes.SPECTRAL_ARROW;
     if (item instanceof CrossbowItem)
       return java.util.Set.of(
-          arrow, spectral, net.minecraft.world.entity.EntityType.FIREWORK_ROCKET);
+          arrow, spectral, net.minecraft.world.entity.EntityTypes.FIREWORK_ROCKET);
     if (item instanceof BowItem) return java.util.Set.of(arrow, spectral);
     if (item instanceof TridentItem)
-      return java.util.Set.of(net.minecraft.world.entity.EntityType.TRIDENT);
+      return java.util.Set.of(net.minecraft.world.entity.EntityTypes.TRIDENT);
     if (item instanceof FishingRodItem)
-      return java.util.Set.of(net.minecraft.world.entity.EntityType.FISHING_BOBBER);
+      return java.util.Set.of(net.minecraft.world.entity.EntityTypes.FISHING_BOBBER);
     if (item instanceof SnowballItem)
-      return java.util.Set.of(net.minecraft.world.entity.EntityType.SNOWBALL);
-    if (item instanceof EggItem) return java.util.Set.of(net.minecraft.world.entity.EntityType.EGG);
+      return java.util.Set.of(net.minecraft.world.entity.EntityTypes.SNOWBALL);
+    if (item instanceof EggItem) return java.util.Set.of(net.minecraft.world.entity.EntityTypes.EGG);
     if (item instanceof EnderpearlItem)
-      return java.util.Set.of(net.minecraft.world.entity.EntityType.ENDER_PEARL);
+      return java.util.Set.of(net.minecraft.world.entity.EntityTypes.ENDER_PEARL);
     if (item instanceof ThrowablePotionItem)
       return java.util.Set.of(
-          net.minecraft.world.entity.EntityType.SPLASH_POTION,
-          net.minecraft.world.entity.EntityType.LINGERING_POTION);
+          net.minecraft.world.entity.EntityTypes.SPLASH_POTION,
+          net.minecraft.world.entity.EntityTypes.LINGERING_POTION);
     if (item instanceof ExperienceBottleItem)
-      return java.util.Set.of(net.minecraft.world.entity.EntityType.EXPERIENCE_BOTTLE);
+      return java.util.Set.of(net.minecraft.world.entity.EntityTypes.EXPERIENCE_BOTTLE);
     return java.util.Set.of();
   }
 

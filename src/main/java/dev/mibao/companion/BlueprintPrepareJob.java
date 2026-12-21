@@ -146,14 +146,14 @@ final class BlueprintPrepareJob extends Actions.Job {
       return;
     }
     boolean inventoryOpen = ownsInventory && player.containerMenu.getClass() == InventoryMenu.class
-        && mc().screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen;
+        && mc().gui.screen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen;
     boolean tableOpen = table != null && table.equals(ownedMenu) && MenuContext.matches(table)
         && player.containerMenu.getClass() == CraftingMenu.class;
     boolean terminalOpen = terminal != null && terminal.pos().equals(ownedMenu)
         && MenuContext.matches(terminal.pos()) && terminalAvailable();
     boolean furnaceOpen = furnace != null && furnace.equals(ownedMenu) && MenuContext.matches(furnace)
         && player.containerMenu.getClass() == FurnaceMenu.class;
-    if (mc().screen != null && !inventoryOpen && !tableOpen && !terminalOpen && !furnaceOpen) {
+    if (mc().gui.screen() != null && !inventoryOpen && !tableOpen && !terminalOpen && !furnaceOpen) {
       end("blocked", "现有界面由玩家持有，请先退出");
       return;
     }
@@ -717,7 +717,7 @@ final class BlueprintPrepareJob extends Actions.Job {
     };
     writes++;
     writeChild("craft_batch", a, () -> {
-      if (mc().player.containerMenu != menu || mc().screen == null)
+      if (mc().player.containerMenu != menu || mc().gui.screen() == null)
         throw new IllegalArgumentException("合成菜单在派发前改变");
       CraftBatchJob.preferBatch(
           batch.recipeId(),
@@ -852,7 +852,7 @@ final class BlueprintPrepareJob extends Actions.Job {
 
   private void close() {
     closeOwned(result -> {
-      if (mc().screen != null) finishReport("blocked", result);
+      if (mc().gui.screen() != null) finishReport("blocked", result);
       else {
         ownedMenu = null;
         ownsInventory = false;
@@ -862,13 +862,13 @@ final class BlueprintPrepareJob extends Actions.Job {
 
   private void closeOwned(Consumer<String> continuation) {
     var menu = mc().player.containerMenu;
-    var screen = mc().screen;
+    var screen = mc().gui.screen();
     if (screen == null) {
       continuation.accept("当前界面已退出");
       return;
     }
     writeChild("close_screen", new JsonObject(), () -> {
-      if (mc().screen != screen || mc().player.containerMenu != menu
+      if (mc().gui.screen() != screen || mc().player.containerMenu != menu
           || !menu.getCarried().isEmpty())
         throw new IllegalArgumentException("待退出的备料界面或鼠标内容已改变");
     }, continuation);
@@ -934,16 +934,16 @@ final class BlueprintPrepareJob extends Actions.Job {
   }
 
   private void end(String status, String explanation) {
-    boolean owns = (ownsInventory && mc().screen instanceof
+    boolean owns = (ownsInventory && mc().gui.screen() instanceof
         net.minecraft.client.gui.screens.inventory.InventoryScreen)
         || ownedMenu != null && MenuContext.matches(ownedMenu);
-    if (!status.equals("pending") && owns && mc().screen != null
+    if (!status.equals("pending") && owns && mc().gui.screen() != null
         && mc().player.containerMenu.getCarried().isEmpty()) {
       ownsInventory = false;
       ownedMenu = null;
       closeOwned(result -> finishReport(
-          mc().screen == null ? status : "blocked",
-          mc().screen == null ? explanation : explanation + "；界面未关闭：" + result));
+          mc().gui.screen() == null ? status : "blocked",
+          mc().gui.screen() == null ? explanation : explanation + "；界面未关闭：" + result));
       return;
     }
     finishReport(status, explanation);

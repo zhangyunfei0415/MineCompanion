@@ -95,7 +95,7 @@ public final class FarmCareJob extends Actions.Job {
       result("达到物品使用次数上限");
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       result("出现其他界面，停止");
       return;
     }

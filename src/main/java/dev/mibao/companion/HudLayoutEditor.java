@@ -35,7 +35,7 @@ public final class HudLayoutEditor extends Screen implements Panel.ManagedScreen
               Store.config.avatarY = avatarY;
               Store.config.avatarSize = size;
               Store.save();
-              minecraft.setScreen(parent);
+              minecraft.gui.setScreen(parent);
             }));
     addRenderableWidget(
         new DeskButton(
@@ -49,7 +49,7 @@ public final class HudLayoutEditor extends Screen implements Panel.ManagedScreen
               size = 68;
             }));
     addRenderableWidget(
-        new DeskButton("取消", 190, height - 28, 60, () -> minecraft.setScreen(parent)));
+        new DeskButton("取消", 190, height - 28, 60, () -> minecraft.gui.setScreen(parent)));
     String[] labels = {"左上", "右上", "小地图下", "左下", "右下"};
     String[] anchors = {"TOP_LEFT", "TOP_RIGHT", "UNDER_MINIMAP", "BOTTOM_LEFT", "BOTTOM_RIGHT"};
     int buttonWidth = Math.min(80, Math.max(38, (width - 24) / labels.length - 4));
@@ -171,7 +171,7 @@ public final class HudLayoutEditor extends Screen implements Panel.ManagedScreen
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 
   @Override

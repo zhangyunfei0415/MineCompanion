@@ -53,7 +53,7 @@ public final class GameInputJob extends Actions.Job {
   }
 
   private void screenEvent(Runnable callback) {
-    if (screen == null || Minecraft.getInstance().screen != screen) return;
+    if (screen == null || Minecraft.getInstance().gui.screen() != screen) return;
     try (var scope = VirtualInput.modifierScope(screen, GameInputPolicy.modifierKeys(mods))) {
       event(callback);
     }
@@ -117,7 +117,7 @@ public final class GameInputJob extends Actions.Job {
     }
     if (!started) {
       ScreenInput.validate(Rules.requiredLong(args, "screen_view"));
-      screen = mc.screen;
+      screen = mc.gui.screen();
       dispatchWindow = mc.getWindow().handle();
       dispatchPlayer = mc.player;
       if (Panel.managing(screen)) {
@@ -256,7 +256,7 @@ public final class GameInputJob extends Actions.Job {
       }
       return;
     }
-    if (mc.screen != screen || mc.player != dispatchPlayer || mc.getWindow().handle() != dispatchWindow) {
+    if (mc.gui.screen() != screen || mc.player != dispatchPlayer || mc.getWindow().handle() != dispatchWindow) {
       finish("输入已释放；界面已变化，请重新inspect_screen。");
       return;
     }
@@ -304,7 +304,7 @@ public final class GameInputJob extends Actions.Job {
     var mc = Minecraft.getInstance();
     try {
       boolean sameContext = epoch == Agent.epoch && mc.level == world && mc.player == dispatchPlayer
-          && mc.getWindow().handle() == dispatchWindow && mc.screen == screen;
+          && mc.getWindow().handle() == dispatchWindow && mc.gui.screen() == screen;
       if (held && screen != null && sameContext && !LocalDialogue.editing
           && Companion.inputFocusPermitted()) {
         if (kind.equals("key")) screenEvent(() -> screen.keyReleased(new net.minecraft.client.input.KeyEvent(key, 0, mods)));

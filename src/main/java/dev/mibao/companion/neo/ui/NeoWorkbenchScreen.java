@@ -194,7 +194,7 @@ public final class NeoWorkbenchScreen extends Screen
   }
 
   void openNotice(String content) {
-    minecraft.setScreen(new NeoNoticeScreen(this, content, this::theme));
+    minecraft.gui.setScreen(new NeoNoticeScreen(this, content, this::theme));
   }
 
   boolean hasDraftPrefix(String prefix) {
@@ -1290,7 +1290,7 @@ public final class NeoWorkbenchScreen extends Screen
   @Override
   public void onClose() {
     saveDrafts();
-    minecraft.setScreen(previous);
+    minecraft.gui.setScreen(previous);
   }
 
   @Override

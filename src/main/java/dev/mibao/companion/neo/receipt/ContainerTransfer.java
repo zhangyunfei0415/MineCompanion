@@ -21,7 +21,7 @@ public final class ContainerTransfer {
 
     public static Ticket dispatch(Direction direction, int source, int count, String requiredItem) {
         var mc = Minecraft.getInstance();
-        if (!InputControl.isArmed() || mc.gameMode == null || !(mc.screen instanceof ContainerScreen screen)
+        if (!InputControl.isArmed() || mc.gameMode == null || !(mc.gui.screen() instanceof ContainerScreen screen)
                 || !(mc.player.containerMenu instanceof ChestMenu menu) || screen.getMenu() != menu
                 || mc.player.isSpectator()) throw refused("NO_LOCAL_AUTHORITY");
         if (!menu.getCarried().isEmpty()) throw refused("CURSOR_NOT_EMPTY");

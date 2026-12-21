@@ -512,7 +512,7 @@ public final class ProductionTask {
       return;
     }
     if (!suppliesNeeded.isEmpty()) {
-      if (mc().screen != null) {
+      if (mc().gui.screen() != null) {
         close();
         return;
       }
@@ -546,7 +546,7 @@ public final class ProductionTask {
     }
     if (!planned) {
       if (mode.equals("craft")) {
-        if (mc().screen != null) {
+        if (mc().gui.screen() != null) {
           close();
           return;
         }
@@ -587,7 +587,7 @@ public final class ProductionTask {
         close();
         return;
       }
-      if (mc().screen == null) {
+      if (mc().gui.screen() == null) {
         child("open_inventory", new JsonObject(), null);
         return;
       }
@@ -659,7 +659,7 @@ public final class ProductionTask {
       return;
     }
     if (mode.equals("craft")) {
-      if (mc().screen != null) {
+      if (mc().gui.screen() != null) {
         close();
         return;
       }
@@ -668,12 +668,12 @@ public final class ProductionTask {
     }
     if (mode.equals("workshop")) {
       if (!station(true)) return;
-      if (mc().screen != null) {
+      if (mc().gui.screen() != null) {
         close();
         return;
       }
       if (!station(false)) return;
-      if (mc().screen != null) {
+      if (mc().gui.screen() != null) {
         close();
         return;
       }
@@ -695,7 +695,7 @@ public final class ProductionTask {
           });
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       close();
       return;
     }
@@ -729,7 +729,7 @@ public final class ProductionTask {
       return false;
     }
     if (pos == null) {
-      if (mc().screen != null) {
+      if (mc().gui.screen() != null) {
         close();
         return false;
       }
@@ -747,7 +747,7 @@ public final class ProductionTask {
     }
     if (mode.equals("workshop") && queue.isEmpty()) return true;
     if (mc().player.containerMenu.getClass() == kind && MenuContext.matches(pos)) return true;
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       close();
       return false;
     }

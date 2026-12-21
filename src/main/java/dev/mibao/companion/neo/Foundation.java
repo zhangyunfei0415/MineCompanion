@@ -116,23 +116,23 @@ public final class Foundation {
         updateScope(mc);
         InputControl.tick();
         while (panel.consumeClick()) {
-            if (mc.player != null && mc.screen == null) {
-                mc.setScreen(new NeoWorkbenchScreen(
+            if (mc.player != null && mc.gui.screen() == null) {
+                mc.gui.setScreen(new NeoWorkbenchScreen(
                         runtime.settings(),
                         runtime.journal(),
                         runtime.capabilities(),
                         runtime.workbenchHost(),
-                        mc.screen));
+                        mc.gui.screen()));
             }
         }
         while (halt.consumeClick()) halt();
         if (startWatch) {
             startWatch = false;
-            if (mc.screen == null && harness.enabled() && InputControl.isArmed())
+            if (mc.gui.screen() == null && harness.enabled() && InputControl.isArmed())
                 watchUntil = System.nanoTime() + 5_000_000_000L;
         }
         if (watchUntil != 0) {
-            if (mc.screen != null || !harness.enabled() || System.nanoTime() - watchUntil >= 0
+            if (mc.gui.screen() != null || !harness.enabled() || System.nanoTime() - watchUntil >= 0
                     || !InputControl.beginLease(InputControl.epoch(), Set.of(), 400, false)) {
                 InputControl.endLease(InputControl.epoch());
                 watchUntil = 0;
@@ -162,7 +162,7 @@ public final class Foundation {
 
     void watch() {
         if (!harness.enabled() || !InputControl.isArmed()) return;
-        Minecraft.getInstance().setScreen(null);
+        Minecraft.getInstance().gui.setScreen(null);
         startWatch = true;
     }
 

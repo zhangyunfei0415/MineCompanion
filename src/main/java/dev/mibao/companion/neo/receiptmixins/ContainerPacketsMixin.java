@@ -103,7 +103,7 @@ abstract class ContainerPacketsMixin {
     private static boolean companion$slotApplied(
             Minecraft mc, int cid, int slot, int stateId, ItemStack packetItem) {
         if (cid == -1) {
-            return !(mc.screen instanceof CreativeModeInventoryScreen)
+            return !(mc.gui.screen() instanceof CreativeModeInventoryScreen)
                 && mc.player.containerMenu != null
                 && StackSyncMatcher.appliedMatches(mc.player.containerMenu.getCarried(), packetItem);
         }
@@ -115,7 +115,7 @@ abstract class ContainerPacketsMixin {
         }
         AbstractContainerMenu menu = null;
         boolean creativeNonInventoryTab =
-            mc.screen instanceof CreativeModeInventoryScreen creative && !creative.isInventoryOpen();
+            mc.gui.screen() instanceof CreativeModeInventoryScreen creative && !creative.isInventoryOpen();
         if (cid == 0 && InventoryMenu.isHotbarSlot(slot)) {
             menu = mc.player.inventoryMenu;
         } else if (mc.player.containerMenu != null

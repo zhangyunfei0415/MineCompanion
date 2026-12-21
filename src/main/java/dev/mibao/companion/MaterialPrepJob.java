@@ -1172,7 +1172,7 @@ final class MaterialPrepJob extends Actions.Job {
       return true;
     }
     if (plan.strategy() == InventoryCapacityPlanner.RecoveryStrategy.COMPACT_INVENTORY) {
-      if (Minecraft.getInstance().screen != null) {
+      if (Minecraft.getInstance().gui.screen() != null) {
         child("close_screen", new JsonObject(), r -> {});
         return false;
       }
@@ -1196,7 +1196,7 @@ final class MaterialPrepJob extends Actions.Job {
         finishTask("blocked", "[STAGING_UNOBSERVED] 暂存箱未完成观察，不能写入");
         return false;
       }
-      if (Minecraft.getInstance().screen != null) {
+      if (Minecraft.getInstance().gui.screen() != null) {
         child("close_screen", new JsonObject(), r -> {});
         return false;
       }
@@ -1402,7 +1402,7 @@ final class MaterialPrepJob extends Actions.Job {
           || line.status() == MaterialPrepPlan.LineStatus.EXCLUDED) continue;
       int inBag = held.getOrDefault(line.item(), 0);
       if (inBag > 0 && line.netDeficit() > 0 && observedDest != null && observedDest.observed()) {
-        if (mc.screen != null) {
+        if (mc.gui.screen() != null) {
           child("close_screen", new JsonObject(), r -> {});
           return;
         }
@@ -1572,7 +1572,7 @@ final class MaterialPrepJob extends Actions.Job {
             RecipeDagPlanner.missingBagIngredientsForStep(
                 step, library.plans(), held, observedSourcePool);
         if (!needFetch.isEmpty()) {
-          if (mc.screen != null) {
+          if (mc.gui.screen() != null) {
             child("close_screen", new JsonObject(), r -> {});
             return;
           }
@@ -1627,7 +1627,7 @@ final class MaterialPrepJob extends Actions.Job {
         if (step.needsTable()) {
           if (craftingTablePos == null) continue;
           if (!(mc.player.containerMenu instanceof CraftingMenu && MenuContext.matches(craftingTablePos))) {
-            if (mc.screen != null) {
+            if (mc.gui.screen() != null) {
               child("close_screen", new JsonObject(), r -> {});
               return;
             }
@@ -1645,7 +1645,7 @@ final class MaterialPrepJob extends Actions.Job {
             return;
           }
         } else {
-          if (mc.screen == null) {
+          if (mc.gui.screen() == null) {
             child(
                 "open_inventory",
                 new JsonObject(),
@@ -1705,7 +1705,7 @@ final class MaterialPrepJob extends Actions.Job {
           if (!src.observed()) continue;
           int avail = src.stock().getOrDefault(line.item(), 0);
           if (avail > 0) {
-            if (mc.screen != null) {
+            if (mc.gui.screen() != null) {
               child("close_screen", new JsonObject(), r -> {});
               return;
             }
@@ -1751,7 +1751,7 @@ final class MaterialPrepJob extends Actions.Job {
       }
     }
 
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       child("close_screen", new JsonObject(), c -> {});
       return;
     }
@@ -1790,11 +1790,11 @@ final class MaterialPrepJob extends Actions.Job {
       brewNext(potion, deficit, bag, srcs);
       return;
     }
-    if (mc.screen != null && !MenuContext.matches(station)) {
+    if (mc.gui.screen() != null && !MenuContext.matches(station)) {
       child("close_screen", new JsonObject(), r -> {});
       return;
     }
-    if (mc.screen == null) {
+    if (mc.gui.screen() == null) {
       child("open_container", at(station), r -> {
         if (Rules.actionFailed(r)) finishTask("blocked", "[QED_UNREACHABLE] 无法打开指定的 QED");
       });
@@ -1841,7 +1841,7 @@ final class MaterialPrepJob extends Actions.Job {
       if (!src.observed()) continue;
       int pull = Math.min(requested, src.stock().getOrDefault(item, 0));
       if (pull <= 0) continue;
-      if (Minecraft.getInstance().screen != null) {
+      if (Minecraft.getInstance().gui.screen() != null) {
         child("close_screen", new JsonObject(), r -> {});
         return true;
       }
@@ -1914,7 +1914,7 @@ final class MaterialPrepJob extends Actions.Job {
       finishTask("blocked", "[STATION_UNSUPPORTED] 需要已加载的 brewing_stand");
       return;
     }
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       child("close_screen", new JsonObject(), r -> {});
       return;
     }

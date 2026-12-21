@@ -128,7 +128,7 @@ final class ExplorationJob extends Actions.Job {
       return;
     }
     var mc = Minecraft.getInstance();
-    if (graph() != map || mc.screen != null || mc.player.isPassenger()
+    if (graph() != map || mc.gui.screen() != null || mc.player.isPassenger()
         || mc.player.isInWater() || mc.player.getAbilities().flying) {
       fail("MAP_INTERRUPTED", "界面、世界或站位已改变");
       return;

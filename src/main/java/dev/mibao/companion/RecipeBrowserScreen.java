@@ -85,7 +85,7 @@ public final class RecipeBrowserScreen extends Screen implements Panel.ManagedSc
             20,
             () -> {
               try {
-                minecraft.setScreen(
+                minecraft.gui.setScreen(
                     new NoticeScreen(this, RecipeText.plan(RecipeKnowledge.plan(query, 1))));
               } catch (Exception e) {
                 status = e.getMessage();
@@ -120,7 +120,7 @@ public final class RecipeBrowserScreen extends Screen implements Panel.ManagedSc
                 22,
                 () -> {
                   try {
-                    minecraft.setScreen(
+                    minecraft.gui.setScreen(
                         new NoticeScreen(
                             this,
                             RecipeText.details(
@@ -259,6 +259,6 @@ public final class RecipeBrowserScreen extends Screen implements Panel.ManagedSc
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 }

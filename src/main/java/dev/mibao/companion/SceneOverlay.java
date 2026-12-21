@@ -14,7 +14,7 @@ public final class SceneOverlay {
 
   public static void hud(net.minecraft.client.gui.GuiGraphicsExtractor g) {
     var mc = Minecraft.getInstance();
-    if (!Store.config.debugScene || mc.player == null || mc.screen != null) return;
+    if (!Store.config.debugScene || mc.player == null || mc.gui.screen() != null) return;
     String text = "执行诊断 · " + ActionSummary.describe(Actions.status);
     int y = mc.getWindow().getGuiScaledHeight() / 2 + 18;
     g.fill(

@@ -243,7 +243,7 @@ final class BrewJob extends Actions.Job {
       prefillRunning = decision.needsFill();
     }
     if (!prefillRunning) return true;
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       finishResult("SCREEN_BLOCKING", "自动装瓶前请关闭当前界面");
       return false;
     }
@@ -358,15 +358,15 @@ final class BrewJob extends Actions.Job {
     }
     if (menu == null && !prepareWater(mc)) return;
     if (menu == null) {
-      if (mc.player.containerMenu instanceof BrewingStandMenu stand && mc.screen != null) {
+      if (mc.player.containerMenu instanceof BrewingStandMenu stand && mc.gui.screen() != null) {
         if (location.size() > 0 && !MenuContext.matches(Actions.target(location))) {
           finishResult("SCREEN_BLOCKING", "当前菜单来源与指定酿造台不一致或无法核实");
           return;
         }
         menu = stand;
-        screen = mc.screen;
+        screen = mc.gui.screen();
         refresh();
-      } else if (location.size() > 0 && mc.screen == null && !opening) {
+      } else if (location.size() > 0 && mc.gui.screen() == null && !opening) {
         opening = true;
         var target = Actions.target(location);
         if (!mc.level.hasChunkAt(target)
@@ -377,11 +377,11 @@ final class BrewJob extends Actions.Job {
         child("open_container", location, r -> {
           if (Rules.actionFailed(r)) finishResult("WRONG_STATION", r);
         });
-      } else finishResult(mc.screen == null ? "NO_STATION" : "SCREEN_BLOCKING",
+      } else finishResult(mc.gui.screen() == null ? "NO_STATION" : "SCREEN_BLOCKING",
           "请打开原版酿造台或指定已加载的酿造台位置");
       return;
     }
-    if (mc.player.containerMenu != menu || mc.screen != screen) {
+    if (mc.player.containerMenu != menu || mc.gui.screen() != screen) {
       finishResult("STALE_VIEW", "酿造界面已经改变");
       return;
     }
@@ -651,7 +651,7 @@ final class BrewJob extends Actions.Job {
     out.addProperty("recipe", recipe.name());
     out.addProperty("received", received);
     if (code.equals("STALE_VIEW") || code.equals("SCREEN_BLOCKING")) {
-      var screenNow = Minecraft.getInstance().screen;
+      var screenNow = Minecraft.getInstance().gui.screen();
       out.addProperty("screen", screenNow == null ? "world" : screenNow.getClass().getName());
       out.addProperty("suggested_tool", "inspect_gui");
     }

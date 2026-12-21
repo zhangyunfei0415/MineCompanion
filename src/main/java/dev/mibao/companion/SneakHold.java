@@ -25,7 +25,7 @@ final class SneakHold {
     var mc = Minecraft.getInstance();
     var player = mc.player;
     boolean permitted = Agent.enabled && !Agent.paused && !LocalDialogue.editing
-        && Companion.inputFocusPermitted() && mc.screen == null && player != null
+        && Companion.inputFocusPermitted() && mc.gui.screen() == null && player != null
         && player.isAlive() && !player.isPassenger() && mc.level != null
         && mc.level.hasChunkAt(player.blockPosition()) && mc.getConnection() != null
         && player.containerMenu == player.inventoryMenu;

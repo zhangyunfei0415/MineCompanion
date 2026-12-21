@@ -46,7 +46,7 @@ public final class RsTransferJob extends Actions.Job {
       if (mc().gameMode.getPlayerMode() != GameType.SURVIVAL)
         throw new IllegalArgumentException("RS物资验收先使用生存模式，避免创造复制混入");
       if (menu == null) {
-        if (!RsTerminalBridge.available() || mc().screen == null)
+        if (!RsTerminalBridge.available() || mc().gui.screen() == null)
           throw new IllegalArgumentException("先打开RS终端");
         menu = mc().player.containerMenu;
         if (!mc().player.containerMenu.getCarried().isEmpty())

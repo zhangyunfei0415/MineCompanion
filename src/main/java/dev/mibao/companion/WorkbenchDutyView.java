@@ -181,7 +181,7 @@ final class WorkbenchDutyView {
                       "explore_return",
                       args,
                       r -> Companion.notifyUser(Rules.clean(r, 180)));
-                  mc.setScreen(null);
+                  mc.gui.setScreen(null);
                 } catch (IllegalArgumentException ex) {
                   ui.setStatus(ex.getMessage());
                 }
@@ -204,7 +204,7 @@ final class WorkbenchDutyView {
                       "explore_return",
                       args,
                       r -> Companion.notifyUser(Rules.clean(r, 180)));
-                  mc.setScreen(null);
+                  mc.gui.setScreen(null);
                 } catch (IllegalArgumentException ex) {
                   ui.setStatus(ex.getMessage());
                 }
@@ -686,7 +686,7 @@ final class WorkbenchDutyView {
     }
     DutyScheduler.yieldCurrentJob("手动开启后台挂机：" + mode.label);
     if (Actions.job != null) Actions.cancel();
-    mc.setScreen(null);
+    mc.gui.setScreen(null);
     Actions.job =
         new AutoActionJob(
             mode,

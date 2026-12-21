@@ -34,7 +34,7 @@ final class AgentObservation {
     }
     o.add("inventory", inv);
     o.add("cursor", Actions.item(mc.player.containerMenu.getCarried()));
-    o.addProperty("screen", mc.screen == null ? "world" : mc.screen.getClass().getName());
+    o.addProperty("screen", mc.gui.screen() == null ? "world" : mc.gui.screen().getClass().getName());
     o.add("duty", DutyScheduler.status());
     o.add("owner_focus", OwnerContext.compact());
     SoundSense.append(o);

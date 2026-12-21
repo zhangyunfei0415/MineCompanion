@@ -88,6 +88,6 @@ public final class NeoNoticeScreen extends Screen
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 }

@@ -726,7 +726,7 @@ public final class CraftBatchJob extends Actions.Job {
     var m = mc().player.containerMenu;
     Actions.status = "制作 · " + recipeId + " · x" + plannedBatches + " · " + phase;
     if (phase == 0) {
-      if (!(mc().screen
+      if (!(mc().gui.screen()
               instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container)
           || container.getMenu() != m
           || (m.getClass() != InventoryMenu.class && m.getClass() != CraftingMenu.class)) {
@@ -747,12 +747,12 @@ public final class CraftBatchJob extends Actions.Job {
         return;
       }
       menu = m;
-      screen = mc().screen;
+      screen = mc().gui.screen();
       refresh();
       phase = 1;
       return;
     }
-    if (menu != m || screen != mc().screen) {
+    if (menu != m || screen != mc().gui.screen()) {
       finishWithOutcome(buildCurrentOutcome("部分完成：制作菜单改变，保留现场并停止"));
       return;
     }

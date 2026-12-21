@@ -86,7 +86,7 @@ public final class Hud {
     compactToggle = null;
     ProcessHud.clearHitArea();
     var mc = Minecraft.getInstance();
-    if (mc.player == null || mc.options.hideGui || !Store.config.hud || Panel.managing(mc.screen))
+    if (mc.player == null || mc.gui.hud.isHidden() || !Store.config.hud || Panel.managing(mc.gui.screen()))
       return;
     var peer = Agent.enabled ? null : StatusLink.remote();
     var v = peer != null ? peer : localView();
@@ -355,7 +355,7 @@ public final class Hud {
 
   private static Item icon(StatusFeed.Kind kind) {
     return switch (kind) {
-      case REST -> Items.WHITE_BED;
+      case REST -> Items.BED.white();
       case IDLE -> Items.COMPASS;
       case THINKING -> Items.CLOCK;
       case WALKING -> Items.MAP;

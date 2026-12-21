@@ -34,7 +34,7 @@ final class BoatRouteJob extends Actions.Job {
 
   @Override void tick() {
     var mc = Minecraft.getInstance();
-    if (mc.screen != null || mc.player.getVehicle() != boat || boat.getControllingPassenger() != mc.player) {
+    if (mc.gui.screen() != null || mc.player.getVehicle() != boat || boat.getControllingPassenger() != mc.player) {
       result("RIDING_INTERRUPTED", "驾驶中断，请核对当前骑乘状态");
       return;
     }

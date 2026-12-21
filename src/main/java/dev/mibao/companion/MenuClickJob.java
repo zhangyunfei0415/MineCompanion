@@ -145,7 +145,7 @@ public final class MenuClickJob extends Actions.Job {
       priorTarget = m.getSlot(target).getItem().copy();
       priorCursor = oldCursor.copy();
       menu = m;
-      screen = mc().screen;
+      screen = mc().gui.screen();
       before = MenuContext.revision();
       Actions.click(target, stow ? 0 : button, stow ? ContainerInput.PICKUP : type);
       expected = m.slots.stream().map(s -> s.getItem().copy()).toList();
@@ -163,7 +163,7 @@ public final class MenuClickJob extends Actions.Job {
       return;
     }
     Actions.status = "GUI槽位操作 · 等待服务器核对";
-    if (menu != mc().player.containerMenu || screen != mc().screen) {
+    if (menu != mc().player.containerMenu || screen != mc().gui.screen()) {
       finishResult("部分完成：点击后界面改变，无法继续核对，未重试。");
       return;
     }

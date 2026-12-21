@@ -90,7 +90,7 @@ public final class CrosshairUseJob extends Actions.Job {
             expectedType,
             expectedTarget,
             boundTarget,
-            mc.screen != null,
+            mc.gui.screen() != null,
             companionUiOpen(mc),
             Agent.paused,
             GameInputJob.injecting,
@@ -161,10 +161,10 @@ public final class CrosshairUseJob extends Actions.Job {
           BuiltInRegistries.ENTITY_TYPE.getKey(mc.player.getVehicle().getType()).toString());
       out.addProperty("vehicle_id", mc.player.getVehicle().getId());
     }
-    out.addProperty("screen_open", mc.screen != null);
-    if (mc.screen != null) {
-      out.addProperty("screen_title", mc.screen.getTitle().getString());
-      out.addProperty("screen_class", mc.screen.getClass().getName());
+    out.addProperty("screen_open", mc.gui.screen() != null);
+    if (mc.gui.screen() != null) {
+      out.addProperty("screen_title", mc.gui.screen().getTitle().getString());
+      out.addProperty("screen_class", mc.gui.screen().getClass().getName());
     }
     out.addProperty("companion_ui_open", companionUiOpen(mc));
     out.addProperty("focus_permitted", Companion.inputFocusPermitted());
@@ -233,8 +233,8 @@ public final class CrosshairUseJob extends Actions.Job {
   private static boolean companionUiOpen(Minecraft mc) {
     return WatchMode.active()
         || LocalDialogue.editing
-        || mc.screen instanceof WorkbenchScreen
-        || mc.screen instanceof WorkbenchRecoveryScreen;
+        || mc.gui.screen() instanceof WorkbenchScreen
+        || mc.gui.screen() instanceof WorkbenchRecoveryScreen;
   }
 
   private ItemStack currentHandStack(Minecraft mc) {
@@ -299,7 +299,7 @@ public final class CrosshairUseJob extends Actions.Job {
               expectedType,
               expectedTarget,
               live,
-              mc.screen != null,
+              mc.gui.screen() != null,
               companionUiOpen(mc),
               Agent.paused,
               GameInputJob.injecting,
@@ -326,10 +326,10 @@ public final class CrosshairUseJob extends Actions.Job {
       InteractionResult res = dispatchSingleInteraction(mc);
       dispatched = true;
       interactionResult = interactionName(res);
-      if (mc.screen != null) {
-        screenBeforeClose = mc.screen.getTitle().getString();
+      if (mc.gui.screen() != null) {
+        screenBeforeClose = mc.gui.screen().getTitle().getString();
       }
-      if ("hold".equals(mode) && mc.player.isUsingItem() && mc.screen == null) {
+      if ("hold".equals(mode) && mc.player.isUsingItem() && mc.gui.screen() == null) {
         holdActive = true;
         phase = 1;
         Actions.status = "准星交互 · 维持使用";
@@ -341,7 +341,7 @@ public final class CrosshairUseJob extends Actions.Job {
     }
 
     if (phase == 1) {
-      if (mc.screen != null || Agent.paused || GameInputJob.injecting || !Companion.inputFocusPermitted()) {
+      if (mc.gui.screen() != null || Agent.paused || GameInputJob.injecting || !Companion.inputFocusPermitted()) {
         releaseUseIfNeeded();
         finish(receipt("interrupted", "[INPUT_INTERRUPTED] 维持使用被界面、暂停或失焦打断，已释放"));
         return;
@@ -354,7 +354,7 @@ public final class CrosshairUseJob extends Actions.Job {
       return;
     }
 
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       finish(receipt("executed", ""));
       return;
     }
@@ -473,10 +473,10 @@ public final class CrosshairUseJob extends Actions.Job {
             BuiltInRegistries.BLOCK.getKey(afterState.getBlock()).toString());
       }
     }
-    out.addProperty("screen_opened", mc.screen != null);
-    if (mc.screen != null) {
-      out.addProperty("screen_title", mc.screen.getTitle().getString());
-      out.addProperty("screen_class", mc.screen.getClass().getName());
+    out.addProperty("screen_opened", mc.gui.screen() != null);
+    if (mc.gui.screen() != null) {
+      out.addProperty("screen_title", mc.gui.screen().getTitle().getString());
+      out.addProperty("screen_class", mc.gui.screen().getClass().getName());
     } else if (!screenBeforeClose.isBlank()) {
       out.addProperty("screen_title", screenBeforeClose);
     }

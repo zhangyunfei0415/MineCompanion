@@ -1261,7 +1261,7 @@ public final class CommunityTasks {
       return false;
     }
     if (board().active() != null) return false;
-    if (!Agent.task.isBlank() || mc().screen != null) {
+    if (!Agent.task.isBlank() || mc().gui.screen() != null) {
       return false;
     }
     // Tasks still carrying an unverified in-flight action (pendingVerification) are never

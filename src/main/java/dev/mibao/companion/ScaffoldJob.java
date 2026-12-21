@@ -911,7 +911,7 @@ public final class ScaffoldJob extends Actions.Job {
       pendingDropCollectIds.clear();
       return false;
     }
-    if (mc.player.containerMenu != mc.player.inventoryMenu || mc.screen != null) {
+    if (mc.player.containerMenu != mc.player.inventoryMenu || mc.gui.screen() != null) {
       pendingDropCollectIds.clear();
       return false;
     }

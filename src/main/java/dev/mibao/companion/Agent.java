@@ -787,7 +787,7 @@ public final class Agent {
     if (!enabled || paused || mc().player == null || mc().player.isDeadOrDying()) return;
     if (HealthRecovery.restricted()) return;
     if (approval != null || busy || Actions.job != null || !activeCallId.isBlank()
-        || Panel.managing(mc().screen)) return;
+        || Panel.managing(mc().gui.screen())) return;
     if (production != null) {
       var active = production;
       try {
@@ -890,7 +890,7 @@ public final class Agent {
         && Store.config.playerAutonomy
         && Store.config.nearbySupplyPickup
         && Store.config.permission.equals("FULL")
-        && mc().screen == null
+        && mc().gui.screen() == null
         && System.currentTimeMillis() > pickupAfter) {
       pickupAfter = System.currentTimeMillis() + 20_000;
       if (!mc().level
@@ -2585,8 +2585,8 @@ public final class Agent {
         var cursorVerdict = CursorEvidence.current(mc().player.containerMenu.getCarried());
         if (!cursorVerdict.mayProceed())
           throw new IllegalArgumentException(CursorAuthority.refusal(cursorVerdict));
-        if (mc().screen != null) {
-          if (mc().screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) {
+        if (mc().gui.screen() != null) {
+          if (mc().gui.screen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) {
             if (!InventorySession.canClose())
               throw new IllegalArgumentException(
                   "[SCREEN_BLOCKING] 背包界面已打开且合成栏仍有物品；不会自动关闭，请先清空合成栏或人工关闭。");
@@ -2596,7 +2596,7 @@ public final class Agent {
             if (!redirect.isEmpty()) throw new IllegalArgumentException(redirect);
             throw new IllegalArgumentException(
                 "[SCREEN_BLOCKING] 当前有界面打开（"
-                    + mc().screen.getClass().getSimpleName()
+                    + mc().gui.screen().getClass().getSimpleName()
                     + "）；不会自动关闭用户界面。请先 gui_back/close_screen（或人工返回世界）后重试 "
                     + tool
                     + "。");
@@ -3046,8 +3046,8 @@ public final class Agent {
             if (!Store.config.allowChatSubmit)
               throw new IllegalArgumentException("[CHAT_SUBMIT_DENIED] 未授权提交");
             if (text.startsWith("/")) {
-              if (mc().screen instanceof net.minecraft.client.gui.screens.ChatScreen)
-                mc().setScreen(null);
+              if (mc().gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen)
+                mc().gui.setScreen(null);
               var command = new JsonObject();
               command.addProperty("command", text);
               execute("game_command", command, done);
@@ -3056,10 +3056,10 @@ public final class Agent {
               done.accept("已发送一条公屏消息；不代表对方接收或同意");
             }
           } else {
-            if (mc().screen != null
-                && !(mc().screen instanceof net.minecraft.client.gui.screens.ChatScreen))
+            if (mc().gui.screen() != null
+                && !(mc().gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen))
               throw new IllegalArgumentException("[SCREEN_BLOCKING] 先关闭其他界面");
-            mc().setScreen(new net.minecraft.client.gui.screens.ChatScreen(text, false));
+            mc().gui.setScreen(new net.minecraft.client.gui.screens.ChatScreen(text, false));
             done.accept("已在本窗口聊天框预填，未发送；修改/提交需相应权限");
           }
         }
@@ -3322,7 +3322,7 @@ public final class Agent {
           if (!Double.isFinite(x)
               || !Double.isFinite(y)
               || !Double.isFinite(z)
-              || mc().screen != null
+              || mc().gui.screen() != null
               || point.distanceTo(mc().player.getEyePosition()) > 64
               || !mc().level.hasChunkAt(net.minecraft.core.BlockPos.containing(point)))
             throw new IllegalArgumentException("转向目标须在64格内已加载区域且游戏无界面");
@@ -3483,7 +3483,7 @@ public final class Agent {
                     + " quest_book_state）");
         }
         case "gui_back" -> {
-          if (mc().screen != null && !mc().player.containerMenu.getCarried().isEmpty())
+          if (mc().gui.screen() != null && !mc().player.containerMenu.getCarried().isEmpty())
             Actions.job = new GuiExitJob(true, done);
           else done.accept(ScreenInput.back());
         }
@@ -3560,7 +3560,7 @@ public final class Agent {
             done.accept(PlayerControls.bindings(str(a, "query", "")).toString());
         case "open_inventory" -> Actions.job = new ControlJob(tool, "", 1, done);
         case "close_screen" -> {
-          if (mc().screen != null && !mc().player.containerMenu.getCarried().isEmpty())
+          if (mc().gui.screen() != null && !mc().player.containerMenu.getCarried().isEmpty())
             Actions.job = new GuiExitJob(false, done);
           else Actions.job = new ControlJob(tool, "", 1, done);
         }

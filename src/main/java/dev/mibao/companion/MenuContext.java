@@ -267,8 +267,8 @@ public final class MenuContext {
       else containerSlots++;
     }
     boolean hasWidgets = false;
-    if (mc.screen != null) {
-      for (var child : mc.screen.children()) {
+    if (mc.gui.screen() != null) {
+      for (var child : mc.gui.screen().children()) {
         if (child instanceof net.minecraft.client.gui.components.AbstractButton
             || child instanceof net.minecraft.client.gui.components.EditBox) {
           hasWidgets = true;

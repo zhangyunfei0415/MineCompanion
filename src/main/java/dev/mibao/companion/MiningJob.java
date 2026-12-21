@@ -514,7 +514,7 @@ public final class MiningJob extends Actions.Job {
       result("达到5分钟预算。");
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       nav.stop();
       result("其他界面已打开，停止采矿。");
       return;

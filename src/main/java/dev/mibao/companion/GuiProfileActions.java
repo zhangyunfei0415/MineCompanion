@@ -53,7 +53,7 @@ public final class GuiProfileActions {
     try (var scope = VirtualInput.modifierScope(screen, modifiers)) {
       handled = screen.mouseClicked(evt, false);
     }
-    if (Minecraft.getInstance().screen == screen) {
+    if (Minecraft.getInstance().gui.screen() == screen) {
       try (var scope = VirtualInput.modifierScope(screen, modifiers)) {
         screen.mouseReleased(evt);
       }
@@ -110,7 +110,7 @@ public final class GuiProfileActions {
       int[] pos = GuiContext.validateRelativePoint(view, dx, dy);
       this.gx = pos[0];
       this.gy = pos[1];
-      this.expectedScreen = mc().screen;
+      this.expectedScreen = mc().gui.screen();
       this.beforeClass = expectedScreen.getClass().getName();
       this.menuRevBefore = MenuContext.revision();
       this.dataRevBefore = MenuContext.dataRevision();
@@ -120,7 +120,7 @@ public final class GuiProfileActions {
     @Override
     void tick() {
       if (!sent) {
-        if (mc().screen != expectedScreen || Panel.managing(mc().screen)) {
+        if (mc().gui.screen() != expectedScreen || Panel.managing(mc().gui.screen())) {
           finish("部分完成：相对坐标点击前界面已变更，未点击。");
           return;
         }
@@ -135,9 +135,9 @@ public final class GuiProfileActions {
       out.addProperty("business_success", false);
       out.addProperty("dx", dx);
       out.addProperty("dy", dy);
-      out.addProperty("screen_changed", mc().screen != expectedScreen);
+      out.addProperty("screen_changed", mc().gui.screen() != expectedScreen);
       out.addProperty(
-          "new_screen_class", mc().screen == null ? "world" : mc().screen.getClass().getName());
+          "new_screen_class", mc().gui.screen() == null ? "world" : mc().gui.screen().getClass().getName());
       out.addProperty("menu_updated", MenuContext.revision() > menuRevBefore);
       out.addProperty("data_slots_changed", MenuContext.dataRevision() > dataRevBefore);
       out.add("data_delta", buildDeltaJson(dataBefore, MenuContext.dataSnapshot()));
@@ -182,7 +182,7 @@ public final class GuiProfileActions {
     @Override
     void tick() {
       var player = mc().player;
-      if (player == null || !(mc().screen instanceof AbstractContainerScreen<?> ac)) {
+      if (player == null || !(mc().gui.screen() instanceof AbstractContainerScreen<?> ac)) {
         finish("部分完成：gui_put_role 需要已打开的容器界面。");
         return;
       }
@@ -304,7 +304,7 @@ public final class GuiProfileActions {
         return;
       }
 
-      if (m != menu || mc().screen != screen) {
+      if (m != menu || mc().gui.screen() != screen) {
         finish("部分完成：投料期间界面改变，未重放；请重新观察。");
         return;
       }
@@ -425,7 +425,7 @@ public final class GuiProfileActions {
     @Override
     void tick() {
       var player = mc().player;
-      if (player == null || !(mc().screen instanceof AbstractContainerScreen<?> ac)) {
+      if (player == null || !(mc().gui.screen() instanceof AbstractContainerScreen<?> ac)) {
         finish("部分完成：gui_take_role 需要已打开的容器界面。");
         return;
       }
@@ -492,7 +492,7 @@ public final class GuiProfileActions {
         return;
       }
 
-      if (m != menu || mc().screen != screen) {
+      if (m != menu || mc().gui.screen() != screen) {
         finish("部分完成：取物期间界面变更，请重新观察背包。");
         return;
       }
@@ -548,7 +548,7 @@ public final class GuiProfileActions {
     void tick() {
       var mc = mc();
       if (phase == Phase.INIT) {
-        if (!(mc.screen instanceof AbstractContainerScreen<?> ac) || Panel.managing(ac)) {
+        if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> ac) || Panel.managing(ac)) {
           finish("失败：[WRONG_CONTEXT] gui_trigger_control 需要非管理类容器界面");
           return;
         }
@@ -633,7 +633,7 @@ public final class GuiProfileActions {
       }
 
       if (phase == Phase.WAIT_TOOLTIP) {
-        if (mc.screen != expectedScreen) {
+        if (mc.gui.screen() != expectedScreen) {
           AgentPointer.endProbe();
           TooltipCapture.reset();
           finish("部分完成：自检期间界面已变更，已中止点击。");
@@ -676,7 +676,7 @@ public final class GuiProfileActions {
 
       // WAIT_EFFECT
       if (++waitTicks < 6) return;
-      boolean screenChanged = mc.screen != expectedScreen;
+      boolean screenChanged = mc.gui.screen() != expectedScreen;
       boolean menuUpdated = MenuContext.revision() > menuRevBefore;
       boolean dataChanged = MenuContext.dataRevision() > dataRevBefore;
       String evidence =
@@ -758,10 +758,10 @@ public final class GuiProfileActions {
     WaitOutputJob(JsonObject a, Consumer<String> done) {
       super(done);
       var mc = mc();
-      if (!(mc.screen instanceof AbstractContainerScreen<?>)) {
+      if (!(mc.gui.screen() instanceof AbstractContainerScreen<?>)) {
         throw new IllegalArgumentException("[WRONG_CONTEXT] gui_wait_output 需要已打开的容器界面");
       }
-      this.expectedScreen = mc.screen;
+      this.expectedScreen = mc.gui.screen();
       this.requestedProfile = Agent.str(a, "profile", "");
       this.hasDataSlot = a.has("data_slot");
       this.dataSlot = hasDataSlot ? a.get("data_slot").getAsInt() : -1;
@@ -779,7 +779,7 @@ public final class GuiProfileActions {
     @Override
     void tick() {
       var mc = mc();
-      if (mc.screen != expectedScreen || mc.player == null) {
+      if (mc.gui.screen() != expectedScreen || mc.player == null) {
         finish("部分完成：等待期间菜单已关闭或切换。");
         return;
       }

@@ -109,8 +109,8 @@ final class FishingJob extends Actions.Job {
       if (hand == InteractionHand.MAIN_HAND) mc.player.getInventory().setSelectedSlot(prepare.readySlot);
       prepare = null;
     }
-    if (mc.screen != null) {
-      if ((phase == 2 || phase == 3) && VoidFishingCompat.isFishingMinigameScreen(mc.screen)) {
+    if (mc.gui.screen() != null) {
+      if ((phase == 2 || phase == 3) && VoidFishingCompat.isFishingMinigameScreen(mc.gui.screen())) {
         Actions.status = "自动钓鱼 · 等待钓鱼小游戏完成";
         return;
       }

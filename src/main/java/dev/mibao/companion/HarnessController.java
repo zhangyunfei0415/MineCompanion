@@ -1130,9 +1130,9 @@ public final class HarnessController {
     if (!Store.config.harnessImages) throw new IllegalArgumentException("截图默认关闭，请在Harness页开启截图授权");
     if (System.currentTimeMillis() - unsafeFrame < 1000)
       throw new IllegalArgumentException("刚离开设置或文本输入，等待安全画面稳定1秒后再截取");
-    if (mc().screen != null
+    if (mc().gui.screen() != null
             && !QuestBookBridge.safeImage()
-            && !(mc().screen
+            && !(mc().gui.screen()
                 instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen)
         || LocalDialogue.editing) throw new IllegalArgumentException("仅截世界/物品菜单，不截设置/聊天/输入中的文本");
     if (System.currentTimeMillis() - lastScreenshot < 2000 || screenshots >= 100)
@@ -1143,7 +1143,7 @@ public final class HarnessController {
     lastScreenshot = System.currentTimeMillis();
     screenshots++;
     net.minecraft.client.Screenshot.takeScreenshot(
-        mc().getMainRenderTarget(),
+        mc().gameRenderer.mainRenderTarget(),
         image -> {
           try {
             net.minecraft.util.Util.ioPool()

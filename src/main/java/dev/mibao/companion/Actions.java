@@ -214,7 +214,7 @@ public final class Actions {
       Navigator.release();
       return;
     }
-    if (Panel.managing(mc().screen)) {
+    if (Panel.managing(mc().gui.screen())) {
       NavigationEngine.cancelActive("进入伙伴面板");
       if (job instanceof GameInputJob) job.finish("输入已中断并释放：进入伙伴面板，不自动续按。");
       Navigator.release();
@@ -360,7 +360,7 @@ public final class Actions {
     o.add("controls", PlayerControls.context());
     o.addProperty("container_open", menu != p.inventoryMenu);
     o.addProperty("menu_type", menu.getClass().getName());
-    o.addProperty("screen", mc().screen == null ? "world" : mc().screen.getTitle().getString());
+    o.addProperty("screen", mc().gui.screen() == null ? "world" : mc().gui.screen().getTitle().getString());
     o.addProperty("menu_id", menu.containerId);
     o.addProperty("menu_state_id", menu.getStateId());
     o.addProperty("menu_kind", MenuContext.kind());
@@ -448,7 +448,7 @@ public final class Actions {
     v.addProperty("x", slot.x);
     v.addProperty("y", slot.y);
     v.addProperty("slot_class", slot.getClass().getName());
-    if (mc().screen
+    if (mc().gui.screen()
         instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen) {
       int x = screen.getGuiLeft() + slot.x + 8, y = screen.getGuiTop() + slot.y + 8;
       v.addProperty("gui_x", x);
@@ -536,7 +536,7 @@ public final class Actions {
       o.add("machine_contract", contract);
     }
     if (menu != mc().player.inventoryMenu && !(menu instanceof net.minecraft.world.inventory.ChestMenu)) {
-      var obs = GenericMachineJob.observeOpenMenu(mc(), menu, mc().screen);
+      var obs = GenericMachineJob.observeOpenMenu(mc(), menu, mc().gui.screen());
       if (obs != null) {
         o.add("machine_observation", GenericMachineLayoutResolver.summarizeObservation(obs));
       }

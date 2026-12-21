@@ -80,7 +80,7 @@ public final class EatJob extends Actions.Job {
         return;
       }
       if (lease != PlayerControls.generation
-          || mc().screen != null
+          || mc().gui.screen() != null
           || mc().player.getInventory().getSelectedSlot() != prepare.readySlot) {
         finish("部分完成：进食输入被中断，请重新观察；没有确认吃完。");
         return;

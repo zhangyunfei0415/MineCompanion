@@ -30,7 +30,7 @@ final class GuiExitJob extends Actions.Job {
       finish("失败：玩家不可用。");
       return;
     }
-    if (mc.screen == null) {
+    if (mc.gui.screen() == null) {
       finish(back ? "成功：已在世界。" : "界面已经关闭。");
       return;
     }
@@ -87,7 +87,7 @@ final class GuiExitJob extends Actions.Job {
 
   private String close() {
     var mc = Minecraft.getInstance();
-    var screen = mc.screen;
+    var screen = mc.gui.screen();
     if (screen == null) return "界面已经关闭。";
     if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
       var step = ScreenCloseLadder.classify(closeFacts(mc));

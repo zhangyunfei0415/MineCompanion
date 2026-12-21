@@ -202,13 +202,13 @@ final class WorkbenchPages {
         x + 141,
         136,
         Math.min(120, w - 141),
-        () -> minecraft.setScreen(new WorkbenchRecoveryScreen(ui)));
+        () -> minecraft.gui.setScreen(new WorkbenchRecoveryScreen(ui)));
     button("使用手中物品", x, 163, 135, () -> run("使用 *|40|main|hold"));
     button("放置指定方块", x + 141, 163, Math.min(120, w - 141), () -> run("放置 " + productionItem));
     labels.add(new Label(cut("制作=新增产物；熔炼=输入数量。普通原版/模组工作台配方，普通炉。", w), x, 194));
     labels.add(new Label(cut("材料放随身背包，快捷栏满时使用自动工作槽；煤/木炭提供燃料。", w), x, 210));
     labels.add(new Label(cut("合成栏/炉初始清空；缺料按流程核查补料来源；未知机器先观察。", w), x, 226));
-    button("配方工坊", x, 248, 100, () -> minecraft.setScreen(new RecipeBrowserScreen(ui)));
+    button("配方工坊", x, 248, 100, () -> minecraft.gui.setScreen(new RecipeBrowserScreen(ui)));
     button(
         "查询产物配方",
         x + 106,
@@ -216,7 +216,7 @@ final class WorkbenchPages {
         Math.min(130, w - 106),
         () -> {
           try {
-            minecraft.setScreen(
+            minecraft.gui.setScreen(
                 new NoticeScreen(
                     ui,
                     RecipeBridge.require().lookup(productionItem, "output", "", 0, 10).toString()));
@@ -231,7 +231,7 @@ final class WorkbenchPages {
         130,
         () -> {
           try {
-            minecraft.setScreen(
+            minecraft.gui.setScreen(
                 new NoticeScreen(
                     ui,
                     RecipeText.plan(
@@ -281,7 +281,7 @@ final class WorkbenchPages {
         x + 136,
         239,
         Math.min(145, w - 136),
-        () -> minecraft.setScreen(new NoticeScreen(ui, InventoryMemory.human())));
+        () -> minecraft.gui.setScreen(new NoticeScreen(ui, InventoryMemory.human())));
     button(
         "复制库存记忆",
         x,
@@ -363,7 +363,7 @@ final class WorkbenchPages {
         x,
         190,
         bw,
-        () -> minecraft.setScreen(new NoticeScreen(ui, WorkLedger.current())));
+        () -> minecraft.gui.setScreen(new NoticeScreen(ui, WorkLedger.current())));
     button("刷新账本", x + bw + 6, 190, bw, () -> rebuild());
     int y = 222;
     for (String line : WorkLedger.current().split("\n")) {
@@ -398,7 +398,7 @@ final class WorkbenchPages {
         x,
         73,
         120,
-        () -> minecraft.setScreen(new WorkbenchRecoveryScreen(ui)));
+        () -> minecraft.gui.setScreen(new WorkbenchRecoveryScreen(ui)));
     button(
         "本窗口消息",
         x + 122,
@@ -426,7 +426,7 @@ final class WorkbenchPages {
           x + w - 48,
           y,
           48,
-          () -> minecraft.setScreen(new NoticeScreen(ui, e.text + "\n" + e.dimension)));
+          () -> minecraft.gui.setScreen(new NoticeScreen(ui, e.text + "\n" + e.dimension)));
     }
     if (entries.isEmpty()) labels.add(new Label("暂无本世界任务/补给记录。", x, 130));
     pager(entries.size(), size);
@@ -541,7 +541,7 @@ final class WorkbenchPages {
         160,
         () -> {
           var card = RestockTask.latest;
-          if (card != null) minecraft.setScreen(new NoticeScreen(ui, Store.GSON.toJson(card)));
+          if (card != null) minecraft.gui.setScreen(new NoticeScreen(ui, Store.GSON.toJson(card)));
           else Companion.notifyUser("还没有本窗口的补给任务记录");
         });
     button(
@@ -715,13 +715,13 @@ final class WorkbenchPages {
         x + 151,
         y,
         140,
-        () -> minecraft.setScreen(new NoticeScreen(ui, Store.GSON.toJson(preset))));
+        () -> minecraft.gui.setScreen(new NoticeScreen(ui, Store.GSON.toJson(preset))));
     button(
         "查看技能经验",
         x,
         y + 28,
         145,
-        () -> minecraft.setScreen(new NoticeScreen(ui, Store.GSON.toJson(Learning.book.outcomes))));
+        () -> minecraft.gui.setScreen(new NoticeScreen(ui, Store.GSON.toJson(Learning.book.outcomes))));
     button(
         "只读准备检查",
         x,
@@ -731,7 +731,7 @@ final class WorkbenchPages {
           var args = new com.google.gson.JsonObject();
           args.addProperty("kind", farm ? "farm" : id);
           args.addProperty("item", presetItem);
-          minecraft.setScreen(
+          minecraft.gui.setScreen(
               new NoticeScreen(ui, TaskReadiness.human(TaskReadiness.inspect(args))));
         });
     labels.add(new Label(cut("完整农作：先准备种子/骨粉；已有作物时关闭初始播种。", w), x, y + 86));
@@ -780,7 +780,7 @@ final class WorkbenchPages {
         x + 151,
         125,
         135,
-        () -> minecraft.setScreen(new NoticeScreen(ui, VisualAssist.context().toString())));
+        () -> minecraft.gui.setScreen(new NoticeScreen(ui, VisualAssist.context().toString())));
     button(
         "导出经验副本",
         x,
@@ -992,7 +992,7 @@ final class WorkbenchPages {
         103,
         145,
         () ->
-            minecraft.setScreen(
+            minecraft.gui.setScreen(
                 new NoticeScreen(
                     ui,
                     CompanionIdentity.persona() + "\n\n偏好：\n" + CompanionIdentity.preferences())));
@@ -1022,7 +1022,7 @@ final class WorkbenchPages {
             Companion.notifyUser(e.getMessage());
           }
         });
-    button("查看本世界对话", x, 187, 145, () -> minecraft.setScreen(new CompanionHistoryScreen(ui)));
+    button("查看本世界对话", x, 187, 145, () -> minecraft.gui.setScreen(new CompanionHistoryScreen(ui)));
     button(
         "导出对话与人设",
         x,
@@ -1216,7 +1216,7 @@ final class WorkbenchPages {
                   Math.max(60, w - 52));
           for (int k = 0; k < Math.min(3, wrapped.size()); k++)
             labels.add(new Label(wrapped.get(k), x, y + k * 11));
-          button("全文", x + w - 48, y, 46, () -> minecraft.setScreen(new NoticeScreen(ui, n.text)));
+          button("全文", x + w - 48, y, 46, () -> minecraft.gui.setScreen(new NoticeScreen(ui, n.text)));
         }
       button(
           "返回侧栏设置",
@@ -1415,7 +1415,7 @@ final class WorkbenchPages {
           x,
           128,
           98,
-          () -> minecraft.setScreen(new NoticeScreen(ui, WorldSense.describe(selectedPoint))));
+          () -> minecraft.gui.setScreen(new NoticeScreen(ui, WorldSense.describe(selectedPoint))));
       button("检查现场", x + 104, 128, 106, () -> run("检查 " + selectedPoint.key));
       labels.add(
           new Label(

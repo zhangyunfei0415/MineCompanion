@@ -5,14 +5,14 @@ plugins {
 
 def navEngine = (project.findProperty('navEngine') ?: 'neonav').toString().trim().toLowerCase(Locale.ROOT)
 if (navEngine != 'neonav') {
-    throw new GradleException("NeoForge 26.1.2 build supports navEngine='neonav' only (got '${navEngine}').")
+    throw new GradleException("NeoForge 26.2 build supports navEngine='neonav' only (got '${navEngine}').")
 }
 
 group = 'dev.mibao.companion'
 version = '0.9.3rc4'
-def buildId = "neoforge-26.1.2-0.9.3rc4-neonav-01"
+def buildId = "neoforge-26.2-0.9.3rc4-neonav-01"
 def buildValues = [modVersion: project.version.toString(), buildId: buildId, navEngine: navEngine]
-base.archivesName = "logistics-companion-neoforge-26.1.2-neonav"
+base.archivesName = "logistics-companion-neoforge-26.2-neonav"
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
@@ -20,7 +20,7 @@ java {
 }
 
 neoForge {
-    version = '26.1.2.130'
+    version = '26.2.0.95'
     runs { client { client() } }
     mods { logistics_companion { sourceSet sourceSets.main } }
     unitTest {
@@ -38,8 +38,8 @@ repositories {
 }
 
 dependencies {
-    compileOnly 'mezz.jei:jei-26.1.2-neoforge-api:29.54.0.123'
-    testImplementation 'mezz.jei:jei-26.1.2-neoforge-api:29.54.0.123'
+    compileOnly 'mezz.jei:jei-26.2-neoforge-api:30.48.0.244'
+    testImplementation 'mezz.jei:jei-26.2-neoforge-api:30.48.0.244'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

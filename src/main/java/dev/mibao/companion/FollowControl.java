@@ -137,7 +137,7 @@ public final class FollowControl {
     if (mc().level == null || mc().player == null) return;
     if (savedTarget() == null) {
       suspend("选择玩家");
-      mc().setScreen(new FollowTargetScreen(mc().screen));
+      mc().gui.setScreen(new FollowTargetScreen(mc().gui.screen()));
       return;
     }
     try {
@@ -215,7 +215,7 @@ public final class FollowControl {
 
   static JsonObject start(JsonObject args, boolean local) {
     var mc = mc();
-    if (!legacyFollowInputPermitted() || mc.screen != null)
+    if (!legacyFollowInputPermitted() || mc.gui.screen() != null)
       throw new IllegalArgumentException("[INPUT_BLOCKED] 跟随需要可用的世界输入");
     if (mc.player == null || mc.level == null || mc.getConnection() == null)
       throw new IllegalArgumentException("[WORLD_REQUIRED] 请先进入游戏");
@@ -347,7 +347,7 @@ public final class FollowControl {
 
   static void tick() {
     if (!active()) return;
-    if (!legacyFollowInputPermitted() || mc().screen != null) {
+    if (!legacyFollowInputPermitted() || mc().gui.screen() != null) {
       suspend("世界输入不可用，已暂停跟随");
       return;
     }
@@ -363,7 +363,7 @@ public final class FollowControl {
           Actions.job != null
               || HarnessController.busy()
               || !Agent.task.isBlank()
-              || mc().screen != null;
+              || mc().gui.screen() != null;
       if (externalBlocking || workBlocking) {
         return;
       }

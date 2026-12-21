@@ -89,7 +89,7 @@ public final class HuntJob extends Actions.Job {
       }
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       result("其他界面已打开。");
       return;
     }

@@ -150,7 +150,7 @@ public final class LogisticsRuntime {
         || !Agent.task.isBlank()
         || Agent.routine != null
         || HarnessController.busy()
-        || Minecraft.getInstance().screen != null) return false;
+        || Minecraft.getInstance().gui.screen() != null) return false;
     long now = System.currentTimeMillis();
     for (var target : Store.data.stockTargets) {
       LogisticsPlan p;

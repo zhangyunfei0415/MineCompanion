@@ -70,7 +70,7 @@ public final class QuestBookBridge {
   }
 
   public static boolean available() {
-    var screen = Minecraft.getInstance().screen;
+    var screen = Minecraft.getInstance().gui.screen();
     if (screen == null
         || !screen.getClass().getName().equals("dev.ftb.mods.ftblibrary.ui.ScreenWrapper"))
       return false;
@@ -165,7 +165,7 @@ public final class QuestBookBridge {
     treeTruncated = false;
     if (!available()) throw new IllegalArgumentException("[QUEST_SCREEN_REQUIRED] 请先打开FTB任务书主界面");
     try {
-      Object gui = call(Minecraft.getInstance().screen, "getGui");
+      Object gui = call(Minecraft.getInstance().gui.screen(), "getGui");
       if (((Optional<?>) call(gui, "getContextMenu")).isPresent())
         throw new IllegalArgumentException("[SCREEN_PRIVATE] 请先关闭任务书上下文菜单");
       Object root = gui;
@@ -249,7 +249,7 @@ public final class QuestBookBridge {
       } catch (ReflectiveOperationException | RuntimeException ignored) {
         /* Custom task/reward types may not expose their quest; matching then stays permissive. */
       }
-      Object gui = call(Minecraft.getInstance().screen, "getGui");
+      Object gui = call(Minecraft.getInstance().gui.screen(), "getGui");
       Object team = readField(readField(gui, "file"), "selfTeamData");
       if (role.equals("task_action")) {
         out.addProperty("completed_client", (Boolean) invokeRead(team, "isCompleted", object));
@@ -285,7 +285,7 @@ public final class QuestBookBridge {
   /** Re-read the visible widget tree and consume this observation number. */
   private static List<Row> refresh() {
     observed = rows();
-    observedScreen = Minecraft.getInstance().screen;
+    observedScreen = Minecraft.getInstance().gui.screen();
     stamp = signature(observed);
     view++;
     at = System.currentTimeMillis();
@@ -352,7 +352,7 @@ public final class QuestBookBridge {
     var o = new JsonObject();
     o.addProperty("quest_view", view);
     o.addProperty("screen_class", observedScreen.getClass().getName());
-    o.addProperty("title", Minecraft.getInstance().screen.getTitle().getString());
+    o.addProperty("title", Minecraft.getInstance().gui.screen().getTitle().getString());
     o.addProperty("source", "client_visible_ftb_widgets");
     o.addProperty("progress_complete", false);
     try {
@@ -426,7 +426,7 @@ public final class QuestBookBridge {
   /** Quest id currently open in the detail page, or -1 when no detail is open. */
   static long viewedQuestId() {
     try {
-      Object gui = call(Minecraft.getInstance().screen, "getGui");
+      Object gui = call(Minecraft.getInstance().gui.screen(), "getGui");
       Object quest = call(gui, "getViewedQuest");
       if (quest == null) return -1;
       return ((Number) call(quest, "getId")).longValue();
@@ -438,7 +438,7 @@ public final class QuestBookBridge {
   /** Quest title currently open in the detail page, or an empty string. */
   static String viewedQuestTitle() {
     try {
-      Object gui = call(Minecraft.getInstance().screen, "getGui");
+      Object gui = call(Minecraft.getInstance().gui.screen(), "getGui");
       Object quest = call(gui, "getViewedQuest");
       if (quest == null) return "";
       return call(quest, "getTitle") instanceof Component title ? title.getString() : "";
@@ -465,7 +465,7 @@ public final class QuestBookBridge {
     if (areaError != null) throw new IllegalArgumentException(areaError);
     if (direction != -1 && direction != 1)
       throw new IllegalArgumentException("[ARGUMENT_INVALID] direction须为-1或1");
-    var screen = Minecraft.getInstance().screen;
+    var screen = Minecraft.getInstance().gui.screen();
     if (expected != view || System.currentTimeMillis() - at > 15000 || screen != observedScreen)
       throw new IllegalArgumentException(
           ViewReject.stale("请重新quest_book_state，不能复用旧视图", expected, view));
@@ -513,7 +513,7 @@ public final class QuestBookBridge {
    * fraction.
    */
   private static int[] panelRect(String field) {
-    var screen = Minecraft.getInstance().screen;
+    var screen = Minecraft.getInstance().gui.screen();
     if (screen == null) return null;
     try {
       Object gui = call(screen, "getGui");
@@ -540,7 +540,7 @@ public final class QuestBookBridge {
     var fresh = rows();
     if (expected != view
         || System.currentTimeMillis() - at > 15000
-        || Minecraft.getInstance().screen != observedScreen
+        || Minecraft.getInstance().gui.screen() != observedScreen
         || !signature(fresh).equals(stamp)
         || index < 0
         || index >= observed.size())
@@ -585,7 +585,7 @@ public final class QuestBookBridge {
       String detail = "";
       if (semantic) {
         try {
-          Object gui = call(Minecraft.getInstance().screen, "getGui");
+          Object gui = call(Minecraft.getInstance().gui.screen(), "getGui");
           Object quest = call(gui, "getViewedQuest");
           detail =
               "；客户端当前详情="
@@ -617,7 +617,7 @@ public final class QuestBookBridge {
     var fresh = rows();
     if (expected != view
         || System.currentTimeMillis() - at > 15000
-        || Minecraft.getInstance().screen != observedScreen
+        || Minecraft.getInstance().gui.screen() != observedScreen
         || !signature(fresh).equals(stamp)
         || index < 0
         || index >= observed.size())
@@ -644,7 +644,7 @@ public final class QuestBookBridge {
     observedScreen = null; // Consume before sending: never replay after an exception.
     Object gui, file, team;
     try {
-      gui = call(Minecraft.getInstance().screen, "getGui");
+      gui = call(Minecraft.getInstance().gui.screen(), "getGui");
       file = readField(gui, "file");
       team = readField(file, "selfTeamData");
     } catch (ReflectiveOperationException | LinkageError e) {
@@ -712,7 +712,7 @@ public final class QuestBookBridge {
 
   private static Object[] fileTeam() {
     try {
-      Object gui = call(Minecraft.getInstance().screen, "getGui");
+      Object gui = call(Minecraft.getInstance().gui.screen(), "getGui");
       Object file = readField(gui, "file");
       Object team = readField(file, "selfTeamData");
       return new Object[] {file, team};

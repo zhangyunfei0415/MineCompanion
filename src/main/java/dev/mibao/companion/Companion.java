@@ -155,7 +155,7 @@ public final class Companion {
           var mc = Minecraft.getInstance();
           int w = mc.getWindow().getGuiScaledWidth();
           int h = mc.getWindow().getGuiScaledHeight();
-          var screen = mc.screen;
+          var screen = mc.gui.screen();
           HarnessController.frame(screen);
           Hud.render(g, w, h);
           SceneOverlay.hud(g);
@@ -210,7 +210,7 @@ public final class Companion {
     PlayerControls.completedVanillaTick();
     WatchMode.reconcilePhysicalKeys();
     Minecraft mc = Minecraft.getInstance();
-    while (PANEL.consumeClick()) mc.setScreen(new WorkbenchScreen());
+    while (PANEL.consumeClick()) mc.gui.setScreen(new WorkbenchScreen());
     while (QUICK_START.consumeClick()) WatchMode.startWatching();
     while (STOP.consumeClick()) Agent.stop("紧急停止");
     while (WATCH.consumeClick()) WatchMode.toggle();

@@ -98,7 +98,7 @@ public final class HandoffJob extends Actions.Job {
       finish("失败：[WRONG_CONTEXT] 世界未就绪。");
       return;
     }
-    if (mc.screen != null
+    if (mc.gui.screen() != null
         || mc.player.containerMenu != mc.player.inventoryMenu
         || !mc.player.containerMenu.getCarried().isEmpty()) {
       finish("失败：递送物品前请关闭容器界面并收好鼠标物品。");

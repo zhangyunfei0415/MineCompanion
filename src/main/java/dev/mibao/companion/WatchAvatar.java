@@ -23,7 +23,7 @@ public final class WatchAvatar {
   public static void render(GuiGraphicsExtractor g, int w, int h) {
     if (!WatchMode.active() || Store.config.avatarStyle.equals("OFF")) return;
     var mc = Minecraft.getInstance();
-    if (mc.screen != null || mc.options.hideGui) return;
+    if (mc.gui.screen() != null || mc.gui.hud.isHidden()) return;
     if (width == 0)
       try (var stream = mc.getResourceManager().open(ATLAS);
           var image = com.mojang.blaze3d.platform.NativeImage.read(stream);

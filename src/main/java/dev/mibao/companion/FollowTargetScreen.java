@@ -112,7 +112,7 @@ final class FollowTargetScreen extends Screen implements Panel.ManagedScreen {
 
   @Override
   public void onClose() {
-    minecraft.setScreen(previous);
+    minecraft.gui.setScreen(previous);
   }
 
   @Override

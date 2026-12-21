@@ -76,7 +76,7 @@ public final class NeoFollowController implements AutoCloseable {
     Minecraft mc = Minecraft.getInstance();
     if (playerToFollow == null || !Navigator.motionAllowed()
         || !InputControl.isArmed() || !permitted.getAsBoolean()
-        || mc.screen != null || playerToFollow.equals(mc.player.getUUID())) return false;
+        || mc.gui.screen() != null || playerToFollow.equals(mc.player.getUUID())) return false;
     NavigationEngine.cancelActive("follow takeover");
     if (target == null && InputControl.hasLease(InputControl.epoch())) return false;
     stopForNavigation();
@@ -126,7 +126,7 @@ public final class NeoFollowController implements AutoCloseable {
     var mc = Minecraft.getInstance();
     return Navigator.motionAllowed()
         && InputControl.isArmed() && InputControl.epoch() == epoch && permitted.getAsBoolean()
-        && player == mc.player && level == mc.level && mc.screen == null && !mc.isPaused();
+        && player == mc.player && level == mc.level && mc.gui.screen() == null && !mc.isPaused();
   }
 
   private void tick(ClientTickEvent.Pre event) {

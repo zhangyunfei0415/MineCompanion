@@ -24,7 +24,7 @@ final class GuiTooltipProbeJob extends Actions.Job {
   GuiTooltipProbeJob(JsonObject args, Consumer<String> done) {
     super(done);
     var mc = Minecraft.getInstance();
-    if (mc.screen == null || Panel.managing(mc.screen)) {
+    if (mc.gui.screen() == null || Panel.managing(mc.gui.screen())) {
       throw new IllegalArgumentException("[WRONG_CONTEXT] 需要非管理类已打开界面");
     }
     if (args.has("gui_view")) {
@@ -34,7 +34,7 @@ final class GuiTooltipProbeJob extends Actions.Job {
     } else {
       throw new IllegalArgumentException("[ARGUMENT_REQUIRED] 需要 gui_view 或 screen_view");
     }
-    this.expectedScreen = mc.screen;
+    this.expectedScreen = mc.gui.screen();
     this.screenClass = expectedScreen.getClass().getName();
     this.targets = parseTargets(args, expectedScreen, mc);
   }
@@ -104,7 +104,7 @@ final class GuiTooltipProbeJob extends Actions.Job {
   @Override
   void tick() {
     var mc = Minecraft.getInstance();
-    if (mc.screen != expectedScreen || Panel.managing(mc.screen)) {
+    if (mc.gui.screen() != expectedScreen || Panel.managing(mc.gui.screen())) {
       cleanup();
       finish("部分完成：Tooltip探测期间界面切换或受保护；" + buildReport());
       return;

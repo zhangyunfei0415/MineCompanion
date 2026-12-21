@@ -180,7 +180,7 @@ public final class FarmJob extends Actions.Job {
       result("达到5分钟上限。" + pending());
       return;
     }
-    if (mc().player.containerMenu != mc().player.inventoryMenu || mc().screen != null) {
+    if (mc().player.containerMenu != mc().player.inventoryMenu || mc().gui.screen() != null) {
       result("菜单改变，停止。" + pending());
       return;
     }

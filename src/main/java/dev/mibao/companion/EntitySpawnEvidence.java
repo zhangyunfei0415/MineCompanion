@@ -23,7 +23,7 @@ public final class EntitySpawnEvidence {
             ? projectile.getOwner()
             : null;
     int ownerId = owner == null ? -1 : owner.getId();
-    if (ownerId < 0 && p.getType() == net.minecraft.world.entity.EntityType.FISHING_BOBBER && p.getData() > 0) {
+    if (ownerId < 0 && p.getType() == net.minecraft.world.entity.EntityTypes.FISHING_BOBBER && p.getData() > 0) {
       ownerId = p.getData();
     }
     if (spawns.size() >= 256) spawns.remove(spawns.keySet().iterator().next());
@@ -52,8 +52,8 @@ public final class EntitySpawnEvidence {
           net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", boatPath));
       if (matched.isPresent()) return matched.get();
       return id.contains("chest")
-          ? net.minecraft.world.entity.EntityType.OAK_CHEST_BOAT
-          : net.minecraft.world.entity.EntityType.OAK_BOAT;
+          ? net.minecraft.world.entity.EntityTypes.OAK_CHEST_BOAT
+          : net.minecraft.world.entity.EntityTypes.OAK_BOAT;
     }
     if (!Set.of(
             "minecraft:minecart",

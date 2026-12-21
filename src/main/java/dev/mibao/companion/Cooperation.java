@@ -44,7 +44,7 @@ public final class Cooperation {
   }
 
   public static void human(String why, boolean transaction) {
-    if (!active() || Panel.managing(mc().screen) || LocalDialogue.editing) return;
+    if (!active() || Panel.managing(mc().gui.screen()) || LocalDialogue.editing) return;
     until = System.currentTimeMillis() + 1200;
     waiting = true;
     reason = why;
@@ -96,7 +96,7 @@ public final class Cooperation {
     double[] a = {0}, b = {0};
     GLFW.glfwGetCursorPos(mc().getWindow().handle(), a, b);
     if (haveMouse
-        && mc().screen == null
+        && mc().gui.screen() == null
         && GLFW.glfwGetWindowAttrib(mc().getWindow().handle(), GLFW.GLFW_FOCUSED) == 1
         && (Math.abs(a[0] - x) + Math.abs(b[0] - y) > 1)) human("人工调整视角", false);
     x = a[0];
@@ -111,7 +111,7 @@ public final class Cooperation {
         waiting,
         !keys.isEmpty() || (active() && mc().getWindow() != null && modifierHeld(mc().getWindow().handle())),
         menuOwned,
-        mc().screen != null,
+        mc().gui.screen() != null,
         Store.config.cooperativeResume.equals("MANUAL"),
         System.currentTimeMillis(),
         until)) {

@@ -61,7 +61,7 @@ public final class MenuRefresh {
     // Standard Forge/Minecraft AbstractContainerMenu containers that already received an initial
     // ClientboundContainerSetContentPacket handle stateId=-1, slot=-1 as a harmless no-op that
     // triggers sendAllDataToRemote(). Exclude client-only Creative item picker tabs.
-    if (mc.screen instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen)
+    if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen)
       return false;
     return MenuContext.receivedFullContent();
   }

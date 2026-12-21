@@ -187,8 +187,8 @@ public final class VisualAssist {
         && MenuContext.synchronizedNow()) reason = "unknown_menu";
     String why = reason;
     reason = "";
-    if (mc().screen != null
-        && !(mc().screen instanceof AbstractContainerScreen)
+    if (mc().gui.screen() != null
+        && !(mc().gui.screen() instanceof AbstractContainerScreen)
         && !QuestBookBridge.safeImage()) {
       return false;
     }
@@ -242,7 +242,7 @@ public final class VisualAssist {
     pendingWhy = why;
     try {
       Screenshot.takeScreenshot(
-          mc().getMainRenderTarget(),
+          mc().gameRenderer.mainRenderTarget(),
           img -> {
             net.minecraft.util.Util.ioPool()
                 .execute(
@@ -290,7 +290,7 @@ public final class VisualAssist {
   public static void manual(String label) {
     if (!recording || !mode().equals("DEMO") || Agent.enabled || before != null || recorded >= 20)
       return;
-    if (mc().screen != null && !(mc().screen instanceof AbstractContainerScreen)) return;
+    if (mc().gui.screen() != null && !(mc().gui.screen() instanceof AbstractContainerScreen)) return;
     before = Actions.observe();
     action = label;
     due = System.currentTimeMillis() + 1500;
@@ -317,7 +317,7 @@ public final class VisualAssist {
       return;
     }
     if (before == null || System.currentTimeMillis() < due) return;
-    if (mc().screen != null && !(mc().screen instanceof AbstractContainerScreen)) {
+    if (mc().gui.screen() != null && !(mc().gui.screen() instanceof AbstractContainerScreen)) {
       before = null;
       return;
     }
@@ -339,7 +339,7 @@ public final class VisualAssist {
       Path jsonPath = dir.resolve(stem + ".json");
       if (stepNumber >= 20) recording = false;
       Screenshot.takeScreenshot(
-          mc().getMainRenderTarget(),
+          mc().gameRenderer.mainRenderTarget(),
           img ->
               net.minecraft.util.Util.ioPool()
                   .execute(

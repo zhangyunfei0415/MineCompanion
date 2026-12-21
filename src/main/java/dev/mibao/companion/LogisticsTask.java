@@ -124,7 +124,7 @@ public final class LogisticsTask implements LocalRoutine {
     card.carrying = record.carrying;
     card.phase = record.phase;
     RestockTask.latest = card;
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       child(
           "close_screen",
           new JsonObject(),

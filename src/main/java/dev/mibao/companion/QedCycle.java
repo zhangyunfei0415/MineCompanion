@@ -132,7 +132,7 @@ final class QedCycle {
 
   boolean tick() {
     var mc = Minecraft.getInstance();
-    require(mc.screen != null && mc.player.containerMenu == menu && MenuContext.matches(station)
+    require(mc.gui.screen() != null && mc.player.containerMenu == menu && MenuContext.matches(station)
         && System.nanoTime() - started < 120_000_000_000L);
     if (!MenuContext.synchronizedNow() || MenuContext.revision() <= revision) {
       require(++syncWait < 160);

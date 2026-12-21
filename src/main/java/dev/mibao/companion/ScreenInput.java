@@ -14,7 +14,7 @@ public final class ScreenInput {
 
   public static JsonObject inspect() {
     var mc = Minecraft.getInstance();
-    screen = mc.screen;
+    screen = mc.gui.screen();
     width = mc.getWindow().getGuiScaledWidth();
     height = mc.getWindow().getGuiScaledHeight();
     at = System.currentTimeMillis();
@@ -54,7 +54,7 @@ public final class ScreenInput {
     var mc = Minecraft.getInstance();
     if (expected != view
         || System.currentTimeMillis() - at > 15000
-        || screen != mc.screen
+        || screen != mc.gui.screen()
         || width != mc.getWindow().getGuiScaledWidth()
         || height != mc.getWindow().getGuiScaledHeight())
       throw new IllegalArgumentException("[STALE_VIEW] expected_screen_view=" + expected
@@ -63,20 +63,20 @@ public final class ScreenInput {
   }
 
   public static boolean ftb() {
-    var s = Minecraft.getInstance().screen;
+    var s = Minecraft.getInstance().gui.screen();
     return s != null && s.getClass().getName().equals("dev.ftb.mods.ftblibrary.ui.ScreenWrapper");
   }
 
   public static String back() {
     var mc = Minecraft.getInstance();
-    var previous = mc.screen;
+    var previous = mc.gui.screen();
     if (previous == null) return "成功：已在世界。";
     if (!mc.player.containerMenu.getCarried().isEmpty())
       throw new IllegalArgumentException("[CURSOR_OCCUPIED] 先收好鼠标物品");
     previous.keyPressed(new net.minecraft.client.input.KeyEvent(256, 0, 0));
     GuiContext.invalidate();
     return "返回键已发送一次；当前界面="
-        + (mc.screen == null ? "world" : mc.screen.getClass().getName())
+        + (mc.gui.screen() == null ? "world" : mc.gui.screen().getClass().getName())
         + "；同一ScreenWrapper也可能已返回一层，请重新观察，不视为奖励或生产成功。";
   }
 
@@ -84,10 +84,11 @@ public final class ScreenInput {
     if (!ftb()) return;
     try {
       Object gui =
-          Minecraft.getInstance().screen
+          Minecraft.getInstance().gui
+              .screen()
               .getClass()
               .getMethod("getGui")
-              .invoke(Minecraft.getInstance().screen);
+              .invoke(Minecraft.getInstance().gui.screen());
       gui.getClass()
           .getMethod("updateGui", int.class, int.class, float.class)
           .invoke(gui, (int) x, (int) y, 0f);
@@ -101,10 +102,11 @@ public final class ScreenInput {
     if (!ftb()) return o;
     try {
       Object gui =
-          Minecraft.getInstance().screen
+          Minecraft.getInstance().gui
+              .screen()
               .getClass()
               .getMethod("getGui")
-              .invoke(Minecraft.getInstance().screen);
+              .invoke(Minecraft.getInstance().gui.screen());
       o.addProperty("gui_class", gui.getClass().getName());
       Object panel;
       try {

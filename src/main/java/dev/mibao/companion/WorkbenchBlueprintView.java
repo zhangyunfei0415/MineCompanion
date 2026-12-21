@@ -426,7 +426,7 @@ final class WorkbenchBlueprintView {
 
   private void runStatusAction(String action) {
     Agent.execute("blueprint_status", actionObj(action), result -> {
-      if (Minecraft.getInstance().screen == ui) {
+      if (Minecraft.getInstance().gui.screen() == ui) {
         ui.setStatus(result);
         ui.rebuild();
       } else {

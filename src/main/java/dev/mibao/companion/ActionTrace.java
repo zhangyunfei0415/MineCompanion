@@ -64,7 +64,7 @@ public final class ActionTrace {
         org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(
                 mc.getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_FOCUSED)
             == 1);
-    r.addProperty("screen", mc.screen == null ? "world" : mc.screen.getClass().getName());
+    r.addProperty("screen", mc.gui.screen() == null ? "world" : mc.gui.screen().getClass().getName());
     r.addProperty("phase", "running");
     records.addLast(r);
     while (records.size() > 128) records.removeFirst();

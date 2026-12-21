@@ -80,7 +80,7 @@ public final class EntityUseJob extends Actions.Job {
       }
       return;
     }
-    if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu) {
+    if (mc.gui.screen() != null || mc.player.containerMenu != mc.player.inventoryMenu) {
       finish("失败：先正常退出菜单");
       return;
     }

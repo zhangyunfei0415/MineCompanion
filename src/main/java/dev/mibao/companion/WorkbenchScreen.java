@@ -71,7 +71,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   public WorkbenchScreen() {
     super(Component.literal("后勤伙伴 G4Neon · 工作台"));
     var mc = net.minecraft.client.Minecraft.getInstance();
-    previous = mc.screen;
+    previous = mc.gui.screen();
     previousMenu = mc.player == null ? null : mc.player.containerMenu;
     drafts.putAll(SESSION_DRAFTS);
   }
@@ -105,7 +105,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   }
 
   void openNotice(String content) {
-    minecraft.setScreen(new NoticeScreen(this, content));
+    minecraft.gui.setScreen(new NoticeScreen(this, content));
   }
 
   boolean hasDraftPrefix(String prefix) {
@@ -127,7 +127,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     if (entry == null) return;
     clearSettingsQueryOnly();
     if (entry.opensRecovery()) {
-      minecraft.setScreen(new WorkbenchRecoveryScreen(this));
+      minecraft.gui.setScreen(new WorkbenchRecoveryScreen(this));
       return;
     }
     if (entry.section() >= 0) {
@@ -386,7 +386,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
   }
 
   void openFollowTargets() {
-    minecraft.setScreen(new FollowTargetScreen(this));
+    minecraft.gui.setScreen(new FollowTargetScreen(this));
   }
 
   void goToPermissions() {
@@ -871,13 +871,13 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
                       safe(
                           () -> {
                             if (pendingReviews > 0) {
-                              minecraft.setScreen(
+                              minecraft.gui.setScreen(
                                   new WorkbenchRecoveryScreen(
                                       this,
                                       recoverySnap.actionable().get(0).review().operation(),
                                       true));
                             } else {
-                              minecraft.setScreen(new WorkbenchRecoveryScreen(this));
+                              minecraft.gui.setScreen(new WorkbenchRecoveryScreen(this));
                             }
                           }))
               .variant(
@@ -1027,11 +1027,11 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
             row(
                 "立即核验 " + firstItem.shortId(),
                 () ->
-                    minecraft.setScreen(
+                    minecraft.gui.setScreen(
                         new WorkbenchRecoveryScreen(
                             this, firstItem.review().operation(), true)),
                 "打开核验列表",
-                () -> minecraft.setScreen(new WorkbenchRecoveryScreen(this)));
+                () -> minecraft.gui.setScreen(new WorkbenchRecoveryScreen(this)));
           });
     }
 
@@ -1094,7 +1094,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         statusCardBadge,
         statusCardColor,
         () -> {
-          button("调整 HUD 位置", () -> minecraft.setScreen(new HudLayoutEditor(this)));
+          button("调整 HUD 位置", () -> minecraft.gui.setScreen(new HudLayoutEditor(this)));
           if (hasSteps) {
             text("总目标 · " + p.get("goal").getAsString());
             var stepsArr = p.getAsJsonArray("steps");
@@ -1178,7 +1178,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         () -> {
           row(
               "查看伙伴工作过程",
-              () -> minecraft.setScreen(new TaskTimelineScreen(this)),
+              () -> minecraft.gui.setScreen(new TaskTimelineScreen(this)),
               WatchMode.active() ? "退出脱手观看" : "脱手观看 (F6)",
               () -> {
                 WatchMode.toggle();
@@ -1195,7 +1195,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               () -> go(false, 3));
           row(
               "全屏分层探索地图",
-              () -> minecraft.setScreen(new ExplorationMapScreen(this)),
+              () -> minecraft.gui.setScreen(new ExplorationMapScreen(this)),
               "记忆与对话账本",
               () -> go(false, 7));
           toggle("空闲自主工作", () -> Agent.autonomous, v -> Agent.autonomous = v);
@@ -1228,7 +1228,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
           row("地点与仓库", () -> section(1, false), "附近世界与资源", () -> section(8, false));
           row(
               "库存记忆与变化",
-              () -> minecraft.setScreen(new NoticeScreen(this, InventoryMemory.human())),
+              () -> minecraft.gui.setScreen(new NoticeScreen(this, InventoryMemory.human())),
               "世界记忆与纠错",
               () -> section(2, false));
         });
@@ -1450,7 +1450,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               row(
                   "查看本地适配详情",
                   () ->
-                      minecraft.setScreen(
+                      minecraft.gui.setScreen(
                           new NoticeScreen(this, Store.GSON.toJson(eb.adaptation().toJson()))),
                   "清除本地适配",
                   () -> {
@@ -1490,7 +1490,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
             button(
                 "查看完整包结构 (JSON)",
                 () ->
-                    minecraft.setScreen(
+                    minecraft.gui.setScreen(
                         new NoticeScreen(
                             this,
                             Store.GSON.toJson(
@@ -1528,7 +1528,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
             button(
                 "查看步骤与当前世界经验",
                 () ->
-                    minecraft.setScreen(
+                    minecraft.gui.setScreen(
                         new NoticeScreen(
                             this,
                             Store.GSON.toJson(old)
@@ -1618,7 +1618,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
                 });
             button(
                 "查看定义、核验与恢复说明",
-                () -> minecraft.setScreen(new NoticeScreen(this, Store.GSON.toJson(p.definition))));
+                () -> minecraft.gui.setScreen(new NoticeScreen(this, Store.GSON.toJson(p.definition))));
           });
       return;
     }
@@ -1659,7 +1659,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               },
               "查看开放格式说明",
               () ->
-                  minecraft.setScreen(
+                  minecraft.gui.setScreen(
                       new NoticeScreen(
                           this,
                           "Open Skill Memory Hub (schema=2)：\n"
@@ -1841,7 +1841,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
           mutedText("资料是参考，不能提高权限或代替实际核验。JEI 状态：" + RecipeBridge.status());
           row(
               "打开配方工坊",
-              () -> minecraft.setScreen(new RecipeBrowserScreen(this)),
+              () -> minecraft.gui.setScreen(new RecipeBrowserScreen(this)),
               "导入参考资料 (JSON)",
               () -> {
                 try {
@@ -1866,7 +1866,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
                       .openFile(SkillLibrary.root().resolve("knowledge").toFile()),
               "查看本地经验",
               () ->
-                  minecraft.setScreen(
+                  minecraft.gui.setScreen(
                       new NoticeScreen(this, Store.GSON.toJson(Learning.book.outcomes))));
           for (var e : KnowledgeNotes.list()) mutedText(e.toString());
         });
@@ -1882,11 +1882,11 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               "任务与交付历史",
               () -> section(15, false),
               "伙伴手记 / 对话历史",
-              () -> minecraft.setScreen(new CompanionHistoryScreen(this)));
+              () -> minecraft.gui.setScreen(new CompanionHistoryScreen(this)));
           button(
               "本次测试与视觉统计",
               () ->
-                  minecraft.setScreen(
+                  minecraft.gui.setScreen(
                       new NoticeScreen(this, Store.GSON.toJson(RuntimeStats.snapshot()))));
           mutedText("动作 returned 不等于业务完成，原回执和核验结果均保留在此。");
         });
@@ -1940,7 +1940,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
                     + layerRange
                     + (blockedEdges > 0 ? "\n存在受阻/待复查路段 " + blockedEdges + " 条" : ""));
           }
-          primaryButton("全屏打开分层探索地图", () -> minecraft.setScreen(new ExplorationMapScreen(this)));
+          primaryButton("全屏打开分层探索地图", () -> minecraft.gui.setScreen(new ExplorationMapScreen(this)));
           row(
               "标记当前为入口",
               () -> quickMarkExploration("entry"),
@@ -1986,7 +1986,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
                           : " · " + String.join("、", n.landmark_hints())));
               row(
                   "地图定位",
-                  () -> minecraft.setScreen(new ExplorationMapScreen(this, n.cell())),
+                  () -> minecraft.gui.setScreen(new ExplorationMapScreen(this, n.cell())),
                   "沿已验证路前往",
                   () -> runExplorationAction(false, n.cell().id()));
             }
@@ -2021,7 +2021,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
               text("未探开口 · " + f.cell().id() + (f.name().isBlank() ? "" : " · " + f.name()));
               row(
                   "地图查看",
-                  () -> minecraft.setScreen(new ExplorationMapScreen(this, f.cell())),
+                  () -> minecraft.gui.setScreen(new ExplorationMapScreen(this, f.cell())),
                   "派小勤探此岔口",
                   () -> runExplorationAction(true, f.cell().id()));
             }
@@ -2249,7 +2249,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
           status = "已取消连接草稿，运行配置未改变";
           rebuild();
         });
-    button("接口兼容说明", () -> minecraft.setScreen(new NoticeScreen(this, ApiWire.help())));
+    button("接口兼容说明", () -> minecraft.gui.setScreen(new NoticeScreen(this, ApiWire.help())));
   }
 
   void identityForm() {
@@ -2308,10 +2308,10 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
         });
     row(
         "查看导航后端",
-        () -> minecraft.setScreen(new NoticeScreen(this, NavigationEngine.currentStatus().toString())),
+        () -> minecraft.gui.setScreen(new NoticeScreen(this, NavigationEngine.currentStatus().toString())),
         "查看输入能力与注册按键",
         () ->
-            minecraft.setScreen(
+            minecraft.gui.setScreen(
                 new NoticeScreen(
                     this, PlayerControls.context() + "\n" + PlayerControls.bindings(""))));
     button(
@@ -2841,7 +2841,7 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     Collections.reverse(list);
     for (var r : list.stream().limit(24).toList()) {
       text(r.summary() + "\n阶段 · " + r.phase + " · 可用 " + r.prepared + " · 核实自产 " + r.produced);
-      button("查看数量、阶段与回执", () -> minecraft.setScreen(new NoticeScreen(this, Store.GSON.toJson(r))));
+      button("查看数量、阶段与回执", () -> minecraft.gui.setScreen(new NoticeScreen(this, Store.GSON.toJson(r))));
       if (!r.state.equals("RUNNING") && !r.state.equals("COMPLETE") && r.plan.has("item"))
         button(
             "核实后续做剩余目标",
@@ -3204,8 +3204,8 @@ public final class WorkbenchScreen extends Screen implements Panel.ManagedScreen
     Store.save();
     if (previous instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
         && minecraft.player != null
-        && minecraft.player.containerMenu == previousMenu) minecraft.setScreen(previous);
-    else minecraft.setScreen(null);
+        && minecraft.player.containerMenu == previousMenu) minecraft.gui.setScreen(previous);
+    else minecraft.gui.setScreen(null);
   }
 
   @Override

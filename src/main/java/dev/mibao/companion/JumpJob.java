@@ -18,7 +18,7 @@ public final class JumpJob extends Actions.Job {
     var mc = Minecraft.getInstance();
     var p = mc.player;
     Actions.status = "跳跃 · " + (airborne ? "腾空，等待落地" : "等待地面并起跳");
-    if (mc.screen != null || p.isInWater() || p.isInLava() || p.onClimbable()) {
+    if (mc.gui.screen() != null || p.isInWater() || p.isInLava() || p.onClimbable()) {
       finish("失败：当前界面/液体/攀爬状态不适合普通跳跃");
       return;
     }

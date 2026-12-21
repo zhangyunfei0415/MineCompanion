@@ -50,31 +50,31 @@ public final class ControlJob extends Actions.Job {
       return;
     }
     if (action.equals("close_screen")) {
-      if (mc.screen == null) {
+      if (mc.gui.screen() == null) {
         finish("界面已经关闭。");
         return;
       }
       if (SignEditor.active()) {
-        mc.screen.onClose();
+        mc.gui.screen().onClose();
         GuiContext.invalidate();
         finish("成功：告示牌编辑已正常关闭；文字保存另核实");
         return;
       }
       if (ScreenInput.ftb()
           || Store.config.fullGameControl
-              && !(mc.screen
+              && !(mc.gui.screen()
                   instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen)) {
         if (!mc.player.containerMenu.getCarried().isEmpty()) {
           finish("失败：鼠标仍持有物品，请先收好再退出任务书。");
           return;
         }
-        mc.screen.onClose();
+        mc.gui.screen().onClose();
         GuiContext.invalidate();
         finish(
-            mc.screen == null ? "成功：任务书已关闭，回到世界。" : "已调用任务书正常返回；当前仍有界面，请重新input_capabilities核对。");
+            mc.gui.screen() == null ? "成功：任务书已关闭，回到世界。" : "已调用任务书正常返回；当前仍有界面，请重新input_capabilities核对。");
         return;
       }
-      if (!(mc.screen
+      if (!(mc.gui.screen()
           instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen)) {
         finish("失败：当前不是背包/容器界面，请人工返回游戏。");
         return;
@@ -88,7 +88,7 @@ public final class ControlJob extends Actions.Job {
         }
         mc.player.closeContainer();
         GuiContext.invalidate();
-        finish(mc.screen == null ? "成功：已正常关闭自定义物品界面；未核实的生产/库存结果仍保持未核实。" : "失败：界面未关闭。");
+        finish(mc.gui.screen() == null ? "成功：已正常关闭自定义物品界面；未核实的生产/库存结果仍保持未核实。" : "失败：界面未关闭。");
         return;
       }
       if (!started) {
@@ -103,7 +103,7 @@ public final class ControlJob extends Actions.Job {
           mc.player.closeContainer();
           GuiContext.invalidate();
           finish(
-              mc.screen == null
+              mc.gui.screen() == null
                   ? "成功：已关闭自定义物品界面（重同步超时）；未核实的生产/库存结果仍保持未核实。"
                   : "失败：界面未关闭。");
           return;
@@ -117,11 +117,11 @@ public final class ControlJob extends Actions.Job {
       }
       mc.player.closeContainer();
       GuiContext.invalidate();
-      finish(mc.screen == null ? "成功：已关闭物品界面。" : "失败：界面未关闭。");
+      finish(mc.gui.screen() == null ? "成功：已关闭物品界面。" : "失败：界面未关闭。");
       return;
     }
-    if (started && mc.screen != null) {
-      finish("输入已释放；已观察到界面打开：" + mc.screen.getTitle().getString() + "。功能结果待核验，不自动重按切换键。");
+    if (started && mc.gui.screen() != null) {
+      finish("输入已释放；已观察到界面打开：" + mc.gui.screen().getTitle().getString() + "。功能结果待核验，不自动重按切换键。");
       return;
     }
     if (started && lease != PlayerControls.generation) {
@@ -129,7 +129,7 @@ public final class ControlJob extends Actions.Job {
       return;
     }
     if (!started) {
-      if (mc.screen != null
+      if (mc.gui.screen() != null
           || mc.player.containerMenu != mc.player.inventoryMenu
           || !Companion.inputFocusPermitted()) {
         finish("失败：[WRONG_CONTEXT] 请回到游戏世界；后台输入关闭时才要求前台焦点。");
@@ -151,7 +151,7 @@ public final class ControlJob extends Actions.Job {
       Actions.status = "按键操作 · " + action + "（最多" + duration + "刻）";
       return;
     }
-    if (mc.screen != null || !Companion.inputFocusPermitted()) {
+    if (mc.gui.screen() != null || !Companion.inputFocusPermitted()) {
       finish("操作按键已释放；界面或焦点发生变化，效果待观察。");
       return;
     }

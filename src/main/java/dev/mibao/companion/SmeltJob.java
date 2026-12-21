@@ -120,12 +120,12 @@ public final class SmeltJob extends Actions.Job {
         return;
       }
       menu = m;
-      screen = mc().screen;
+      screen = mc().gui.screen();
       refresh();
       phase = 1;
       return;
     }
-    if (menu != m || screen != mc().screen) {
+    if (menu != m || screen != mc().gui.screen()) {
       finish("部分完成：熔炉界面已改变，停止；炉内作业可能继续");
       return;
     }
@@ -441,7 +441,7 @@ public final class SmeltJob extends Actions.Job {
         && scope.equals(Store.scope())
         && mc.player != null
         && mc.player.containerMenu == menu
-        && mc.screen == screen
+        && mc.gui.screen() == screen
         && !clickPending
         && MenuContext.synchronizedNow();
   }

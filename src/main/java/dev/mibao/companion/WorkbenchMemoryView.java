@@ -71,7 +71,7 @@ final class WorkbenchMemoryView {
           }
           ui.row(
               "打开完整伙伴手记窗口",
-              () -> mc.setScreen(new CompanionHistoryScreen(ui)),
+              () -> mc.gui.setScreen(new CompanionHistoryScreen(ui)),
               "导出对话与人设 JSON",
               () -> {
                 try {
@@ -187,7 +187,7 @@ final class WorkbenchMemoryView {
         () -> {
           ui.row(
               "库存记忆与变化",
-              () -> Minecraft.getInstance().setScreen(new NoticeScreen(ui, InventoryMemory.human())),
+              () -> Minecraft.getInstance().gui.setScreen(new NoticeScreen(ui, InventoryMemory.human())),
               "世界记忆与纠错",
               () -> ui.section(2, false));
           if (factCount == 0) {
@@ -216,7 +216,7 @@ final class WorkbenchMemoryView {
         () -> {
           ui.button(
               "打开全屏工作过程时间线",
-              () -> Minecraft.getInstance().setScreen(new TaskTimelineScreen(ui)));
+              () -> Minecraft.getInstance().gui.setScreen(new TaskTimelineScreen(ui)));
           if (tlEvents == null || tlEvents.isEmpty()) {
             ui.mutedText("暂无事件轨迹。");
             return;

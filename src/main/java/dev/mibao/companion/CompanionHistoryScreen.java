@@ -113,6 +113,6 @@ public final class CompanionHistoryScreen extends Screen implements Panel.Manage
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 }

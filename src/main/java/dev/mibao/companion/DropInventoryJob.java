@@ -66,7 +66,7 @@ public final class DropInventoryJob extends Actions.Job {
   void tick() {
     var mc = Minecraft.getInstance();
     if (stage == 0) {
-      if (mc.screen != null
+      if (mc.gui.screen() != null
           || mc.player.containerMenu != mc.player.inventoryMenu
           || !mc.player.containerMenu.getCarried().isEmpty()) {
         finish("失败：丢弃前请退出菜单并收好鼠标物品");

@@ -41,7 +41,7 @@ public final class PlayerControls {
   private static boolean authorized() {
     var mc = mc();
     return mc != null && mc.player != null && mc.level != null && mc.player.isAlive()
-        && Agent.enabled && !Agent.paused && mc.screen == null && !mc.isPaused()
+        && Agent.enabled && !Agent.paused && mc.gui.screen() == null && !mc.isPaused()
         && !LocalDialogue.editing && Companion.inputFocusPermitted()
         && !NavigationEngine.anyExternalActive()
         && !dev.mibao.companion.neo.input.InputControl.isArmed()
@@ -101,7 +101,7 @@ public final class PlayerControls {
 
   public static void applyMovementOverlay(LocalPlayer player, ClientInput input) {
     var mc = mc();
-    if (mc == null || mc.player != player || mc.screen != null) return;
+    if (mc == null || mc.player != player || mc.gui.screen() != null) return;
     boolean external = NavigationEngine.anyExternalActive()
         || dev.mibao.companion.neo.input.InputControl.isArmed();
     Input k = input.keyPresses == null ? Input.EMPTY : input.keyPresses;
@@ -371,13 +371,13 @@ public final class PlayerControls {
     var p = mc().player;
     JsonObject o = new JsonObject();
     String kind =
-        mc().screen == null
+        mc().gui.screen() == null
             ? "world"
-            : mc().screen instanceof InventoryScreen
+            : mc().gui.screen() instanceof InventoryScreen
                 ? "player_inventory"
-                : mc().screen instanceof AbstractContainerScreen ? "container" : "other_screen";
+                : mc().gui.screen() instanceof AbstractContainerScreen ? "container" : "other_screen";
     o.addProperty("screen_kind", kind);
-    o.addProperty("screen_class", mc().screen == null ? "" : mc().screen.getClass().getName());
+    o.addProperty("screen_class", mc().gui.screen() == null ? "" : mc().gui.screen().getClass().getName());
     o.addProperty("cursor_occupied", !p.containerMenu.getCarried().isEmpty());
     o.addProperty("can_close_safely", InventorySession.canClose());
     o.addProperty("selected_hotbar", p.getInventory().getSelectedSlot());

@@ -61,7 +61,7 @@ final class BlueprintFinishingJob extends Actions.Job {
     return mc.level == world && mc.player != null && epoch == Agent.epoch && Agent.enabled
         && !Agent.paused && !Cooperation.yielding() && !LocalDialogue.editing
         && !mc.player.isDeadOrDying() && !mc.player.isShiftKeyDown()
-        && !mc.options.keyShift.isDown() && mc.screen == null && Companion.inputFocusPermitted();
+        && !mc.options.keyShift.isDown() && mc.gui.screen() == null && Companion.inputFocusPermitted();
   }
 
   @Override void tick() {

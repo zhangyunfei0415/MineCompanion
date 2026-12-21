@@ -25,7 +25,7 @@ public final class VehicleJob extends Actions.Job {
 
   void tick() {
     var mc = Minecraft.getInstance();
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       finish("部分完成：[SCREEN_BLOCKING] 骑乘输入中断");
       return;
     }

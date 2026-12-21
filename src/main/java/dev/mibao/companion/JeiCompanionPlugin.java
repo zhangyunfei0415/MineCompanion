@@ -327,7 +327,7 @@ public final class JeiCompanionPlugin implements IModPlugin, RecipeBridge.Provid
   public JsonObject transfer(String token, boolean execute, boolean max) {
     var e = entry(token);
     var mc = Minecraft.getInstance();
-    if (!(mc.screen
+    if (!(mc.gui.screen()
         instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>))
       throw new IllegalArgumentException(
           "[TRANSFER_CONTEXT] 先打开工作台或AE样板终端；show_recipe只是配方页，不是转移目标");

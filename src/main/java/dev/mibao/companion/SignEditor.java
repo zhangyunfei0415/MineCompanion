@@ -5,7 +5,7 @@ import net.minecraft.client.Minecraft;
 
 public final class SignEditor {
   public static boolean active() {
-    var s = Minecraft.getInstance().screen;
+    var s = Minecraft.getInstance().gui.screen();
     for (Class<?> c = s == null ? null : s.getClass(); c != null; c = c.getSuperclass())
       if (c.getName().equals("net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen"))
         return true;
@@ -13,7 +13,7 @@ public final class SignEditor {
   }
 
   private static String[] lines() {
-    var s = Minecraft.getInstance().screen;
+    var s = Minecraft.getInstance().gui.screen();
     if (!active()) throw new IllegalArgumentException("[SIGN_EDITOR_REQUIRED] 先打开告示牌编辑界面");
     try {
       for (Class<?> c = s.getClass(); c != null; c = c.getSuperclass())
@@ -43,7 +43,7 @@ public final class SignEditor {
     String[] next = SignLines.normalize(rows);
     var current = lines();
     System.arraycopy(next, 0, current, 0, 4);
-    Minecraft.getInstance().screen.onClose();
+    Minecraft.getInstance().gui.screen().onClose();
     return "告示牌四行编辑已通过正常界面提交；文字持久化须重新观察确认，未声称服务器保存成功。";
   }
 

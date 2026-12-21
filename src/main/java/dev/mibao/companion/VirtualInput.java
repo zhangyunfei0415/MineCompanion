@@ -94,13 +94,13 @@ public final class VirtualInput {
   }
 
   private static FrameContext context(Minecraft mc, long window) {
-    return new FrameContext(window, mc.screen, mc.player, mc.level, Agent.epoch, frameGeneration);
+    return new FrameContext(window, mc.gui.screen(), mc.player, mc.level, Agent.epoch, frameGeneration);
   }
 
   public static Scope modifierScope(Screen expectedScreen, Collection<Integer> modifierKeys) {
     var mc = Minecraft.getInstance();
     if (expectedScreen == null || mc == null || !mc.isSameThread() || mc.getWindow() == null
-        || mc.screen != expectedScreen || !Agent.enabled || Agent.paused
+        || mc.gui.screen() != expectedScreen || !Agent.enabled || Agent.paused
         || LocalDialogue.editing || !Companion.inputFocusPermitted()) {
       return NO_SCOPE;
     }
@@ -109,7 +109,7 @@ public final class VirtualInput {
 
   private static boolean world(Minecraft mc) {
     return mc != null && mc.isSameThread() && mc.getWindow() != null
-        && Agent.enabled && !Agent.paused && !LocalDialogue.editing && mc.screen == null
+        && Agent.enabled && !Agent.paused && !LocalDialogue.editing && mc.gui.screen() == null
         && mc.player != null && mc.player.isAlive() && mc.level != null && !mc.isPaused()
         && Companion.inputFocusPermitted();
   }

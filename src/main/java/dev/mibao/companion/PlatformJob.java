@@ -244,7 +244,7 @@ public final class PlatformJob extends Actions.Job {
 
   public void guardEdge() {
     if (mc().player == null || mc().level == null) return;
-    if (!started || phase == 0 || mc().screen != null || !Agent.enabled || Agent.paused || LocalDialogue.editing || !Companion.inputFocusPermitted()) return;
+    if (!started || phase == 0 || mc().gui.screen() != null || !Agent.enabled || Agent.paused || LocalDialogue.editing || !Companion.inputFocusPermitted()) return;
     var p = mc().player;
     var v = p.getDeltaMovement();
     if (!supported(p.getX() + v.x * 1.5, p.getZ() + v.z * 1.5))
@@ -370,7 +370,7 @@ public final class PlatformJob extends Actions.Job {
       halt("BUILD_INTERRUPTED", "控制输入已被其他操作释放");
       return;
     }
-    if (phase < 3 && prepare == null && (mc().screen != null || p.containerMenu != p.inventoryMenu)) {
+    if (phase < 3 && prepare == null && (mc().gui.screen() != null || p.containerMenu != p.inventoryMenu)) {
       halt("SCREEN_BLOCKING", "施工时界面发生变化");
       return;
     }

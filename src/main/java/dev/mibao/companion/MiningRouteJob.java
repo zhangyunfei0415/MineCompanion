@@ -223,7 +223,7 @@ final class MiningRouteJob extends Actions.Job {
       finishResult("TIMEOUT", "达到本次任务时限");
       return;
     }
-    if (!NavigationPermissions.canBreak() || mc().screen != null || mc().player.isInWater()
+    if (!NavigationPermissions.canBreak() || mc().gui.screen() != null || mc().player.isInWater()
         || mc().player.isInLava() || mc().player.isOnFire()) {
       finishResult("ROUTE_INTERRUPTED", "施工权限、界面或当前环境发生变化");
       return;

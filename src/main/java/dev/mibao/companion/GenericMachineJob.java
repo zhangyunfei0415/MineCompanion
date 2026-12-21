@@ -174,14 +174,14 @@ final class GenericMachineJob extends Actions.Job {
     Actions.status = "通用工位 · " + profile.displayName() + " · " + recipe.recipeId();
 
     if (engine == null) {
-      if (mc.screen != null && !MenuContext.matches(stationPos)) {
+      if (mc.gui.screen() != null && !MenuContext.matches(stationPos)) {
         if (!opening) {
           opening = true;
           child("close_screen", new JsonObject(), r -> opening = false);
         }
         return;
       }
-      if (mc.screen == null) {
+      if (mc.gui.screen() == null) {
         if (!Agent.allowsStationWrite(authSpec)) {
           completeFailure("PERMISSION_CHANGED", "[PERMISSION_CHANGED] 打开工位前写权限已撤销", 0);
           return;
@@ -216,7 +216,7 @@ final class GenericMachineJob extends Actions.Job {
       engine = new GenericMachineEngine(profile, recipe, requestedBatches);
     }
 
-    if (mc.screen == null || !MenuContext.matches(stationPos)) {
+    if (mc.gui.screen() == null || !MenuContext.matches(stationPos)) {
       completeFailure("STALE_VIEW", "操作期间机器界面已关闭或切换，保留现场不重复投料", engine.result() != null ? engine.result().clicks() : 0);
       return;
     }
@@ -316,7 +316,7 @@ final class GenericMachineJob extends Actions.Job {
     @Override
     public GenericMachineLayoutResolver.LiveMenuObservation observe() {
       if (mc.player == null) return null;
-      return observeOpenMenu(mc, mc.player.containerMenu, mc.screen);
+      return observeOpenMenu(mc, mc.player.containerMenu, mc.gui.screen());
     }
 
     @Override
@@ -335,8 +335,8 @@ final class GenericMachineJob extends Actions.Job {
 
     @Override
     public boolean clickControl(GenericMachineLayoutResolver.LiveControl control) {
-      if (mc.screen == null || control == null) return false;
-      List<AbstractWidget> widgets = GuiContext.snapshotWidgets(mc.screen);
+      if (mc.gui.screen() == null || control == null) return false;
+      List<AbstractWidget> widgets = GuiContext.snapshotWidgets(mc.gui.screen());
       int idx = control.id().startsWith("w_") ? parseWidgetIdx(control.id()) : -1;
       if (idx >= 0 && idx < widgets.size()) {
         AbstractWidget w = widgets.get(idx);
@@ -348,15 +348,15 @@ final class GenericMachineJob extends Actions.Job {
           }
           int cx = w.getX() + Math.max(1, w.getWidth() / 2);
           int cy = w.getY() + Math.max(1, w.getHeight() / 2);
-          boolean ok = GuiProfileActions.dispatchNativeButtonClick(mc.screen, cx, cy, 0, false);
+          boolean ok = GuiProfileActions.dispatchNativeButtonClick(mc.gui.screen(), cx, cy, 0, false);
           GuiContext.invalidate();
           return ok;
         }
       }
-      if (mc.screen instanceof AbstractContainerScreen<?> ac) {
+      if (mc.gui.screen() instanceof AbstractContainerScreen<?> ac) {
         int gx = ac.getGuiLeft() + control.x() + Math.max(1, control.width() / 2);
         int gy = ac.getGuiTop() + control.y() + Math.max(1, control.height() / 2);
-        boolean ok = GuiProfileActions.dispatchNativeButtonClick(mc.screen, gx, gy, 0, false);
+        boolean ok = GuiProfileActions.dispatchNativeButtonClick(mc.gui.screen(), gx, gy, 0, false);
         GuiContext.invalidate();
         return ok;
       }

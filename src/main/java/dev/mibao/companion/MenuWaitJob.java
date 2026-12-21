@@ -35,10 +35,10 @@ public final class MenuWaitJob extends Actions.Job {
         return;
       }
       menu = mc.player.containerMenu;
-      screen = mc.screen;
+      screen = mc.gui.screen();
       started = true;
     }
-    if (menu != mc.player.containerMenu || screen != mc.screen) {
+    if (menu != mc.player.containerMenu || screen != mc.gui.screen()) {
       finish("部分完成：等待期间界面已改变，停止等待。");
       return;
     }

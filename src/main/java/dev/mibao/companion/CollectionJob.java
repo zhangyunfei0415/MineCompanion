@@ -172,7 +172,7 @@ public final class CollectionJob extends Actions.Job {
       end("达到拾取时间预算，保留已拾取物品。", false);
       return;
     }
-    if (mc().player.containerMenu != mc().player.inventoryMenu || mc().screen != null) {
+    if (mc().player.containerMenu != mc().player.inventoryMenu || mc().gui.screen() != null) {
       finish("部分完成：拾取期间菜单改变，保留现场；此前确认新增 " + n);
       return;
     }

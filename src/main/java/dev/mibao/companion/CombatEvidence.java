@@ -152,7 +152,7 @@ public final class CombatEvidence {
       prepare = null;
       return true;
     }
-    if (mc.screen != null) {
+    if (mc.gui.screen() != null) {
       cancelDefense();
       return false;
     }

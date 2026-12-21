@@ -223,7 +223,7 @@ final class ExplorationMapScreen extends Screen implements Panel.ManagedScreen {
     }
     var args = new JsonObject();
     args.addProperty(exploring ? "frontier_id" : "target", selected.id());
-    minecraft.setScreen(null);
+    minecraft.gui.setScreen(null);
     Agent.execute(exploring ? "explore_branch" : "explore_return", args, Companion::notifyUser);
   }
 
@@ -746,7 +746,7 @@ final class ExplorationMapScreen extends Screen implements Panel.ManagedScreen {
 
   @Override
   public void onClose() {
-    minecraft.setScreen(previous);
+    minecraft.gui.setScreen(previous);
   }
 
   @Override

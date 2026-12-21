@@ -283,7 +283,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     if (mc == null || mc.player == null || mc.level == null) {
       return false;
     }
-    if (mc.screen != null || !Navigator.motionAllowed()) {
+    if (mc.gui.screen() != null || !Navigator.motionAllowed()) {
       return false;
     }
     boolean canFly = ChunkNavSnapshotBuilder.hasFlightCapability(mc.player);
@@ -1250,7 +1250,7 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
         || mc.level == null
         || mc.player != playerRef
         || mc.level != levelRef
-        || mc.screen != null
+        || mc.gui.screen() != null
         || !Navigator.motionAllowed()) {
       return false;
     }

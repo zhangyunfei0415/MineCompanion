@@ -52,14 +52,14 @@ public final class InventorySession {
       return fail("[MODE_UNSUPPORTED] 创造模式下原版会把背包界面替换为创造物品栏，不支持托管背包界面的写操作");
     if (p.containerMenu != p.inventoryMenu) return fail("其他容器已打开，请先正常关闭");
     if (screen == null && showScreen) {
-      if (mc().screen == null) {
+      if (mc().gui.screen() == null) {
         screen = new InventoryScreen(p);
         owned = true;
-        mc().setScreen(screen);
-      } else if (mc().screen instanceof InventoryScreen) screen = mc().screen;
+        mc().gui.setScreen(screen);
+      } else if (mc().gui.screen() instanceof InventoryScreen) screen = mc().gui.screen();
       else return fail("当前界面不允许打开背包");
     }
-    if (mc().screen != screen) return fail("背包界面已改变，停止操作");
+    if (mc().gui.screen() != screen) return fail("背包界面已改变，停止操作");
     if (!ClientEvidence.attached()) return fail("服务器证据接收器不可用");
     if (!requested) {
       before = InventoryEvidence.fullRevision;
@@ -164,7 +164,7 @@ public final class InventorySession {
   public void close() {
     if (mc().player != null
         && owned
-        && mc().screen == screen
+        && mc().gui.screen() == screen
         && requested
         && confirms(snapshot(), mc().player.inventoryMenu.getCarried())
         && canClose()) mc().player.closeContainer();

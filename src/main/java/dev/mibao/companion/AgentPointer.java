@@ -19,9 +19,9 @@ public final class AgentPointer {
         && Store.config.fullGameControl
         && !Cooperation.yielding()
         && !LocalDialogue.editing
-        && !Panel.managing(mc.screen)
+        && !Panel.managing(mc.gui.screen())
         && state.active(
-            mc.screen,
+            mc.gui.screen(),
             Agent.epoch,
             mc.getWindow().getGuiScaledWidth(),
             mc.getWindow().getGuiScaledHeight(),
@@ -31,7 +31,7 @@ public final class AgentPointer {
   public static void begin(double x, double y) {
     var mc = Minecraft.getInstance();
     state.begin(
-        mc.screen,
+        mc.gui.screen(),
         Agent.epoch,
         mc.getWindow().getGuiScaledWidth(),
         mc.getWindow().getGuiScaledHeight(),
@@ -68,9 +68,9 @@ public final class AgentPointer {
         && !Agent.paused
         && !Cooperation.yielding()
         && !LocalDialogue.editing
-        && !Panel.managing(mc.screen)
+        && !Panel.managing(mc.gui.screen())
         && probe.active(
-            mc.screen,
+            mc.gui.screen(),
             Agent.epoch,
             mc.getWindow().getGuiScaledWidth(),
             mc.getWindow().getGuiScaledHeight(),
@@ -79,14 +79,14 @@ public final class AgentPointer {
 
   public static void beginProbe(double x, double y) {
     var mc = Minecraft.getInstance();
-    if (mc.screen == null || Panel.managing(mc.screen)) {
+    if (mc.gui.screen() == null || Panel.managing(mc.gui.screen())) {
       throw new IllegalArgumentException("[WRONG_CONTEXT] 需要非管理类游戏GUI界面");
     }
     var px = new double[1];
     var py = new double[1];
     org.lwjgl.glfw.GLFW.glfwGetCursorPos(mc.getWindow().handle(), px, py);
     probe.begin(
-        mc.screen,
+        mc.gui.screen(),
         Agent.epoch,
         mc.getWindow().getGuiScaledWidth(),
         mc.getWindow().getGuiScaledHeight(),

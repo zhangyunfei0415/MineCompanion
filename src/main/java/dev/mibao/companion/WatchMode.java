@@ -111,7 +111,7 @@ public final class WatchMode {
 
   public static void restoreWorldMouse() {
     var mc = Minecraft.getInstance();
-    if (mc == null || mc.player == null || mc.level == null || mc.screen != null
+    if (mc == null || mc.player == null || mc.level == null || mc.gui.screen() != null
         || LocalDialogue.editing || active() || !Companion.physicalWindowFocused()) return;
     MANAGED_GRAB.set(true);
     try {
@@ -189,20 +189,20 @@ public final class WatchMode {
       if (origin == null) return key == GLFW.GLFW_KEY_F3;
       if (origin.forwarded() && origin.screen() == null) {
         Cooperation.key(key, action);
-        if (mc.screen != null) releaseMapping(mc, InputConstants.getKey(new net.minecraft.client.input.KeyEvent(key, scan, 0)));
+        if (mc.gui.screen() != null) releaseMapping(mc, InputConstants.getKey(new net.minecraft.client.input.KeyEvent(key, scan, 0)));
       }
       return !origin.forwarded();
     }
     if (action == GLFW.GLFW_REPEAT) {
       var origin = KEYS.query(window, key, scan, false);
       if (origin == null) return true;
-      if (!origin.forwarded() && LocalDialogue.editing && mc.screen == null) {
+      if (!origin.forwarded() && LocalDialogue.editing && mc.gui.screen() == null) {
         LocalDialogue.key(key, scan, mods);
       }
-      return !origin.forwarded() || origin.screen() != mc.screen;
+      return !origin.forwarded() || origin.screen() != mc.gui.screen();
     }
     if (action != GLFW.GLFW_PRESS) return false;
-    var screen = mc.screen;
+    var screen = mc.gui.screen();
     boolean consumed = key(window, key, scan, action, mods)
         || (screen == null && !LocalDialogue.editing && InputControl.keyboard(window, key, scan, action));
     KEYS.record(window, key, scan, !consumed, screen);
@@ -217,15 +217,15 @@ public final class WatchMode {
       var origin = MOUSE.query(window, button, 0, true);
       screenReleaseAllowed =
           origin != null
-              ? (origin.forwarded() && origin.screen() == mc.screen)
+              ? (origin.forwarded() && origin.screen() == mc.gui.screen())
               : (!blockButtons() && !LocalDialogue.editing);
-      if (origin != null && origin.forwarded() && origin.screen() == null && mc.screen != null) {
+      if (origin != null && origin.forwarded() && origin.screen() == null && mc.gui.screen() != null) {
         releaseMapping(mc, InputConstants.Type.MOUSE.getOrCreate(button));
       }
       return false; // Always let vanilla drain its physical latches.
     }
     if (action == GLFW.GLFW_PRESS && InputControl.physicalMouseButton(window, action)) {
-      MOUSE.record(window, button, 0, false, mc.screen);
+      MOUSE.record(window, button, 0, false, mc.gui.screen());
       return true;
     }
     return false;
@@ -233,7 +233,7 @@ public final class WatchMode {
 
   static void recordMousePress(int button, boolean forwarded) {
     var mc = Minecraft.getInstance();
-    MOUSE.record(mc.getWindow().handle(), button, 0, forwarded, mc.screen);
+    MOUSE.record(mc.getWindow().handle(), button, 0, forwarded, mc.gui.screen());
   }
 
   static boolean allowScreenMouseRelease() {
@@ -282,7 +282,7 @@ public final class WatchMode {
   }
 
   public static boolean blockButtons() {
-    var screen = Minecraft.getInstance().screen;
+    var screen = Minecraft.getInstance().gui.screen();
     return active() && !Panel.managing(screen);
   }
 
@@ -297,11 +297,11 @@ public final class WatchMode {
     if (!clientWindow(mc, window) || mc.player == null) return false;
     // The only global hotkey over a real screen is emergency stop, not printable rebindings.
     if ((Agent.enabled || LocalDialogue.editing) && Companion.STOP.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))
-        && (mc.screen == null && !LocalDialogue.editing || key >= GLFW.GLFW_KEY_F1 && key <= GLFW.GLFW_KEY_F25)) {
+        && (mc.gui.screen() == null && !LocalDialogue.editing || key >= GLFW.GLFW_KEY_F1 && key <= GLFW.GLFW_KEY_F25)) {
       if (action == GLFW.GLFW_PRESS) Agent.stop("[PHYSICAL_STOP]");
       return true;
     }
-    if (mc.screen != null) return false;
+    if (mc.gui.screen() != null) return false;
     if (LocalDialogue.editing && isPrintableKey(key)) {
       if (action != GLFW.GLFW_RELEASE) LocalDialogue.key(key, scan, mods);
       return true;
@@ -311,13 +311,13 @@ public final class WatchMode {
       // menu), F3 debug combos (F3+F4 game-mode switcher) and the local dialogue keep the key.
       boolean debugCombo =
           com.mojang.blaze3d.platform.InputConstants.isKeyDown(mc.getWindow(), GLFW.GLFW_KEY_F3);
-      if (mc.screen == null && !LocalDialogue.editing && !debugCombo) {
+      if (mc.gui.screen() == null && !LocalDialogue.editing && !debugCombo) {
         if (action == GLFW.GLFW_PRESS) startWatching();
         return true;
       }
       if (!LocalDialogue.editing) return false;
     }
-    if (Companion.DIALOGUE.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0)) && !(Panel.managing(mc.screen))) {
+    if (Companion.DIALOGUE.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0)) && !(Panel.managing(mc.gui.screen()))) {
       if (action == GLFW.GLFW_PRESS) LocalDialogue.toggle();
       return true;
     }
@@ -328,7 +328,7 @@ public final class WatchMode {
     if (LocalDialogue.editing && Companion.PANEL.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
       if (action == GLFW.GLFW_PRESS) {
         LocalDialogue.close();
-        mc.setScreen(new WorkbenchScreen());
+        mc.gui.setScreen(new WorkbenchScreen());
       }
       return true;
     }
@@ -343,9 +343,9 @@ public final class WatchMode {
       }
       return true;
     }
-    if (!active() || Panel.managing(mc.screen)) return false;
+    if (!active() || Panel.managing(mc.gui.screen())) return false;
     if (Companion.PANEL.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
-      if (action == GLFW.GLFW_PRESS) mc.setScreen(new WorkbenchScreen());
+      if (action == GLFW.GLFW_PRESS) mc.gui.setScreen(new WorkbenchScreen());
       return true;
     }
     if (Companion.HUD.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))) {
@@ -357,7 +357,7 @@ public final class WatchMode {
     }
     if (key == GLFW.GLFW_KEY_ESCAPE && action == GLFW.GLFW_PRESS) {
       boolean itemScreen =
-          mc.screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+          mc.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
       boolean safe = itemScreen && InventorySession.canClose();
       Agent.manualPause();
       if (safe) {
@@ -375,7 +375,7 @@ public final class WatchMode {
     charHookSeen = true;
     var mc = Minecraft.getInstance();
     if (mc == null || mc.player == null || mc.getWindow() == null || window != mc.getWindow().handle()) return false;
-    if (mc.screen != null) return false;
+    if (mc.gui.screen() != null) return false;
     if (LocalDialogue.editing) return LocalDialogue.character(code, mods);
     return active();
   }

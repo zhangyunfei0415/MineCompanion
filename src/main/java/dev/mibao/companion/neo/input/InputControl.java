@@ -83,7 +83,7 @@ public final class InputControl {
             return false;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc.isPaused() || isManagementScreen(mc.screen)) return false;
+        if (mc.isPaused() || isManagementScreen(mc.gui.screen())) return false;
         boolean focused = focused(mc);
         if ((physicallyFocused && !focused) || (!focused && !backgroundFocus)) {
             stop("window lost focus");
@@ -93,7 +93,7 @@ public final class InputControl {
             stop("input lease ended");
             return false;
         }
-        lease = new Lease(mc.getWindow().handle(), mc.screen,
+        lease = new Lease(mc.getWindow().handle(), mc.gui.screen(),
                 System.nanoTime() + durationMillis * 1_000_000L, Set.copyOf(keys), backgroundFocus);
         return true;
     }
@@ -120,7 +120,7 @@ public final class InputControl {
 
     public static boolean setPointer(long expectedEpoch, double x, double y, int buttons) {
         Minecraft mc = Minecraft.getInstance();
-        if (!leaseActive(mc) || epoch != expectedEpoch || mc.screen == null
+        if (!leaseActive(mc) || epoch != expectedEpoch || mc.gui.screen() == null
                 || !Double.isFinite(x) || !Double.isFinite(y) || (buttons & ~7) != 0) return false;
         int width = mc.getWindow().getGuiScaledWidth();
         int height = mc.getWindow().getGuiScaledHeight();
@@ -199,8 +199,8 @@ public final class InputControl {
     private static boolean leaseActive(Minecraft mc) {
         return lease != null && isArmed() && !LocalDialogue.editing
                 && System.nanoTime() - lease.expiresAt() < 0
-                && lease.window() == mc.getWindow().handle() && lease.screen() == mc.screen
-                && !mc.isPaused() && !isManagementScreen(mc.screen)
+                && lease.window() == mc.getWindow().handle() && lease.screen() == mc.gui.screen()
+                && !mc.isPaused() && !isManagementScreen(mc.gui.screen())
                 && (focused(mc) || (!physicallyFocused && lease.backgroundFocus()));
     }
 
@@ -220,12 +220,12 @@ public final class InputControl {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getWindow() == null || window != mc.getWindow().handle()) return false;
         if (stopKey != null && stopKey.matches(new net.minecraft.client.input.KeyEvent(key, scan, 0))
-                && (mc.screen == null && !LocalDialogue.editing
+                && (mc.gui.screen() == null && !LocalDialogue.editing
                     || (key >= GLFW.GLFW_KEY_F1 && key <= GLFW.GLFW_KEY_F25))) {
             if (action == GLFW.GLFW_PRESS) stop("physical emergency stop");
             return true;
         }
-        if (mc.screen != null || LocalDialogue.editing || !leaseActive(mc)) return false;
+        if (mc.gui.screen() != null || LocalDialogue.editing || !leaseActive(mc)) return false;
         if (action == GLFW.GLFW_PRESS && key == GLFW.GLFW_KEY_ESCAPE) {
             boolean consume = watching || textInput != null;
             stop("physical Escape");
@@ -240,7 +240,7 @@ public final class InputControl {
 
     public static boolean character(long window, int codePoint) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.screen != null || LocalDialogue.editing) return false;
+        if (mc == null || mc.gui.screen() != null || LocalDialogue.editing) return false;
         if (!leaseActive(mc) || window != lease.window()) return false;
         return textInput == null ? watching : textInput.test(codePoint);
     }
@@ -265,7 +265,7 @@ public final class InputControl {
     public static void physicalPointerMoved(long window, double distance) {
         Minecraft mc = Minecraft.getInstance();
         if (distance > 1 && leaseActive(mc) && window == lease.window() && !watching
-                && (pointer != null || mc.screen == null)) {
+                && (pointer != null || mc.gui.screen() == null)) {
             stop("physical mouse moved");
         }
     }

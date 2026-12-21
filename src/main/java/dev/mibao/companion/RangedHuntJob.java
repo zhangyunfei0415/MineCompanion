@@ -110,7 +110,7 @@ public final class RangedHuntJob extends Actions.Job {
       delay = 0;
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       result("菜单改变");
       return;
     }

@@ -192,7 +192,7 @@ public final class ItemOnBlockOperation {
       if (r < 0) return fail(initial.error);
       if (r == 0) return 0;
       initial.close();
-      if (mc().screen != null) return fail("[WRONG_CONTEXT] 背包无法安全关闭");
+      if (mc().gui.screen() != null) return fail("[WRONG_CONTEXT] 背包无法安全关闭");
       before = mc().player.getMainHandItem().copy();
       if (emptyHand ? !before.isEmpty() : !Actions.match(before, filter))
         return fail("[ITEM_CHANGED] 手持物品变化");
@@ -217,7 +217,7 @@ public final class ItemOnBlockOperation {
       if (sneak && !sneakHold.holdReady("ItemOnBlockOperation")) {
         return sneakHold.failed() ? fail("[SNEAK_UNAVAILABLE] Sneak overlay not confirmed; no interaction sent") : 0;
       }
-      if (mc().screen != null || mc().player.containerMenu != mc().player.inventoryMenu)
+      if (mc().gui.screen() != null || mc().player.containerMenu != mc().player.inventoryMenu)
         return fail("[MENU_CHANGED] 使用前菜单变化");
       if (mc().player.isSpectator() || !mc().level.getWorldBorder().isWithinBounds(target))
         return fail("[WRONG_CONTEXT] 当前模式或世界边界不允许目标交互");

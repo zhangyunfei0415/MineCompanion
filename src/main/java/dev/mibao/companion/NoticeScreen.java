@@ -70,6 +70,6 @@ public final class NoticeScreen extends Screen implements Panel.ManagedScreen {
 
   @Override
   public void onClose() {
-    minecraft.setScreen(parent);
+    minecraft.gui.setScreen(parent);
   }
 }

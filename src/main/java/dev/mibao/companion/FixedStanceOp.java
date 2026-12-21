@@ -58,9 +58,9 @@ interface FixedStanceOp {
 
   static void closeManagedInventoryIfOpen() {
     var mc = mc();
-    if (mc.screen instanceof InventoryScreen && InventorySession.canClose()) {
+    if (mc.gui.screen() instanceof InventoryScreen && InventorySession.canClose()) {
       if (mc.player != null) mc.player.closeContainer();
-      if (mc.screen instanceof InventoryScreen) mc.setScreen(null);
+      if (mc.gui.screen() instanceof InventoryScreen) mc.gui.setScreen(null);
     }
   }
 

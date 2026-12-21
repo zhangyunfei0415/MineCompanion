@@ -78,7 +78,7 @@ public final class BagTask implements LocalRoutine {
       fail("行装10分钟预算耗尽");
       return;
     }
-    if (mc().screen != null) {
+    if (mc().gui.screen() != null) {
       child(
           "close_screen",
           new JsonObject(),
