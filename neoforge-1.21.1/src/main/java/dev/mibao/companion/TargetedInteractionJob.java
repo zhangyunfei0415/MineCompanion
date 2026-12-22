@@ -75,7 +75,7 @@ public final class TargetedInteractionJob extends Actions.Job {
       throw new IllegalArgumentException("hand为main/off");
     this.hand = hand.equals("off") ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
     this.explicitSubHit = FaceHitMath.hasExplicitSubHit(hitU, hitV, subSlot);
-    this.targetUv = FaceHitMath.resolveUV(hitU, hitV, subSlot);
+    this.targetUv = FaceHitMath.resolveUVForFace(this.face.getName(), hitU, hitV, subSlot);
     this.subSlotLabel =
         subSlot != null && !subSlot.isBlank()
             ? subSlot.strip().toLowerCase(java.util.Locale.ROOT)
@@ -217,13 +217,14 @@ public final class TargetedInteractionJob extends Actions.Job {
         mc().gameMode.startDestroyBlock(pos, face);
         mc().gameMode.stopDestroyBlock();
       } else mc().gameMode.useItemOn(mc().player, hand, hit);
-      sneakHold.release();
+      if (!(left && sneak)) sneakHold.release();
       stage = 2;
       return;
     }
     if (stage == 2) {
-        outcome.tick();
-      if (++delay < 8) return;
+      outcome.tick();
+      if (++delay >= 2 && left && sneak) sneakHold.release();
+      if (delay < 8) return;
       if (mc().player.containerMenu != mc().player.inventoryMenu) {
         if (MenuContext.synchronizedNow()) {
           finish(

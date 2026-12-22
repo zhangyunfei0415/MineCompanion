@@ -39,7 +39,8 @@ public final class GeneratorPolicy {
     MINE_HOLD("刷石机/定点连挖"),
     ATTACK_CLICK("刷怪塔/满蓄力连点"),
     USE_HOLD("曲柄/长按右键"),
-    USE_CLICK("筛网/定时连点右键");
+    USE_CLICK("筛网/定时连点右键"),
+    SNEAK_PULSE("蹲起/催熟作物");
 
     public final String label;
 
@@ -53,9 +54,35 @@ public final class GeneratorPolicy {
         case "ATTACK_CLICK", "ATTACK", "MOB", "打怪" -> ATTACK_CLICK;
         case "USE_HOLD", "CRANK", "HOLD_USE", "曲柄" -> USE_HOLD;
         case "USE_CLICK", "SIEVE", "BONEMEAL", "筛网" -> USE_CLICK;
+        case "SNEAK_PULSE", "SNEAK", "TWERK", "GROW", "催熟", "蹲起" -> SNEAK_PULSE;
         default -> MINE_HOLD;
       };
     }
+  }
+
+  public static boolean isPlantTargetComplete(
+      String initialBlockId, String currentBlockId, int currentAge, int maxAge) {
+    if (initialBlockId != null
+        && currentBlockId != null
+        && !initialBlockId.isEmpty()
+        && !initialBlockId.equals(currentBlockId)) {
+      return true;
+    }
+    return maxAge > 0 && currentAge >= maxAge;
+  }
+
+  public static boolean shouldDrainBlockEntity(
+      boolean hasRemainingFilterItem,
+      boolean hasBeContentsOrProgress,
+      int drainClicksWithoutProgress,
+      int maxDrainClicks) {
+    return !hasRemainingFilterItem
+        && hasBeContentsOrProgress
+        && drainClicksWithoutProgress < Math.max(1, maxDrainClicks);
+  }
+
+  public static boolean hasAutoActionFoodNeed(int foodLevel, int threshold) {
+    return foodLevel <= Math.max(4, Math.min(18, threshold));
   }
 
   private GeneratorPolicy() {}

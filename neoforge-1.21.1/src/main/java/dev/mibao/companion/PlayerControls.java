@@ -281,6 +281,13 @@ public final class PlayerControls {
           && !other.isUnbound()
           && other.getKey().equals(key.getKey())
           && conflictsInContext(key.getKeyConflictContext(), other.getKeyConflictContext())
+          && !shouldIgnoreConflict(
+              key.getName(),
+              other.getName(),
+              mc().screen == null,
+              other.getKeyConflictContext()
+                  == net.neoforged.neoforge.client.settings.KeyConflictContext.GUI,
+              Store.config == null ? List.of() : Store.config.customIgnoreKeyConflicts)
           && InputPolicy.conflict(other.getName(), modifiers, effectiveModifier(other)))
         return "KEY_CONFLICT:与 " + other.getName() + " 的完整组合冲突";
     return "";
@@ -312,6 +319,35 @@ public final class PlayerControls {
       release();
       throw new IllegalArgumentException("[KEY_CLICK_UNAVAILABLE] 无法安全投递独立按键，不广播到其他绑定");
     }
+  }
+
+  static boolean isGuiOnlyModKey(String keyName) {
+    if (keyName == null || keyName.isBlank()) return false;
+    String lower = keyName.strip().toLowerCase(Locale.ROOT);
+    return lower.contains("invtweaks")
+        || lower.contains("sort_inventory")
+        || lower.contains("inventory_sort")
+        || lower.contains("ftbquests.gui.")
+        || lower.contains("key.jei.")
+        || lower.contains("key.emi.")
+        || lower.contains("key.rei.")
+        || lower.contains("key.curios.open")
+        || lower.contains("key.inventoryprofiles")
+        || lower.endsWith(".gui.move_up")
+        || lower.endsWith(".gui.move_down");
+  }
+
+  static boolean shouldIgnoreConflict(
+      String selectedName,
+      String otherName,
+      boolean inWorldScreenNull,
+      boolean otherContextGuiOnly,
+      Collection<String> ignoredConflictKeys) {
+    if (WhitelistPolicy.matchesPrefixOrExact(selectedName, ignoredConflictKeys)
+        || WhitelistPolicy.matchesPrefixOrExact(otherName, ignoredConflictKeys)) {
+      return true;
+    }
+    return inWorldScreenNull && (otherContextGuiOnly || isGuiOnlyModKey(otherName));
   }
 
   static boolean conflictsInContext(

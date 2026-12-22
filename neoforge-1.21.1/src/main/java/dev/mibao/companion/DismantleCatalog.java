@@ -113,7 +113,19 @@ public final class DismantleCatalog {
           "create:shaft",
           "create:cogwheel",
           "create:large_cogwheel",
-          "create:depot");
+          "create:depot",
+          "exdeorum:infested_leaves",
+          "pipez:item_pipe",
+          "pipez:fluid_pipe",
+          "pipez:energy_pipe",
+          "pipez:gas_pipe",
+          "pipez:universal_pipe",
+          "ae2:growth_accelerator",
+          "fluxnetworks:flux_plug",
+          "fluxnetworks:flux_point",
+          "laserio:laser_node");
+
+  private static final List<String> BUILT_IN_SAFE_PREFIXES = List.of("growthacceleratortiers:");
 
   /** Never unlocked, even when a hand-edited file lists them. */
   private static final Set<String> HARD_REFUSED =
@@ -124,7 +136,20 @@ public final class DismantleCatalog {
           "minecraft:repeating_command_block",
           "minecraft:chain_command_block",
           "minecraft:barrier",
-          "minecraft:end_portal_frame");
+          "minecraft:end_portal_frame",
+          "minecraft:budding_amethyst");
+
+  private static final List<String> HARD_REFUSED_PREFIXES = List.of("geore:budding_");
+
+  public static boolean isHardRefused(String id) {
+    String norm = normalize(id);
+    if (norm.isEmpty()) return false;
+    if (HARD_REFUSED.contains(norm)) return true;
+    for (String prefix : HARD_REFUSED_PREFIXES) {
+      if (norm.startsWith(prefix)) return true;
+    }
+    return false;
+  }
 
   private static List<Entry> loaded = builtIn();
   private static boolean readYet;
@@ -156,8 +181,11 @@ public final class DismantleCatalog {
   public static synchronized boolean allows(String id) {
     bindDefault();
     String norm = normalize(id);
-    if (norm.isEmpty() || HARD_REFUSED.contains(norm)) return false;
+    if (norm.isEmpty() || isHardRefused(norm)) return false;
     for (Entry e : loaded) if (e.id().equals(norm)) return e.dropsVerified();
+    for (String prefix : BUILT_IN_SAFE_PREFIXES) {
+      if (norm.startsWith(prefix)) return true;
+    }
     return false;
   }
 
@@ -171,7 +199,7 @@ public final class DismantleCatalog {
     bindDefault();
     String norm = normalize(id);
     if (norm.isEmpty() || !norm.contains(":")) return "";
-    if (HARD_REFUSED.contains(norm)) return "；该方块属永久保护项，不通过白名单放行。";
+    if (isHardRefused(norm)) return "；该方块属永久保护项，不通过白名单放行。";
     Entry known = find(norm);
     String file = "config/logistics-companion/" + FILE;
     if (known != null)
@@ -249,7 +277,7 @@ public final class DismantleCatalog {
         if (!el.isJsonObject()) continue;
         JsonObject o = el.getAsJsonObject();
         String id = normalize(str(o, "id"));
-        if (!valid(id) || HARD_REFUSED.contains(id)) continue;
+        if (!valid(id) || isHardRefused(id)) continue;
         String risk = str(o, "risk").strip().toUpperCase(Locale.ROOT);
         boolean verified =
             o.has("drops_verified")

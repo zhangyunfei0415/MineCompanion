@@ -2796,11 +2796,18 @@ public final class Agent {
                 && !Store.config.allowPlace
                 && !Store.config.allowContainers)
               throw new IllegalArgumentException("失败：[PERMISSION_REQUIRED] 有限模式未允许方块交互/放置");
+            if (mode == GeneratorPolicy.AutoMode.SNEAK_PULSE
+                && !Store.config.allowInput
+                && !Store.config.allowPlace
+                && !Store.config.allowMine)
+              throw new IllegalArgumentException("失败：[PERMISSION_REQUIRED] 有限模式未允许基础输入/交互");
           }
           net.minecraft.core.BlockPos pos =
               a.has("x") && a.has("y") && a.has("z")
                   ? new net.minecraft.core.BlockPos(
-                      a.get("x").getAsInt(), a.get("y").getAsInt(), a.get("z").getAsInt())
+                      SkillCatalog.boundedFloor(a, "x", 0, -30_000_000, 30_000_000),
+                      SkillCatalog.boundedFloor(a, "y", 0, -30_000_000, 30_000_000),
+                      SkillCatalog.boundedFloor(a, "z", 0, -30_000_000, 30_000_000))
                   : null;
           int durationBudget =
               a.has("ticks")
@@ -2816,6 +2823,11 @@ public final class Agent {
                   a.has("until_tools_spent") && a.get("until_tools_spent").getAsBoolean(),
                   number(a, "min_durability", 0),
                   str(a, "item", ""),
+                  str(a, "tool", ""),
+                  str(a, "hold_key", ""),
+                  !a.has("stop_on_change") || a.get("stop_on_change").getAsBoolean(),
+                  a.has("sweep_drops") && a.get("sweep_drops").getAsBoolean(),
+                  number(a, "eat_threshold", 12),
                   done);
         }
         case "policy_whitelist" -> {
@@ -2827,7 +2839,8 @@ public final class Agent {
                         Store.config.customGeneratorBlocks,
                         Store.config.customSoundWarn,
                         Store.config.customSoundInfo,
-                        Store.config.customSoundIgnore)
+                        Store.config.customSoundIgnore,
+                        Store.config.customIgnoreKeyConflicts)
                     .toString());
           } else {
             String cat = SkillCatalog.required(a, "category").strip().toLowerCase(Locale.ROOT);
@@ -2838,8 +2851,9 @@ public final class Agent {
                   case "sound_warn" -> Store.config.customSoundWarn;
                   case "sound_info" -> Store.config.customSoundInfo;
                   case "sound_ignore" -> Store.config.customSoundIgnore;
+                  case "ignore_key_conflict" -> Store.config.customIgnoreKeyConflicts;
                   default -> throw new IllegalArgumentException(
-                      "[INVALID_ARGUMENT] category须为 left_tap/generator_blocks/sound_warn/sound_info/sound_ignore");
+                      "[INVALID_ARGUMENT] category须为 left_tap/generator_blocks/sound_warn/sound_info/sound_ignore/ignore_key_conflict");
                 };
             if (act.equals("list")) {
               done.accept(
@@ -2848,7 +2862,8 @@ public final class Agent {
                           Store.config.customGeneratorBlocks,
                           Store.config.customSoundWarn,
                           Store.config.customSoundInfo,
-                          Store.config.customSoundIgnore)
+                          Store.config.customSoundIgnore,
+                          Store.config.customIgnoreKeyConflicts)
                       .toString());
             } else {
               boolean changed = WhitelistPolicy.mutate(targetList, cat, act, str(a, "entry", ""));
@@ -2859,7 +2874,8 @@ public final class Agent {
                       Store.config.customGeneratorBlocks,
                       Store.config.customSoundWarn,
                       Store.config.customSoundInfo,
-                      Store.config.customSoundIgnore);
+                      Store.config.customSoundIgnore,
+                      Store.config.customIgnoreKeyConflicts);
               out.addProperty("changed", changed);
               out.addProperty("category", cat);
               out.addProperty("action", act);
@@ -3405,6 +3421,7 @@ public final class Agent {
                     BuildingTools.area(a, tool.equals("build_bridge")),
                     SkillCatalog.required(a, "item"),
                     SkillCatalog.bounded(a, "delay_ticks", 2, 1, 20),
+                    str(a, "half", ""),
                     done);
         case "build_shelter" -> Actions.job = new ShelterJob(a, done);
         case "boat_to" -> Actions.job = new BoatRouteJob(a, done);
@@ -3476,14 +3493,18 @@ public final class Agent {
         case "quest_book_open" -> {
           boolean hasView = a.has("quest_view") && !a.get("quest_view").isJsonNull();
           String query = str(a, "query", "").trim();
-          if (hasView)
+          if (hasView) {
             done.accept(
                 QuestBookBridge.open(QuestBookBridge.viewArg(a), number(a, "widget", -1), query));
-          else if (!query.isEmpty()) done.accept(QuestBookBridge.open(query));
-          else
+          } else if (QuestBookBridge.available()) {
+            if (!query.isEmpty()) done.accept(QuestBookBridge.open(query));
+            else done.accept(QuestBookBridge.inspect(0, 64, "").toString());
+          } else if (mc().screen == null) {
+            Actions.job = QuestBookBridge.openBookAndThen(query, 0, 64, query.isEmpty(), done);
+          } else {
             throw new IllegalArgumentException(
-                "[ARGUMENT_REQUIRED] 需要 query（免 quest_view 一步式）或 quest_view+widget（先"
-                    + " quest_book_state）");
+                "[QUEST_SCREEN_REQUIRED] 当前打开了其他界面，请先关闭后再打开FTB任务书");
+          }
         }
         case "gui_back" -> {
           if (mc().screen != null && !mc().player.containerMenu.getCarried().isEmpty())
@@ -3491,11 +3512,24 @@ public final class Agent {
           else done.accept(ScreenInput.back());
         }
         case "game_input" -> Actions.job = new GameInputJob(a, done);
-        case "quest_book_state" ->
+        case "quest_book_state" -> {
+          if (!QuestBookBridge.available()
+              && mc().screen == null
+              && QuestBookBridge.canOpenBookScreen()) {
+            Actions.job =
+                QuestBookBridge.openBookAndThen(
+                    str(a, "query", ""),
+                    number(a, "offset", 0),
+                    number(a, "limit", 64),
+                    true,
+                    done);
+          } else {
             done.accept(
                 QuestBookBridge.inspect(
                         number(a, "offset", 0), number(a, "limit", 64), str(a, "query", ""))
                     .toString());
+          }
+        }
         case "quest_book_click" ->
             done.accept(
                 QuestBookBridge.click(QuestBookBridge.viewArg(a), QuestBookBridge.widgetArg(a)));
@@ -3768,7 +3802,8 @@ public final class Agent {
                       a.has("allow_fluid_neighbor")
                           && a.get("allow_fluid_neighbor").getAsBoolean())
                   .groundDrops(
-                      DropCapacityPolicy.allowGround(str(a, "drop_policy", "allow_ground")));
+                      DropCapacityPolicy.allowGround(str(a, "drop_policy", "allow_ground")))
+                  .withKey(str(a, "hold_key", ""));
         }
         case "mine_expedition" -> Actions.job = new MiningExpedition(a, done);
         case "plan_mining" -> done.accept(MiningPlanner.plan(a).toString());

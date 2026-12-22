@@ -69,6 +69,52 @@ public final class TransferAttribution {
   public record ConflictMatch(
       boolean blocked, String conflictKey, String operation, String reason, JsonObject record) {}
 
+  public record StaleRecoveryVerdict(
+      boolean canUnlock, String targetPhase, String state, String message) {}
+
+  /**
+   * Read-only recovery decision for a stale {@code ae_fetch} checkpoint whose original terminal
+   * menu session ended (e.g. reconnect or dynamic influx). Never authorizes write replay.
+   */
+  public static StaleRecoveryVerdict evaluateStaleAeFetchRecovery(
+      String adapter,
+      boolean deposit,
+      boolean terminalAvailable,
+      boolean cursorEmpty,
+      boolean menuSynced,
+      boolean hasFreshPlayerReceipt,
+      int stepCount,
+      int heldBefore,
+      int actualPlayer,
+      int serverPlayer,
+      long sourceBefore,
+      long currentNetwork,
+      boolean networkMatchesOrSameDim) {
+    if (!"AE".equals(adapter)
+        || deposit
+        || !terminalAvailable
+        || !cursorEmpty
+        || !menuSynced
+        || !hasFreshPlayerReceipt
+        || !networkMatchesOrSameDim
+        || actualPlayer != serverPlayer
+        || stepCount < 1) {
+      return new StaleRecoveryVerdict(false, "", "blocked", "缺少安全只读核验条件");
+    }
+    if (actualPlayer >= heldBefore + stepCount) {
+      return new StaleRecoveryVerdict(
+          true,
+          "settled_dynamic_unattributed",
+          "settled_in_hand",
+          "服务端背包已确认保有目标增量，解除旧会话硬锁");
+    }
+    if (sourceBefore >= 0 && currentNetwork == sourceBefore && actualPlayer == heldBefore) {
+      return new StaleRecoveryVerdict(
+          true, "auto_reconciled", "zero_write_confirmed", "当前AE库存与背包均未变动，确认零写入结案");
+    }
+    return new StaleRecoveryVerdict(false, "", "blocked", "背包与网络数量均存在未决差异，保持待核实");
+  }
+
   private TransferAttribution() {}
 
   public static String normalizeResourceId(String fingerprintOrItem) {

@@ -163,6 +163,8 @@ public final class GuiContext {
     }
     out.add("container_data", dataObj);
     out.addProperty("data_revision", MenuContext.dataRevision());
+    out.add("data_slots", observeDataSlots(mc().player.containerMenu, dataObj));
+    observeMachineResources(mc().player.containerMenu, MenuContext.source(), out);
     var match =
         UiProfileStore.match(
             pSig, lSig, currentBlockId(), mc().player.containerMenu.getClass().getName());
@@ -248,6 +250,262 @@ public final class GuiContext {
     observedCursor = mc().player.containerMenu.getCarried().copy();
     view = result.get("view_id").getAsLong();
     result.addProperty("gui_view", view);
+  }
+
+  private static java.lang.reflect.Field dataSlotsField;
+  private static boolean dataSlotsFieldSearched;
+
+  private static JsonArray observeDataSlots(
+      net.minecraft.world.inventory.AbstractContainerMenu menu, JsonObject fallbackSnapshot) {
+    JsonArray arr = new JsonArray();
+    try {
+      if (!dataSlotsFieldSearched) {
+        dataSlotsFieldSearched = true;
+        for (String name : new String[] {"dataSlots", "f_38840_"}) {
+          try {
+            var f = net.minecraft.world.inventory.AbstractContainerMenu.class.getDeclaredField(name);
+            f.setAccessible(true);
+            dataSlotsField = f;
+            break;
+          } catch (NoSuchFieldException ignored) {
+          }
+        }
+      }
+      if (dataSlotsField != null
+          && dataSlotsField.get(menu) instanceof List<?> list
+          && !list.isEmpty()) {
+        int limit = Math.min(64, list.size());
+        for (int i = 0; i < limit; i++) {
+          Object entry = list.get(i);
+          if (entry instanceof net.minecraft.world.inventory.DataSlot ds) {
+            JsonObject row = new JsonObject();
+            row.addProperty("index", i);
+            row.addProperty("value", ds.get());
+            arr.add(row);
+          }
+        }
+      }
+    } catch (RuntimeException | ReflectiveOperationException | LinkageError ignored) {
+    }
+    if (arr.isEmpty() && fallbackSnapshot != null) {
+      for (var e : fallbackSnapshot.entrySet()) {
+        if (arr.size() >= 64) break;
+        JsonObject row = new JsonObject();
+        row.addProperty("index", Integer.parseInt(e.getKey()));
+        row.addProperty("value", e.getValue().getAsInt());
+        arr.add(row);
+      }
+    }
+    return arr;
+  }
+
+  private static void observeMachineResources(
+      net.minecraft.world.inventory.AbstractContainerMenu menu,
+      net.minecraft.core.BlockPos sourcePos,
+      JsonObject out) {
+    JsonArray fluids = new JsonArray();
+    JsonObject energy = null;
+    try {
+      var level = mc().level;
+      net.minecraft.world.level.block.entity.BlockEntity be =
+          (level != null && sourcePos != null && level.hasChunkAt(sourcePos))
+              ? level.getBlockEntity(sourcePos)
+              : null;
+      if (be == null) {
+        Object probed = probeBlockEntityOnMenu(menu);
+        if (probed instanceof net.minecraft.world.level.block.entity.BlockEntity found) be = found;
+      }
+      if (level != null && sourcePos != null && level.hasChunkAt(sourcePos)) {
+        var fh =
+            level.getCapability(
+                net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                sourcePos,
+                null);
+        if (fh != null) appendFluidHandler(fh, fluids);
+        var es =
+            level.getCapability(
+                net.neoforged.neoforge.capabilities.Capabilities.EnergyStorage.BLOCK,
+                sourcePos,
+                null);
+        if (es != null) energy = buildEnergyJson(es.getEnergyStored(), es.getMaxEnergyStored());
+      }
+      if (fluids.isEmpty()) probeReflectiveFluids(menu, fluids);
+      if (fluids.isEmpty() && be != null) probeReflectiveFluids(be, fluids);
+      if (energy == null) energy = probeReflectiveEnergy(menu);
+      if (energy == null && be != null) energy = probeReflectiveEnergy(be);
+      if (be != null && (fluids.isEmpty() || energy == null)) {
+        var tag = NeoItemCompat.blockEntityTag(be);
+        var nbtSummary = extractNbtFluidsAndEnergy(tag.toString());
+        if (fluids.isEmpty() && nbtSummary.has("fluids")) {
+          fluids = nbtSummary.getAsJsonArray("fluids");
+        }
+        if (energy == null && nbtSummary.has("energy")) {
+          energy = nbtSummary.getAsJsonObject("energy");
+        }
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+    }
+    if (!fluids.isEmpty()) out.add("fluids", fluids);
+    if (energy != null) out.add("energy", energy);
+  }
+
+  private static Object probeBlockEntityOnMenu(Object menu) {
+    if (menu == null) return null;
+    for (String mName : new String[] {"getBlockEntity", "getTileEntity", "getTile"}) {
+      try {
+        var m = menu.getClass().getMethod(mName);
+        Object val = m.invoke(menu);
+        if (val != null) return val;
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+      }
+    }
+    for (String fName : new String[] {"blockEntity", "tile", "be", "te"}) {
+      try {
+        var f = menu.getClass().getDeclaredField(fName);
+        f.setAccessible(true);
+        Object val = f.get(menu);
+        if (val != null) return val;
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+      }
+    }
+    return null;
+  }
+
+  private static void appendFluidHandler(
+      net.neoforged.neoforge.fluids.capability.IFluidHandler fh, JsonArray fluids) {
+    int tanks = Math.min(16, fh.getTanks());
+    for (int i = 0; i < tanks && fluids.size() < 16; i++) {
+      var fs = fh.getFluidInTank(i);
+      if (fs == null || fs.isEmpty()) continue;
+      JsonObject row = new JsonObject();
+      row.addProperty("tank", i);
+      row.addProperty(
+          "fluid",
+          net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fs.getFluid()).toString());
+      row.addProperty("amount_mb", fs.getAmount());
+      int cap = fh.getTankCapacity(i);
+      if (cap > 0) row.addProperty("capacity_mb", cap);
+      fluids.add(row);
+    }
+  }
+
+  private static void probeReflectiveFluids(Object target, JsonArray fluids) {
+    if (target == null) return;
+    for (String name :
+        new String[] {
+          "getFluidTank", "getTank", "getFluid", "getFluidHandler", "getSmelteryTank", "getInputTank", "getOutputTank"
+        }) {
+      if (fluids.size() >= 16) return;
+      try {
+        var m = target.getClass().getMethod(name);
+        Object val = m.invoke(target);
+        if (val instanceof net.neoforged.neoforge.fluids.capability.IFluidHandler fh) {
+          appendFluidHandler(fh, fluids);
+        } else if (val instanceof net.neoforged.neoforge.fluids.FluidStack fs && !fs.isEmpty()) {
+          JsonObject row = new JsonObject();
+          row.addProperty("tank", fluids.size());
+          row.addProperty(
+              "fluid",
+              net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fs.getFluid()).toString());
+          row.addProperty("amount_mb", fs.getAmount());
+          fluids.add(row);
+        }
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+      }
+    }
+  }
+
+  private static JsonObject buildEnergyJson(long stored, long max) {
+    JsonObject o = new JsonObject();
+    o.addProperty("stored_fe", Math.max(0L, stored));
+    if (max > 0L) o.addProperty("max_fe", max);
+    return o;
+  }
+
+  private static JsonObject probeReflectiveEnergy(Object target) {
+    if (target == null) return null;
+    for (String name : new String[] {"getEnergyStorage", "getEnergyContainer"}) {
+      try {
+        var m = target.getClass().getMethod(name);
+        Object val = m.invoke(target);
+        if (val instanceof net.neoforged.neoforge.energy.IEnergyStorage es) {
+          return buildEnergyJson(es.getEnergyStored(), es.getMaxEnergyStored());
+        }
+        if (val != null) {
+          Object eVal = val.getClass().getMethod("getEnergy").invoke(val);
+          if (eVal instanceof Number n) {
+            long max = 0L;
+            try {
+              Object mVal = val.getClass().getMethod("getMaxEnergy").invoke(val);
+              if (mVal instanceof Number mn) max = mn.longValue();
+            } catch (ReflectiveOperationException ignored) {
+            }
+            return buildEnergyJson(n.longValue(), max);
+          }
+        }
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+      }
+    }
+    try {
+      Object stored = target.getClass().getMethod("getEnergyStored").invoke(target);
+      if (stored instanceof Number n) {
+        long max = 0L;
+        for (String maxName : new String[] {"getMaxEnergyStored", "getMaxEnergy"}) {
+          try {
+            Object mv = target.getClass().getMethod(maxName).invoke(target);
+            if (mv instanceof Number mn) {
+              max = mn.longValue();
+              break;
+            }
+          } catch (ReflectiveOperationException ignored) {
+          }
+        }
+        return buildEnergyJson(n.longValue(), max);
+      }
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+    }
+    return null;
+  }
+
+  /**
+   * Pure SNBT summary parser extracting fluid amounts (mB) and energy values (FE) from a client
+   * block-entity tag string without touching server capabilities or external mod classes.
+   */
+  static JsonObject extractNbtFluidsAndEnergy(String snbt) {
+    JsonObject summary = new JsonObject();
+    if (snbt == null || snbt.isBlank()) return summary;
+    JsonArray fluids = new JsonArray();
+    var fluidMatcher =
+        java.util.regex.Pattern.compile(
+                "(?i)(?:id|FluidName)\"?\\s*:\\s*\"([a-z0-9_.-]+:[a-z0-9_./-]+)\"[^{}]{0,120}?(?:amount|Amount)\"?\\s*:\\s*(\\d+)")
+            .matcher(snbt);
+    while (fluidMatcher.find() && fluids.size() < 16) {
+      String fid = fluidMatcher.group(1);
+      long amt = Long.parseLong(fluidMatcher.group(2));
+      if (amt <= 0 || fid.equals("minecraft:empty")) continue;
+      JsonObject row = new JsonObject();
+      row.addProperty("tank", fluids.size());
+      row.addProperty("fluid", fid);
+      row.addProperty("amount_mb", amt);
+      fluids.add(row);
+    }
+    if (!fluids.isEmpty()) summary.add("fluids", fluids);
+
+    var energyMatcher =
+        java.util.regex.Pattern.compile(
+                "(?i)\\b(?:EnergyStored|ForgeEnergy|energy_stored|energy|FE)\"?\\s*:\\s*(\\d+)[LlsSbB]?")
+            .matcher(snbt);
+    if (energyMatcher.find()) {
+      long stored = Long.parseLong(energyMatcher.group(1));
+      long max = 0L;
+      var maxMatcher =
+          java.util.regex.Pattern.compile(
+                  "(?i)\\b(?:MaxEnergy|EnergyCapacity|max_energy|capacity)\"?\\s*:\\s*(\\d+)[LlsSbB]?")
+              .matcher(snbt);
+      if (maxMatcher.find()) max = Long.parseLong(maxMatcher.group(1));
+      summary.add("energy", buildEnergyJson(stored, max));
+    }
+    return summary;
   }
 
   public static void validate(long expected) {

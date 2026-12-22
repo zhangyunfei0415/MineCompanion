@@ -253,7 +253,8 @@ public final class MiningJob extends Actions.Job {
         targetedAuth,
         confirm,
         emptyStorage,
-        emptyStorage && isObservedGenericStorage(pos));
+        emptyStorage && isObservedGenericStorage(pos),
+        state.is(net.minecraft.tags.BlockTags.LEAVES));
   }
 
   private static boolean isObservedGenericStorage(BlockPos pos) {

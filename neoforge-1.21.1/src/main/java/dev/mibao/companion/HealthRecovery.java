@@ -90,10 +90,7 @@ public final class HealthRecovery {
       var s = p.getInventory().getItem(i);
       if (!s.isEmpty()
           && !NeoItemCompat.hasTag(s)
-          && ControlPolicy.FOOD.contains(
-              net.minecraft.core.registries.BuiltInRegistries.ITEM
-                  .getKey(s.getItem())
-                  .toString())) {
+          && EatJob.isSafeAutoFood(s, p)) {
         ordinary = true;
         break;
       }

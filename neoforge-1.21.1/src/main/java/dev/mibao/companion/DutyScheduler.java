@@ -422,9 +422,7 @@ public final class DutyScheduler {
     var mc = mc();
     for (int i = 0; i < 36; i++) {
       var s = mc.player.getInventory().getItem(i);
-      if (s.isEmpty() || s.getFoodProperties(mc.player) == null) continue;
-      String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
-      if (!ControlPolicy.FOOD.contains(id)) continue;
+      if (!EatJob.isSafeAutoFood(s, mc.player)) continue;
       autoEatRefilling = true;
       nextEatAt = now + 1_500L;
       idleNav.stop();

@@ -18,6 +18,26 @@ public final class EatJob extends Actions.Job {
     return Minecraft.getInstance();
   }
 
+  public static boolean isSafeAutoFood(
+      net.minecraft.world.item.ItemStack stack, net.minecraft.world.entity.player.Player player) {
+    if (stack == null || stack.isEmpty() || player == null) return false;
+    var properties = stack.getFoodProperties(player);
+    if (properties == null || properties.nutrition() <= 0) return false;
+    boolean harmful = false;
+    for (var possible : properties.effects()) {
+      var inst = possible == null ? null : possible.effect();
+      if (inst != null
+          && inst.getEffect().value().getCategory()
+              == net.minecraft.world.effect.MobEffectCategory.HARMFUL) {
+        harmful = true;
+        break;
+      }
+    }
+    String id =
+        net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+    return ControlPolicy.isSafeFood(id, true, properties.nutrition(), harmful);
+  }
+
   public EatJob(String filter, Consumer<String> done) {
     super(done);
     oldSlot = mc().player.getInventory().selected;
@@ -26,8 +46,7 @@ public final class EatJob extends Actions.Job {
             s ->
                 !s.isEmpty()
                     && s.getFoodProperties(mc().player) != null
-                    && (!filter.equals("*") || ControlPolicy.FOOD.contains(
-                        net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))
+                    && (!filter.equals("*") || isSafeAutoFood(s, mc().player))
                     && (!NeoItemCompat.hasTag(s) || filter.contains("#"))
                     && Actions.match(s, filter));
   }

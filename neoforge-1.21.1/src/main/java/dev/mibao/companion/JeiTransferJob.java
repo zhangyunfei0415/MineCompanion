@@ -143,6 +143,8 @@ final class JeiTransferJob extends Actions.Job {
     boolean matches = filled > 0 && expectedRecipe != null && expectedRecipe.matches(input, mc.level)
         && ItemStack.matches(expectedRecipe.assemble(input, mc.level.registryAccess()), output);
     result.addProperty("verification", matches ? "craft_output_ready" : "craft_output_unverified");
+    result.addProperty("business_success", matches);
+    if (matches) result.addProperty("status", "verified");
     result.addProperty("next", matches
         ? "服务器已同步合成输出，产物仍在输出槽；用当前视图决定是否取出"
         : "网格或输出未与目标配方吻合，保留现场");

@@ -20,6 +20,9 @@ public final class PlatformJob extends Actions.Job {
   private final PlatformPlan.Area area;
   private final String item;
   private final Block block;
+  private final boolean isSlab;
+  private final net.minecraft.world.level.block.state.properties.SlabType targetSlabType;
+  private final double targetSurfaceY;
   private final List<PlatformPlan.Cell> cells;
   private final PlatformPlan.Layout layout;
   private final Set<PlatformPlan.Cell> completed = new HashSet<>();
@@ -46,6 +49,11 @@ public final class PlatformJob extends Actions.Job {
   }
 
   public PlatformJob(PlatformPlan.Area area, String item, int delay, Consumer<String> done) {
+    this(area, item, delay, "", done);
+  }
+
+  public PlatformJob(
+      PlatformPlan.Area area, String item, int delay, String halfArg, Consumer<String> done) {
     super(done);
     this.area = area;
     this.delay = delay;
@@ -55,31 +63,63 @@ public final class PlatformJob extends Actions.Job {
     if (resource == null
         || !BuiltInRegistries.ITEM.containsKey(resource)
         || !(BuiltInRegistries.ITEM.get(resource) instanceof BlockItem bi))
-      throw new IllegalArgumentException("[BUILD_MATERIAL] 指定普通完整方块注册ID");
+      throw new IllegalArgumentException("[BUILD_MATERIAL] 指定普通完整方块或半砖注册ID");
     this.item = resource.toString();
-    block = ((BlockItem) BuiltInRegistries.ITEM.get(resource)).getBlock();
+    block = bi.getBlock();
+    boolean slabBlock = block instanceof SlabBlock;
+    String normHalf =
+        halfArg == null ? "" : halfArg.strip().toLowerCase(Locale.ROOT);
+    if (slabBlock) {
+      this.isSlab = true;
+      if (normHalf.isEmpty() || normHalf.equals("bottom")) {
+        this.targetSlabType = net.minecraft.world.level.block.state.properties.SlabType.BOTTOM;
+      } else if (normHalf.equals("top")) {
+        this.targetSlabType = net.minecraft.world.level.block.state.properties.SlabType.TOP;
+      } else {
+        throw new IllegalArgumentException("[INVALID_ARGUMENT] half须为 bottom 或 top");
+      }
+      this.targetSurfaceY =
+          area.y()
+              + (this.targetSlabType
+                      == net.minecraft.world.level.block.state.properties.SlabType.BOTTOM
+                  ? 0.5
+                  : 1.0);
+    } else {
+      this.isSlab = false;
+      this.targetSlabType = null;
+      this.targetSurfaceY = area.y() + 1.0;
+    }
     if (block instanceof FallingBlock
         || block instanceof LeavesBlock
         || block instanceof EntityBlock
         || block instanceof TntBlock
         || block == Blocks.MAGMA_BLOCK
-        || !Block.isShapeFullBlock(
-            block.defaultBlockState().getCollisionShape(mc().level, mc().player.blockPosition())))
-      throw new IllegalArgumentException("[BUILD_MATERIAL] 首版仅支持非掉落/非机器的完整实体方块，暂不铺半砖");
+        || (!slabBlock
+            && !Block.isShapeFullBlock(
+                block.defaultBlockState().getCollisionShape(mc().level, mc().player.blockPosition()))))
+      throw new IllegalArgumentException("[BUILD_MATERIAL] 仅支持非掉落/非机器的完整实体方块或半砖");
     creative = mc().gameMode.getPlayerMode() == GameType.CREATIVE;
     if (!creative && mc().gameMode.getPlayerMode() != GameType.SURVIVAL)
       throw new IllegalArgumentException("[MODE_REQUIRED] 需要生存或创造模式");
     oldSlot = mc().player.getInventory().selected;
-    validateArea(area);
+    validateArea(area, isSlab, targetSurfaceY);
   }
 
   public static void validateArea(PlatformPlan.Area a) {
+    validateArea(a, false, a.y() + 1.0);
+  }
+
+  public static void validateArea(PlatformPlan.Area a, boolean allowSlab, double targetSurfaceY) {
     var p = mc().player;
     if (a.y() < mc().level.getMinBuildHeight() || a.y() >= mc().level.getMaxBuildHeight() - 2)
       throw new IllegalArgumentException("[BUILD_BOUNDS] 地板高度超出建筑范围");
     double dx = Math.max(Math.max(a.x() - p.getX(), 0), p.getX() - (a.x() + a.width()));
     double dz = Math.max(Math.max(a.z() - p.getZ(), 0), p.getZ() - (a.z() + a.depth()));
-    if (dx * dx + dz * dz > 36 || Math.abs(p.getY() - (a.y() + 1)) > .2)
+    boolean yOk =
+        allowSlab
+            ? (p.getY() >= a.y() + 0.35 && p.getY() <= a.y() + 1.20)
+            : Math.abs(p.getY() - targetSurfaceY) <= .2;
+    if (dx * dx + dz * dz > 36 || !yOk)
       throw new IllegalArgumentException("[BUILD_START] 请站在同高度、距离施工范围6格内的实体平台上");
   }
 
@@ -94,7 +134,49 @@ public final class PlatformJob extends Actions.Job {
         && !name.contains("cactus")
         && !(state.getBlock() instanceof FallingBlock)
         && !(state.getBlock() instanceof LeavesBlock)
-        && Block.isShapeFullBlock(state.getCollisionShape(mc().level, b));
+        && (state.getBlock() instanceof SlabBlock
+            || Block.isShapeFullBlock(state.getCollisionShape(mc().level, b)));
+  }
+
+  private double cellSurfaceY(PlatformPlan.Cell c) {
+    var b = pos(c);
+    if (!mc().level.hasChunkAt(b)) return targetSurfaceY;
+    var state = mc().level.getBlockState(b);
+    if (state.getBlock() instanceof SlabBlock
+        && state.getValue(SlabBlock.TYPE)
+            == net.minecraft.world.level.block.state.properties.SlabType.BOTTOM) {
+      return area.y() + 0.5;
+    }
+    return area.y() + 1.0;
+  }
+
+  private double surfaceYAt(double x, double z) {
+    double half = mc().player.getBbWidth() / 2;
+    double top = -1;
+    for (int bx = (int) Math.floor(x - half); bx <= (int) Math.floor(x + half); bx++)
+      for (int bz = (int) Math.floor(z - half); bz <= (int) Math.floor(z + half); bz++) {
+        var c = new PlatformPlan.Cell(bx, bz);
+        if (full(c) && (pending == null || !c.equals(pending) || completed.contains(c))) {
+          top = Math.max(top, cellSurfaceY(c));
+        }
+      }
+    return top < 0 ? targetSurfaceY : top;
+  }
+
+  private BlockHitResult placementHitFor(
+      PlatformPlan.Cell targetCell, PlatformPlan.Cell anchorCell, Vec3 eyePos) {
+    if (!isSlab) return Reach.placementFrom(pos(targetCell), eyePos);
+    int dx = targetCell.x() - anchorCell.x();
+    int dz = targetCell.z() - anchorCell.z();
+    Direction side =
+        dx == 1 ? Direction.EAST : dx == -1 ? Direction.WEST : dz == 1 ? Direction.SOUTH : Direction.NORTH;
+    double v =
+        targetSlabType == net.minecraft.world.level.block.state.properties.SlabType.BOTTOM
+            ? 0.25
+            : 0.75;
+    BlockHitResult sideHit = Reach.faceAt(pos(anchorCell), eyePos, side, 0.5, v);
+    if (sideHit != null) return sideHit;
+    return Reach.placementFrom(pos(targetCell), eyePos);
   }
 
   private boolean walkable(PlatformPlan.Cell c) {
@@ -109,15 +191,16 @@ public final class PlatformJob extends Actions.Job {
 
   private boolean clear(double x, double z) {
     double half = mc().player.getBbWidth() / 2;
+    double surfY = surfaceYAt(x, z);
     return mc().level
         .noCollision(
             mc().player,
             new AABB(
                 x - half,
-                area.y() + 1.01,
+                surfY + 0.01,
                 z - half,
                 x + half,
-                area.y() + 1 + mc().player.getBbHeight(),
+                surfY + mc().player.getBbHeight(),
                 z + half));
   }
 
@@ -306,13 +389,13 @@ public final class PlatformJob extends Actions.Job {
               double sx = neighbor.x() + .5 + (c.x() - neighbor.x()) * .60;
               double sz = neighbor.z() + .5 + (c.z() - neighbor.z()) * .60;
               if (!supported(sx, sz)) return false;
-              var point = new Vec3(sx, area.y() + 1, sz);
-              return Reach.placementFrom(pos(c), point.add(0, eyeH, 0)) != null;
+              var point = new Vec3(sx, cellSurfaceY(neighbor), sz);
+              return placementHitFor(c, neighbor, point.add(0, eyeH, 0)) != null;
             },
             (c, neighbor) -> {
               double sx = neighbor.x() + .5 + (c.x() - neighbor.x()) * .60;
               double sz = neighbor.z() + .5 + (c.z() - neighbor.z()) * .60;
-              double dx = sx - px, dy = (area.y() + 1) - py, dz = sz - pz;
+              double dx = sx - px, dy = cellSurfaceY(neighbor) - py, dz = sz - pz;
               return (dx * dx + dy * dy + dz * dz) * .1;
             });
     if (placement.isEmpty()) {
@@ -332,7 +415,7 @@ public final class PlatformJob extends Actions.Job {
     stance =
         new Vec3(
             anchor.x() + .5 + (pending.x() - anchor.x()) * .60,
-            area.y() + 1,
+            cellSurfaceY(anchor),
             anchor.z() + .5 + (pending.z() - anchor.z()) * .60);
     route = new ArrayDeque<>(tree.path(anchor));
     phase = 1;
@@ -374,7 +457,11 @@ public final class PlatformJob extends Actions.Job {
       halt("SCREEN_BLOCKING", "施工时界面发生变化");
       return;
     }
-    if (phase < 3 && (Math.abs(p.getY() - (area.y() + 1)) > .18
+    boolean yStable =
+        isSlab
+            ? (p.getY() >= area.y() + 0.35 && p.getY() <= area.y() + 1.20)
+            : Math.abs(p.getY() - targetSurfaceY) <= .18;
+    if (phase < 3 && (!yStable
         || !p.onGround()
         || p.isInWater()
         || p.isInLava())) {
@@ -437,7 +524,7 @@ public final class PlatformJob extends Actions.Job {
         halt("BUILD_PATH_CHANGED", "原先已确认的落脚方块或头部空间变化");
         return;
       }
-      if (move(new Vec3(next.x() + .5, area.y() + 1, next.z() + .5))) route.removeFirst();
+      if (move(new Vec3(next.x() + .5, cellSurfaceY(next), next.z() + .5))) route.removeFirst();
       return;
     }
     if (phase == 2) {
@@ -451,7 +538,7 @@ public final class PlatformJob extends Actions.Job {
         halt("BUILD_TARGET_CHANGED", "目标已被其他操作占用");
         return;
       }
-      var hit = Reach.placementFrom(target, p.getEyePosition());
+      var hit = placementHitFor(pending, anchor, p.getEyePosition());
       var stack = p.getMainHandItem();
       if (hit == null || !material(stack)) {
         halt("BUILD_REACH", "支撑面不可见或手中材料变化");
@@ -461,6 +548,15 @@ public final class PlatformJob extends Actions.Job {
       if (!context.canPlace() || !context.getClickedPos().equals(target)) {
         halt("BUILD_PLACE_CONDITION", "不能正常放入目标格");
         return;
+      }
+      if (isSlab) {
+        var planned = block.getStateForPlacement(context);
+        if (planned == null
+            || !(planned.getBlock() instanceof SlabBlock)
+            || planned.getValue(SlabBlock.TYPE) != targetSlabType) {
+          halt("BUILD_SLAB_HALF", "预计放置半砖朝向与要求(" + targetSlabType + ")不符，请调整站位或半砖面");
+          return;
+        }
       }
       if (!aim.ready(hit.getLocation())) return;
       before = PlayerEvidence.total(PlayerEvidence.actual(fingerprint));
@@ -476,7 +572,10 @@ public final class PlatformJob extends Actions.Job {
       var target = pos(pending);
       var server = PlayerEvidence.block(target);
       boolean match =
-          server != null && server.is(block) && server.equals(mc().level.getBlockState(target));
+          server != null
+              && server.is(block)
+              && server.equals(mc().level.getBlockState(target))
+              && (!isSlab || server.getValue(SlabBlock.TYPE) == targetSlabType);
       boolean counts =
           creative
               || PlacementProof.accepted(

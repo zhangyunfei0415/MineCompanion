@@ -209,18 +209,18 @@ public final class ToolSchemas {
     schema(
         out,
         "build_platform",
-        "本地连续铺水平矩形或补洞；y为地板高度，width/depth1..32，默认9x9。仅普通完整方块，潜行、防边缘推进；每块等待服务器与材料核验后才踩上；不拆原物。缺料/危险/拒绝停止",
-        "item:s!,x:i,y:i,z:i,width:i,depth:i,delay_ticks:i");
+        "本地铺水平矩形或补洞；y为地板高度，width/depth1..32。支持完整方块或半砖(half=bottom/top)，潜行防跌落；核验后踩上",
+        "item:s!,x:i,y:i,z:i,width:i,depth:i,delay_ticks:i,half:s");
     schema(
         out,
         "build_bridge",
-        "本地连续搭水平桥，direction水平四方向、length1..64,width1..5；未给起点时从玩家前方一格开始。潜行靠近真实支撑面正常放置，不空中放置/不修改速度",
-        "item:s!,x:i,y:i,z:i,direction:s,length:i,width:i,delay_ticks:i");
+        "本地搭水平桥，direction四方向、length1..64,width1..5。支持完整方块或半砖(half=bottom/top)，潜行贴支撑面放置",
+        "item:s!,x:i,y:i,z:i,direction:s,length:i,width:i,delay_ticks:i,half:s");
     schema(out, "build_status", "最近平台施工核实进度/停止原因，只读；历史库存/世界上下文不能当本次施工完成证据", "");
     schema(
         out,
         "quest_book_open",
-        "打开FTB任务详情：quest_view+widget沿用最新quest_book_state的已观察控件；只给query时一步式（内部读取当前任务书并按唯一标题/唯一包含匹配打开，多匹配返回[QUEST_AMBIGUOUS]并列出候选widget）。客户端原有解锁条件仍有效，不代替勾选/领奖",
+        "打开FTB任务或详情：未开书时可自动打开任务书；传query一步定位，或quest_view+widget",
         "query:s,quest_view:i,widget:i");
     schema(
         out,
@@ -300,13 +300,13 @@ public final class ToolSchemas {
     schema(
         out,
         "break_block",
-        "24格内定点正常玩家挖除；自动精确站位到支撑面并回执落点偏差与候选诊断；告示牌等装饰可拆，容器需confirm=true且30秒内真实打开核实为空，未知机器禁止。刷石机/刷玄武岩机在安全干地时自动放行水平流体邻格，亦可传allow_fluid_neighbor=true",
-        "object:s,place:s,x:i,y:i,z:i,confirm:b,max_radius:i,drop_policy:s,allow_fluid_neighbor:b");
+        "24格内定点挖除；支持confirm拆空容器及hold_key(如key.ftbultimine)",
+        "object:s,place:s,x:i,y:i,z:i,confirm:b,max_radius:i,drop_policy:s,allow_fluid_neighbor:b,hold_key:s");
     schema(
         out,
         "attack_block",
-        "break_block的同义入口，仍按拆除策略和权限核验；drop_policy=allow_ground默认允许满包拆除后留地，require_capacity要求容量；未知掉落不猜数量",
-        "object:s,place:s,x:i,y:i,z:i,confirm:b,max_radius:i,drop_policy:s,allow_fluid_neighbor:b");
+        "break_block同义入口；支持drop_policy与hold_key",
+        "object:s,place:s,x:i,y:i,z:i,confirm:b,max_radius:i,drop_policy:s,allow_fluid_neighbor:b,hold_key:s");
     schema(
         out,
         "task_timeline",
@@ -378,7 +378,7 @@ public final class ToolSchemas {
     schema(
         out,
         "interact_block",
-        "定向正常交互：face=up/down/north/south/east/west，hand=main/off，item省略为空手，sneak可组合；可用 hit_u/hit_v(0..1) 或 sub_slot(center/top/bottom/left/right/top_left/top_right/bottom_left/bottom_right) 精确命中面内子区域（如压缩抽屉上格/下格）；button=left仅支持生存空主手抽屉（FunctionalStorage/StorageDrawers/自定义左键白名单）不持续挖掘；max_radius=1..5",
+        "定向交互：face六向，sub_slot含center/top/bottom/left/right/四角/edge_north..down；left支持生存空主手抽屉(可配sneak)",
         "item:s,face:s!,hand:s,button:s,sneak:b,object:s,place:s,x:i,y:i,z:i,max_radius:i,hit_u:n,hit_v:n,sub_slot:s");
     schema(
         out,
@@ -529,7 +529,7 @@ public final class ToolSchemas {
     schema(
         out,
         "use_item_on_block",
-        "使用指定主手物品或空手作用于已加载目标：种子/骨粉/锄/桶/方块/空手右键均可。face支持any/top或up/down/north/south/east/west六向，可配 hit_u/hit_v(0..1) 或 sub_slot 精确命中面内子槽；item省略或empty_hand=空手；sneak=true先潜行再放开；max_radius=1..5",
+        "对目标使用物品或空手；face六向/any/top，sub_slot含edge_north..down",
         "item:s,object:s,place:s,x:i,y:i,z:i,face:s,sneak:b,max_radius:i,hit_u:n,hit_v:n,sub_slot:s,cauldron_only:b");
     schema(out, "plant_crops", "分帧寻找空耕地，准备对应种子并逐格播种；缺料等30秒；核对幼苗与消耗", "crop:s!,count:i,radius:i");
     schema(
@@ -742,8 +742,8 @@ public final class ToolSchemas {
     schema(
         out,
         "go_to",
-        "前往地点/object或坐标，Baritone可用时支持长途；省略y时解析附近已加载支撑面，column_probe可查高度；exact=true精确落点",
-        "place:s,object:s,x:i,y:i,z:i,exact:b");
+        "前往地点/object或坐标(浮点自动取整)；omit y解析支撑面；exact=true精确落点",
+        "place:s,object:s,x:n,y:n,z:n,exact:b");
     schema(
         out,
         "column_probe",
@@ -1017,8 +1017,8 @@ public final class ToolSchemas {
         schema(
             out,
             "auto_action",
-            "内置后台智能连点与长按挂机：MINE_HOLD=刷石机定点连挖（自动静候刷出绝不挖穿后墙、爆镐自动换下把镐，支持ticks=1..200短时持续连挖或until_tools_spent=true直到耗尽镐）；ATTACK_CLICK=刷怪塔满蓄力自动连点；USE_HOLD=机械动力手摇曲柄持续右键（低饱食自动进食）；USE_CLICK=筛网/骨粉定时连点右键（自动主背包补料）",
-            "mode:s!,x:i,y:i,z:i,count:i,interval_ticks:i,max_seconds:i,ticks:i,until_tools_spent:b,min_durability:i,item:s");
+            "后台连点挂机：MINE_HOLD连挖(支持tool锁/hold_key)、ATTACK_CLICK连打、USE_HOLD长按、USE_CLICK连点(自动进食/清空筛底/sweep_drops)、SNEAK_PULSE蹲起催熟(stop_on_change)",
+            "mode:s!,x:i,y:i,z:i,count:i,interval_ticks:i,max_seconds:i,ticks:i,until_tools_spent:b,min_durability:i,item:s,tool:s,hold_key:s,stop_on_change:b,sweep_drops:b,eat_threshold:i");
     autoAction
         .getAsJsonObject("properties")
         .getAsJsonObject("mode")
@@ -1026,12 +1026,13 @@ public final class ToolSchemas {
             "enum",
             new Gson()
                 .toJsonTree(
-                    java.util.List.of("MINE_HOLD", "ATTACK_CLICK", "USE_HOLD", "USE_CLICK")));
+                    java.util.List.of(
+                        "MINE_HOLD", "ATTACK_CLICK", "USE_HOLD", "USE_CLICK", "SNEAK_PULSE")));
     var wlSchema =
         schema(
             out,
             "policy_whitelist",
-            "底层兼容性白名单自配置工具（持久化至 settings.json）：action=list/add/remove/reset，category=left_tap/generator_blocks/sound_warn/sound_info/sound_ignore，entry 为精确ID或 namespace: 前缀；禁止通配符 * 与危险方块/爆炸声忽略",
+            "兼容白名单：list/add/remove/reset，category=left_tap/generator_blocks/sound_warn/sound_info/sound_ignore/ignore_key_conflict",
             "action:s,category:s,entry:s");
     wlSchema
         .getAsJsonObject("properties")
@@ -1041,7 +1042,12 @@ public final class ToolSchemas {
             new Gson()
                 .toJsonTree(
                     java.util.List.of(
-                        "left_tap", "generator_blocks", "sound_warn", "sound_info", "sound_ignore")));
+                        "left_tap",
+                        "generator_blocks",
+                        "sound_warn",
+                        "sound_info",
+                        "sound_ignore",
+                        "ignore_key_conflict")));
     var rbSchema =
         schema(
             out,

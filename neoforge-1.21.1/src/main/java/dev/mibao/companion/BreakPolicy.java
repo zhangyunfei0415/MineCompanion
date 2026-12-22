@@ -53,11 +53,24 @@ public final class BreakPolicy {
       boolean confirm,
       boolean freshEmpty,
       boolean verifiedGenericStorage) {
-    if (id.equals("minecraft:spawner")
-        || id.equals("minecraft:end_portal_frame")
-        || id.equals("minecraft:bedrock")) return "[BLOCK_PROTECTED] 该目标不可由通用拆除执行器处理";
+    return denial(id, blockEntity, targeted, confirm, freshEmpty, verifiedGenericStorage, false);
+  }
+
+  public static String denial(
+      String id,
+      boolean blockEntity,
+      boolean targeted,
+      boolean confirm,
+      boolean freshEmpty,
+      boolean verifiedGenericStorage,
+      boolean isLeavesBlock) {
+    if (DismantleCatalog.isHardRefused(id))
+      return "[BLOCK_PROTECTED] 该目标属永久保护方块，不可由通用拆除执行器处理";
     if (!blockEntity || simpleDecoration(id)) return "";
-    if (!targeted) return "[BLOCK_ENTITY_PROTECTED] 批量采集不拆存储/机器；使用定点break_block";
+    if (!targeted) {
+      if (isLeavesBlock && DismantleCatalog.allows(id)) return "";
+      return "[BLOCK_ENTITY_PROTECTED] 批量采集不拆存储/机器；使用定点break_block";
+    }
     if (isSelfRetainingPortableContainer(id)) {
       return confirm ? "" : "[CONFIRM_REQUIRED] 拆收便携背包/潜影盒需要confirm=true";
     }

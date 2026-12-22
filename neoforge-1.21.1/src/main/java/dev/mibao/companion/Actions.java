@@ -771,8 +771,8 @@ public final class Actions {
         && !args.has("place")) {
       BlockPos surface =
           ColumnProbe.nearest(
-              args.get("x").getAsInt(),
-              args.get("z").getAsInt(),
+              SkillCatalog.boundedFloor(args, "x", 0, -30_000_000, 30_000_000),
+              SkillCatalog.boundedFloor(args, "z", 0, -30_000_000, 30_000_000),
               mc().player.blockPosition().getY(),
               32);
       if (surface == null)
@@ -802,9 +802,9 @@ public final class Actions {
     if (!args.has("x") || !args.has("y") || !args.has("z"))
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 请指定 place、object 或完整 x/y/z");
     return new BlockPos(
-        SkillCatalog.bounded(args, "x", 0, -30_000_000, 30_000_000),
-        SkillCatalog.bounded(args, "y", 0, -30_000_000, 30_000_000),
-        SkillCatalog.bounded(args, "z", 0, -30_000_000, 30_000_000));
+        SkillCatalog.boundedFloor(args, "x", 0, -30_000_000, 30_000_000),
+        SkillCatalog.boundedFloor(args, "y", 0, -30_000_000, 30_000_000),
+        SkillCatalog.boundedFloor(args, "z", 0, -30_000_000, 30_000_000));
   }
 
   public static void transfer(

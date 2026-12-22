@@ -30,15 +30,19 @@ public final class RecipePlanner {
     SEARCH_LIMIT
   }
 
-  public record Limits(int maxStates, int maxBatches) {
+  public record Limits(int maxStates, int maxBatches, long maxMillis) {
     public Limits {
-      if (maxStates < 1 || maxBatches < 1) {
+      if (maxStates < 1 || maxBatches < 1 || maxMillis < 1L) {
         throw new IllegalArgumentException("Limits must be positive");
       }
     }
 
+    public Limits(int maxStates, int maxBatches) {
+      this(maxStates, maxBatches, 2_000L);
+    }
+
     public static Limits defaults() {
-      return new Limits(4096, 128);
+      return new Limits(4096, 128, 2_000L);
     }
   }
 
@@ -71,6 +75,7 @@ public final class RecipePlanner {
   public record PickResult(PickStatus status, List<String> picks, int statesExplored) {}
 
   private static final class IndexedRecipe {
+    final int index;
     final String id;
     final String output;
     final int amount;
@@ -78,7 +83,8 @@ public final class RecipePlanner {
     final List<Set<String>> ingredients;
     final List<List<String>> sortedSlots;
 
-    IndexedRecipe(Recipe r) {
+    IndexedRecipe(int index, Recipe r) {
+      this.index = index;
       this.id = r.id();
       this.output = r.output();
       this.amount = r.amount();
@@ -103,8 +109,8 @@ public final class RecipePlanner {
     var indexed = new ArrayList<IndexedRecipe>(sorted.size());
     var idMap = new HashMap<String, IndexedRecipe>();
     var outMap = new HashMap<String, List<IndexedRecipe>>();
-    for (var r : sorted) {
-      var ir = new IndexedRecipe(r);
+    for (int i = 0; i < sorted.size(); i++) {
+      var ir = new IndexedRecipe(i, sorted.get(i));
       indexed.add(ir);
       idMap.putIfAbsent(ir.id, ir);
       outMap.computeIfAbsent(ir.output, k -> new ArrayList<>()).add(ir);
@@ -145,7 +151,19 @@ public final class RecipePlanner {
       throw new IllegalArgumentException("制作数量须为1..64");
     }
 
-    Closure closure = buildClosure(target, stock, initialTable);
+    long deadlineNanos =
+        System.nanoTime() + Math.max(50L, limits.maxMillis()) * 1_000_000L;
+
+    // Fast path: prefer direct vanilla / single-recipe plans satisfiable from current stock.
+    Optional<DetailedPlan> direct = tryDirectSingleRecipe(target, additional, stock, initialTable, limits);
+    if (direct.isPresent()) {
+      return new SearchResult(Status.OPTIMAL, direct, 1);
+    }
+
+    Closure closure = buildClosure(target, stock, initialTable, deadlineNanos);
+    if (closure == null) {
+      return new SearchResult(Status.SEARCH_LIMIT, Optional.empty(), 0);
+    }
     if (closure.targetIndex < 0 || closure.candidateRecipes.isEmpty()) {
       return new SearchResult(Status.IMPOSSIBLE, Optional.empty(), 0);
     }
@@ -208,7 +226,9 @@ public final class RecipePlanner {
             Optional.of(replayPlan(cur, nodes, closure, stock)),
             expanded);
       }
-      if (expanded >= limits.maxStates() || workBudget[0] <= 0) {
+      if (expanded >= limits.maxStates()
+          || workBudget[0] <= 0
+          || ((expanded & 63) == 0 && System.nanoTime() >= deadlineNanos)) {
         if (incumbent != null) {
           return new SearchResult(
               Status.FEASIBLE_LIMIT,
@@ -574,7 +594,100 @@ public final class RecipePlanner {
     }
   }
 
-  private Closure buildClosure(String target, Map<String, Integer> stock, boolean initialTable) {
+  static boolean isCyclePrunedRecipe(
+      String recipeId, String target, List<List<String>> sortedSlots, Map<String, Integer> stock) {
+    if (recipeId == null || recipeId.isEmpty()) return false;
+    String lower = recipeId.toLowerCase(Locale.ROOT);
+    int colon = lower.indexOf(':');
+    String ns = colon >= 0 ? lower.substring(0, colon) : "";
+    boolean cyclicFamily =
+        (ns.equals("allthecompressed") && lower.contains("decompress"))
+            || ns.equals("compressium")
+            || ns.equals("compactblocks")
+            || (ns.equals("utilitarian")
+                && (lower.endsWith("_to_block") || lower.contains("uncompress")));
+    if (!cyclicFamily) return false;
+    if (target != null && !ns.isEmpty() && target.startsWith(ns + ":")) return false;
+    for (var opts : sortedSlots) {
+      for (String ing : opts) {
+        if (!ing.startsWith("minecraft:") && stock.getOrDefault(ing, 0) > 0) return false;
+      }
+    }
+    return true;
+  }
+
+  private Optional<DetailedPlan> tryDirectSingleRecipe(
+      String target,
+      int additional,
+      Map<String, Integer> stock,
+      boolean initialTable,
+      Limits limits) {
+    var list = byOutput.get(target);
+    if (list == null || list.isEmpty()) return Optional.empty();
+    var candidates = new ArrayList<>(list);
+    candidates.sort(
+        Comparator.comparingInt((IndexedRecipe r) -> r.id.startsWith("minecraft:") ? 0 : 1)
+            .thenComparingInt(r -> r.table ? 1 : 0)
+            .thenComparingInt(r -> r.sortedSlots.size())
+            .thenComparing(r -> r.id));
+    for (var r : candidates) {
+      if (r.amount < 1 || (r.table && !initialTable)) continue;
+      if (isCyclePrunedRecipe(r.id, target, r.sortedSlots, stock)) continue;
+      int batchesNeeded = (additional + r.amount - 1) / r.amount;
+      if (batchesNeeded < 1 || batchesNeeded > limits.maxBatches()) continue;
+      Map<String, Integer> avail = new HashMap<>(stock);
+      List<String> batchIds = new ArrayList<>(batchesNeeded);
+      List<Batch> steps = new ArrayList<>(batchesNeeded);
+      Map<String, Integer> consumed = new HashMap<>();
+      boolean ok = true;
+      for (int b = 0; b < batchesNeeded && ok; b++) {
+        List<String> picked = new ArrayList<>(r.sortedSlots.size());
+        for (var opts : r.sortedSlots) {
+          String chosen = null;
+          for (String ing : opts) {
+            if (avail.getOrDefault(ing, 0) > 0) {
+              chosen = ing;
+              break;
+            }
+          }
+          if (chosen == null) {
+            ok = false;
+            break;
+          }
+          avail.put(chosen, avail.get(chosen) - 1);
+          consumed.merge(chosen, 1, Integer::sum);
+          picked.add(chosen);
+        }
+        if (ok) {
+          batchIds.add(r.id);
+          steps.add(new Batch(r.id, List.copyOf(picked), r.table));
+        }
+      }
+      if (!ok) continue;
+      Map<String, Integer> rem = new LinkedHashMap<>();
+      for (var e : avail.entrySet()) if (e.getValue() > 0) rem.put(e.getKey(), e.getValue());
+      rem.merge(target, batchesNeeded * r.amount, Integer::sum);
+      Map<String, Use> uses = new LinkedHashMap<>();
+      int totalInit = 0;
+      for (var e : consumed.entrySet()) {
+        uses.put(e.getKey(), new Use(e.getKey(), e.getValue(), 0));
+        totalInit += e.getValue();
+      }
+      return Optional.of(
+          new DetailedPlan(
+              List.copyOf(batchIds),
+              List.copyOf(steps),
+              Collections.unmodifiableMap(rem),
+              r.table && !initialTable,
+              Collections.unmodifiableMap(consumed),
+              Collections.unmodifiableMap(uses),
+              totalInit));
+    }
+    return Optional.empty();
+  }
+
+  private Closure buildClosure(
+      String target, Map<String, Integer> stock, boolean initialTable, long deadlineNanos) {
     var visitedItems = new LinkedHashSet<String>();
     var relevantRecipes = new LinkedHashSet<Integer>();
     var queue = new ArrayDeque<String>();
@@ -582,13 +695,16 @@ public final class RecipePlanner {
     queue.add(target);
 
     boolean addedTable = false;
+    int ops = 0;
     while (!queue.isEmpty()) {
+      if ((++ops & 63) == 0 && System.nanoTime() >= deadlineNanos) return null;
       String out = queue.removeFirst();
       var list = byOutput.get(out);
       if (list == null) continue;
       for (var r : list) {
         if (r.amount < 1) continue;
-        relevantRecipes.add(recipes.indexOf(r));
+        if (isCyclePrunedRecipe(r.id, target, r.sortedSlots, stock)) continue;
+        relevantRecipes.add(r.index);
         if (r.table && !initialTable && !addedTable) {
           addedTable = true;
           if (visitedItems.add(TABLE_ITEM)) queue.add(TABLE_ITEM);
