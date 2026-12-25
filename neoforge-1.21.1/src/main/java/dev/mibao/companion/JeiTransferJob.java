@@ -61,7 +61,7 @@ final class JeiTransferJob extends Actions.Job {
           beforeContainerCount = new java.util.LinkedHashMap<>();
           for (int i = 0; i < menu.slots.size(); i++) {
             var sl = menu.getSlot(i);
-            if (sl.container != mc.player.getInventory() && !sl.getItem().isEmpty()) {
+            if (!PlayerSlots.isPlayer(sl, mc.player.getInventory()) && !sl.getItem().isEmpty()) {
               beforeContainerFp.put(i, WorldSense.fingerprint(sl.getItem()));
               beforeContainerCount.put(i, sl.getItem().getCount());
             }
@@ -162,7 +162,7 @@ final class JeiTransferJob extends Actions.Job {
     var slotChanges = new JsonArray();
     for (int i = 0; i < menu.slots.size(); i++) {
       var sl = menu.getSlot(i);
-      if (sl.container == mc.player.getInventory()) continue;
+      if (PlayerSlots.isPlayer(sl, mc.player.getInventory())) continue;
       String afterFp = sl.getItem().isEmpty() ? "" : WorldSense.fingerprint(sl.getItem());
       int afterCount = sl.getItem().getCount();
       String prevFp = beforeContainerFp.getOrDefault(i, "");

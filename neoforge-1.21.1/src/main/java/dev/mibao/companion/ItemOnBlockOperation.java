@@ -43,9 +43,68 @@ public final class ItemOnBlockOperation {
   private int bucketResultBefore;
   private boolean glassBottleUse;
   private boolean moddedFluidUse;
-  private String fluidSigBefore = "", mainHandItemIdBefore = "";
+  private boolean vanillaEmptyBucketOnBe;
+  private int waterBucketsBefore, lavaBucketsBefore;
+  private String fluidSigBefore = "", mainHandItemIdBefore = "", blockFluidBefore = "";
   boolean cauldronOnly;
   private int waterBottlesBefore;
+
+  static boolean verifyVanillaBucket(
+      boolean refill,
+      boolean cauldronChanged,
+      boolean worldFluidChanged,
+      boolean blockEntityFluidChanged,
+      boolean targetWasMatchingSource,
+      boolean bagVerified,
+      boolean hasExplicitDest) {
+    if (!bagVerified) return false;
+    if (hasExplicitDest) return worldFluidChanged;
+    return cauldronChanged
+        || worldFluidChanged
+        || blockEntityFluidChanged
+        || (refill && targetWasMatchingSource);
+  }
+
+  static boolean verifyModdedFluidUse(
+      boolean handChanged,
+      boolean worldBlockChanged,
+      boolean blockEntityFluidChanged,
+      boolean worldFluidChanged,
+      boolean targetWasSource) {
+    return handChanged
+        && (worldBlockChanged || blockEntityFluidChanged || worldFluidChanged || targetWasSource);
+  }
+
+  private String captureBlockFluidSignature(BlockPos pos) {
+    if (pos == null || mc().level == null || !mc().level.hasChunkAt(pos)) return "";
+    StringBuilder sb = new StringBuilder();
+    try {
+      var handler =
+          mc().level.getCapability(
+              net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK, pos, null);
+      if (handler != null) {
+        int tanks = Math.min(8, handler.getTanks());
+        for (int t = 0; t < tanks; t++) {
+          var fs = handler.getFluidInTank(t);
+          String fid =
+              fs.isEmpty()
+                  ? "empty"
+                  : net.minecraft.core.registries.BuiltInRegistries.FLUID
+                      .getKey(fs.getFluid())
+                      .toString();
+          sb.append(t).append('=').append(fid).append(':').append(fs.getAmount()).append(';');
+        }
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+    }
+    var be = mc().level.getBlockEntity(pos);
+    if (be != null) {
+      sb.append("|nbt=")
+          .append(
+              GuiContext.extractNbtFluidsAndEnergy(NeoItemCompat.blockEntityTag(be).toString()));
+    }
+    return sb.toString();
+  }
 
   private static boolean isEmptyBucket(ItemStack s) {
     if (s == null || s.isEmpty()) return false;
@@ -318,7 +377,7 @@ public final class ItemOnBlockOperation {
           return fail("[BOTTLE_RAY_MISMATCH] 装瓶射线未命中指定水源");
         hit = waterHit;
       }
-      if (vanillaBucket || (bucket && !targetState.hasBlockEntity())) {
+      if ((vanillaBucket || bucket) && !targetState.hasBlockEntity()) {
         var live = Reach.bucketRay(hit.getLocation(), isEmptyBucket(before));
         if (live == null || !live.getBlockPos().equals(target) || live.getDirection() != hit.getDirection())
           return fail("[BUCKET_RAY_MISMATCH] 原版桶视线未命中指定方块与面");
@@ -352,6 +411,11 @@ public final class ItemOnBlockOperation {
       } else if (before.is(Items.WATER_BUCKET) || before.is(Items.LAVA_BUCKET))
         bucketResult = Items.BUCKET;
       if (bucketResult != null) bucketResultBefore = itemCount(bucketResult);
+      blockFluidBefore = captureBlockFluidSignature(target);
+      vanillaEmptyBucketOnBe =
+          before.is(Items.BUCKET) && blockBefore.hasBlockEntity() && bucketResult == null;
+      waterBucketsBefore = vanillaEmptyBucketOnBe ? itemCount(Items.WATER_BUCKET) : 0;
+      lavaBucketsBefore = vanillaEmptyBucketOnBe ? itemCount(Items.LAVA_BUCKET) : 0;
       moddedFluidUse = moddedFluid;
       fluidSigBefore = moddedFluid ? fluidItemSignature(before) : "";
       mainHandItemIdBefore =
@@ -512,10 +576,15 @@ public final class ItemOnBlockOperation {
               + "；"
               + outcome.detail());
     }
+    boolean beFluidChanged =
+        !blockFluidBefore.equals(captureBlockFluidSignature(target))
+            || MachineObservation.changed(target, machineBefore, machineRevision);
     if (bucketResult != null) {
       boolean refill = before.is(Items.BUCKET);
-      var fluid = (refill ? bucketResult == Items.WATER_BUCKET : before.is(Items.WATER_BUCKET))
-          ? net.minecraft.tags.FluidTags.WATER : net.minecraft.tags.FluidTags.LAVA;
+      var fluid =
+          (refill ? bucketResult == Items.WATER_BUCKET : before.is(Items.WATER_BUCKET))
+              ? net.minecraft.tags.FluidTags.WATER
+              : net.minecraft.tags.FluidTags.LAVA;
       boolean cauldronVerified =
           expectedBucketDestination == null
               && (blockBefore.getBlock()
@@ -523,17 +592,55 @@ public final class ItemOnBlockOperation {
                   || mc().level.getBlockState(target).getBlock()
                       instanceof net.minecraft.world.level.block.AbstractCauldronBlock)
               && changed(target, blockBefore);
-      boolean worldVerified =
-          cauldronVerified
-              || bucketStateChanged(target, blockBefore, fluid, refill)
-              || (!refill && bucketStateChanged(placedPos, placedBefore, fluid, false));
-      if (expectedBucketDestination != null)
-        worldVerified = bucketStateChanged(expectedBucketDestination,
-            expectedBucketDestination.equals(target) ? blockBefore : placedBefore, fluid, false);
-      boolean bagVerified = mc().player.isCreative()
-          || (consumed == 1 && itemCount(bucketResult) == bucketResultBefore + 1);
-      if (worldVerified && bagVerified) return success("bucket_world_and_exchange_verified", consumed);
+      boolean worldFluidChanged =
+          expectedBucketDestination != null
+              ? bucketStateChanged(
+                  expectedBucketDestination,
+                  expectedBucketDestination.equals(target) ? blockBefore : placedBefore,
+                  fluid,
+                  false)
+              : (bucketStateChanged(target, blockBefore, fluid, refill)
+                  || (!refill && bucketStateChanged(placedPos, placedBefore, fluid, false)));
+      boolean targetWasMatchingSource =
+          refill
+              && blockBefore.getFluidState().is(fluid)
+              && blockBefore.getFluidState().isSource();
+      boolean bagVerified =
+          mc().player.isCreative()
+              || (consumed == 1 && itemCount(bucketResult) == bucketResultBefore + 1);
+      if (verifyVanillaBucket(
+          refill,
+          cauldronVerified,
+          worldFluidChanged,
+          beFluidChanged,
+          targetWasMatchingSource,
+          bagVerified,
+          expectedBucketDestination != null)) {
+        String proof =
+            expectedBucketDestination != null || worldFluidChanged || cauldronVerified
+                ? "bucket_world_and_exchange_verified"
+                : beFluidChanged
+                    ? "bucket_be_tank_verified"
+                    : "bucket_source_refill_verified";
+        return success(proof, consumed);
+      }
       return fail("[BUCKET_UNCONFIRMED] 未同时核实指定位置的流体变化和桶交换，先观察，不重放");
+    }
+    if (vanillaEmptyBucketOnBe) {
+      String idNow =
+          net.minecraft.core.registries.BuiltInRegistries.ITEM
+              .getKey(mc().player.getMainHandItem().getItem())
+              .toString();
+      boolean bagExchanged =
+          mc().player.isCreative()
+              || (consumed == 1
+                  && (itemCount(Items.WATER_BUCKET) == waterBucketsBefore + 1
+                      || itemCount(Items.LAVA_BUCKET) == lavaBucketsBefore + 1
+                      || !mainHandItemIdBefore.equals(idNow)));
+      if (bagExchanged && (beFluidChanged || hitTargetFinal)) {
+        return success("bucket_be_extract_verified", consumed);
+      }
+      return fail("[BUCKET_UNCONFIRMED] 未同时核实容器流体变化和空桶盛取，先观察，不重放");
     }
     if (moddedFluidUse) {
       var mainNow = mc().player.getMainHandItem();
@@ -545,15 +652,28 @@ public final class ItemOnBlockOperation {
           !fluidSigBefore.equals(fluidItemSignature(mainNow))
               || !mainHandItemIdBefore.equals(idNow)
               || consumed > 0;
-      boolean worldOrBeChanged = hitTargetFinal || adjFinal || changed(target, blockBefore);
-      boolean worldPickupVerified =
-          blockBefore.getFluidState().isSource()
-              && mc().level.getFluidState(target).isEmpty();
-      if (handChanged && (worldOrBeChanged || worldPickupVerified)) {
+      boolean worldBlockChanged = hitTargetFinal || adjFinal || changed(target, blockBefore);
+      boolean placedFluidChanged =
+          placedPos != null
+              && placedBefore != null
+              && mc().level.hasChunkAt(placedPos)
+              && !placedBefore.getFluidState().equals(mc().level.getFluidState(placedPos));
+      boolean targetFluidChanged =
+          !blockBefore.getFluidState().equals(mc().level.getFluidState(target));
+      boolean targetWasSource =
+          isEmptyBucket(before) && blockBefore.getFluidState().isSource();
+      if (verifyModdedFluidUse(
+          handChanged,
+          worldBlockChanged,
+          beFluidChanged,
+          placedFluidChanged || targetFluidChanged,
+          targetWasSource)) {
         return success(
-            worldPickupVerified
+            targetWasSource
                 ? "modded_bucket_world_pickup_verified"
-                : "modded_fluid_container_verified",
+                : beFluidChanged
+                    ? "modded_bucket_be_tank_verified"
+                    : "modded_fluid_container_verified",
             Math.max(consumed, 1));
       }
       return fail("[BUCKET_UNCONFIRMED] 未同时核实非原版流体容器变化与目标方块/流体变化，先观察，不重放");

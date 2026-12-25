@@ -278,6 +278,9 @@ public final class GuiGestureJob extends Actions.Job {
       snapshotPrevious(m);
       return;
     }
+    if (!MenuContext.synchronizedNow() && (ticks == 6 || ticks == 25 || ticks == 60)) {
+      MenuRefresh.request();
+    }
     if (++ticks > 120) {
       recordTelemetry();
       finish("部分完成：手势已发送但未取得服务器确认，不重放");

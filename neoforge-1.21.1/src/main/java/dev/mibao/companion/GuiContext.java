@@ -109,7 +109,7 @@ public final class GuiContext {
           .append(',')
           .append(slot.y)
           .append(':')
-          .append(slot.container == mc().player.getInventory());
+          .append(PlayerSlots.isPlayer(slot, mc().player.getInventory()));
     return s.toString();
   }
 
@@ -529,6 +529,16 @@ public final class GuiContext {
   public static void validateSlot(long expected, int slot) {
     require();
     MenuContext.validateStored(expected, slot);
+    validateSlotCommon(expected, slot);
+  }
+
+  public static void validateSlotNonSync(long expected, int slot) {
+    require();
+    MenuContext.validateStoredNonSync(expected, slot);
+    validateSlotCommon(expected, slot);
+  }
+
+  private static void validateSlotCommon(long expected, int slot) {
     validateWidgets(expected);
     var m = mc().player.containerMenu;
     if (slot < 0
@@ -659,7 +669,7 @@ public final class GuiContext {
       String fp = stack.isEmpty() ? "" : WorldSense.fingerprint(stack);
       out.add(
           new UiProfile.LiveSlot(
-              i, s.x, s.y, s.container == p.getInventory(), itemId, stack.getCount(), fp));
+              i, s.x, s.y, PlayerSlots.isPlayer(s, p.getInventory()), itemId, stack.getCount(), fp));
     }
     return List.copyOf(out);
   }

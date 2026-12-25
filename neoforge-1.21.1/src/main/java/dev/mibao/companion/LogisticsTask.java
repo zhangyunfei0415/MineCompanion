@@ -347,7 +347,7 @@ public final class LogisticsTask implements LocalRoutine {
                 mc().player.containerMenu.slots.stream()
                     .filter(
                         s ->
-                            s.container != mc().player.getInventory()
+                            !PlayerSlots.isPlayer(s, mc().player.getInventory())
                                 && Actions.match(s.getItem(), filter))
                     .mapToInt(s -> s.getItem().getCount())
                     .sum();

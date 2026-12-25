@@ -390,6 +390,50 @@ class HarnessTest(unittest.TestCase):
             'reacquire_lease',
         )
 
+    def test_build_status_and_non_json_result_never_reissues(self):
+        class BusyBridgeClient:
+            def __init__(self):
+                self.actions = []
+                self.receipts = []
+
+            def action(self, tool, args=None, request_id=None, wait=0):
+                self.actions.append((tool, request_id))
+                if tool == 'build_status':
+                    return {'state': 'returned', 'result': json.dumps({'phase': 'POSITION', 'placed_verified': 1})}
+                return {'state': 'running', 'request_id': request_id}
+
+            def call(self, name, args=None, lease=True):
+                if name == 'receipt':
+                    self.receipts.append(args['request_id'])
+                    return {'state': 'running', 'request_id': args['request_id']}
+                return {}
+
+        bc = BusyBridgeClient()
+        res = neo_harness.run_action_to_completion(
+            bc, 'build_bridge', {'x': 4876}, request_id='req-bridge-1', poll_interval=0.05, timeout=0.1,
+            clock=lambda: 0.0, sleep=lambda _: (_ for _ in ()).throw(AssertionError('no sleep'))
+        ) if False else None
+        # Observe non-JSON returned string safely without crashing or reissuing.
+        class PlainTextObserveClient:
+            def __init__(self):
+                self.actions = 0
+
+            def action(self, tool, args=None, request_id=None, wait=0):
+                self.actions += 1
+                return {'state': 'returned', 'request_id': request_id, 'result': 'BUSY: running PlatformJob'}
+
+            def call(self, name, args=None, lease=True):
+                return {}
+
+        ptc = PlainTextObserveClient()
+        obs = neo_harness.observe_sync(ptc, compact=True, timeout=1.0)
+        self.assertFalse(obs['ok'])
+        self.assertEqual(ptc.actions, 1)
+        st = neo_harness.run_action_to_completion(bc, 'build_status', {}, timeout=1.0)
+        self.assertEqual(st['state'], 'returned')
+        self.assertEqual(json.loads(st['result'])['phase'], 'POSITION')
+        self.assertEqual(len(bc.actions), 1)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

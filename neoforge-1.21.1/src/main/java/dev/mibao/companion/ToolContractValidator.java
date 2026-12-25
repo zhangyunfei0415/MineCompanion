@@ -171,6 +171,8 @@ public final class ToolContractValidator {
           strictContracts && announcedSchemas != null && announcedSchemas.containsKey(toolName);
       if (schemaCheck
           || toolName.equals("gui_distribute")
+          || toolName.equals("craft_grid")
+          || toolName.equals("configure_pipe")
           || toolName.equals("material_prep")
           || toolName.startsWith("blueprint_")) {
         JsonObject args;
@@ -219,6 +221,19 @@ public final class ToolContractValidator {
     if (tool.equals("gui_distribute")) {
       try {
         GuiDistributeArgs.parse(args);
+      } catch (IllegalArgumentException exception) {
+        error = exception.getMessage();
+      }
+    } else if (tool.equals("craft_grid")) {
+      try {
+        CraftGridArgs.parse(args);
+      } catch (IllegalArgumentException exception) {
+        error = exception.getMessage();
+      }
+    } else if (tool.equals("configure_pipe")) {
+      try {
+        PipezCompat.parseDirection(Agent.str(args, "side", ""));
+        PipezCompat.TargetMode.parse(Agent.str(args, "mode", ""));
       } catch (IllegalArgumentException exception) {
         error = exception.getMessage();
       }
@@ -554,6 +569,20 @@ public final class ToolContractValidator {
         slots.add(1);
         slots.add(2);
         ex.add("slots", slots);
+      }
+      case "craft_grid" -> {
+        var grid = new JsonObject();
+        grid.addProperty("1", "minecraft:oak_planks");
+        grid.addProperty("4", "minecraft:oak_planks");
+        ex.add("slots", grid);
+        ex.addProperty("times", 1);
+      }
+      case "configure_pipe" -> {
+        ex.addProperty("x", 0);
+        ex.addProperty("y", 64);
+        ex.addProperty("z", 0);
+        ex.addProperty("side", "north");
+        ex.addProperty("mode", "extract");
       }
       case "gui_put_role" -> {
         ex.addProperty("role", "input");

@@ -322,7 +322,7 @@ final class BlueprintPrepareJob extends Actions.Job {
     Map<String, Integer> stock = new TreeMap<>();
     for (int i = 0; i < menu.getRowCount() * 9; i++) {
       var slot = menu.getSlot(i);
-      if (slot.container == mc().player.getInventory() || !slot.mayPickup(mc().player)) return false;
+      if (PlayerSlots.isPlayer(slot, mc().player.getInventory()) || !slot.mayPickup(mc().player)) return false;
       addPlain(stock, slot.getItem());
     }
     scanned.add(pos);

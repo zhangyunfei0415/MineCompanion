@@ -2,13 +2,16 @@ package dev.mibao.companion.neo.receiptmixins;
 
 import dev.mibao.companion.InventoryEvidence;
 import dev.mibao.companion.MenuContext;
+import dev.mibao.companion.ModMenuReceipts;
 import dev.mibao.companion.PlayerEvidence;
 import dev.mibao.companion.StackSyncMatcher;
+import dev.mibao.companion.WorldTimeTracker;
 import dev.mibao.companion.neo.receipt.ChestEvidence;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ClientboundAwardStatsPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetDataPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
@@ -47,6 +50,9 @@ abstract class ContainerPacketsMixin {
                 return;
             }
             for (int i = 0; i < items.size(); i++) {
+                if (ModMenuReceipts.isFastBenchNoOpResultSlot(targetMenu.getSlot(i))) {
+                    continue;
+                }
                 if (!StackSyncMatcher.appliedMatches(targetMenu.getSlot(i).getItem(), items.get(i))) {
                     return;
                 }
@@ -92,6 +98,16 @@ abstract class ContainerPacketsMixin {
                 && packet.getContainerId() >= 0
                 && packet.getContainerId() == mc.player.containerMenu.containerId) {
             MenuContext.data(packet.getContainerId(), packet.getId(), packet.getValue());
+        }
+    }
+
+    @Inject(method = "handleAwardStats", at = @At("RETURN"), require = 1)
+    private void companion$stats(ClientboundAwardStatsPacket packet, CallbackInfo ci) {
+        ClientPacketListener listener = (ClientPacketListener) (Object) this;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.isSameThread() && mc.player != null && mc.level != null
+                && listener == mc.getConnection()) {
+            WorldTimeTracker.onStatsPacketReceived();
         }
     }
 

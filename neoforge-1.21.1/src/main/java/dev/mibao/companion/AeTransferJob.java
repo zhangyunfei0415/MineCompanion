@@ -140,7 +140,7 @@ public final class AeTransferJob extends Actions.Job {
           int index = -1;
           for (int i = 0; i < mc().player.containerMenu.slots.size(); i++) {
             var s = mc().player.containerMenu.getSlot(i);
-            if (s.container == mc().player.getInventory() && s.getContainerSlot() == resolvedSlot) {
+            if (PlayerSlots.isPlayer(s, mc().player.getInventory()) && PlayerSlots.slotIndex(s, mc().player.getInventory()) == resolvedSlot) {
               index = i;
               break;
             }

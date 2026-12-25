@@ -35,7 +35,18 @@ public final class AutoActionJob extends Actions.Job {
   private final SneakHold pulseSneak = new SneakHold();
   private InventoryMove refillMove;
   private boolean movingToReach, wasBreaking, miningStarted, eatingFood, inventoryChecked;
-  private boolean pulseDown, drainingContents, holdKeyActive;
+  private boolean pulseDown, drainingContents, holdKeyActive, sawBrokenTool, allowBreak;
+  private boolean sawCriticalDurability;
+  private final ToolNoProgressGuard noProgressGuard = new ToolNoProgressGuard();
+  private String mineToolId = "", lowDurabilityNote = "";
+  private int minePreDamage = -1;
+  private Map<String, Integer> minePreBag = Map.of();
+  private final Set<UUID> mineDropsBefore = new HashSet<>();
+
+  public AutoActionJob allowBreak(boolean value) {
+    this.allowBreak = value;
+    return this;
+  }
   private int completedActions,
       toolSwitches,
       waitRegenTicks,
@@ -43,7 +54,9 @@ public final class AutoActionJob extends Actions.Job {
       prevSlot = -1,
       prevUseSlot = -1,
       pulseTicks,
-      drainStaleClicks;
+      drainStaleClicks,
+      drainSyncWaitTicks,
+      drainEmptyTicks;
   private final Map<String, Integer> before;
   private final Set<UUID> existingDrops = new HashSet<>();
   private BlockState lastTargetState;
@@ -166,7 +179,13 @@ public final class AutoActionJob extends Actions.Job {
       finish("失败：[WRONG_CONTEXT] 世界未就绪。");
       return;
     }
-    if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu) {
+    boolean screenAllowed =
+        GeneratorPolicy.isAllowedAutoActionScreen(
+            refillMove != null,
+            mc.screen != null,
+            mc.screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen,
+            mc.player.containerMenu == mc.player.inventoryMenu);
+    if (!screenAllowed) {
       finishSummary("打开了菜单界面，后台挂机已安全停手");
       return;
     }
@@ -231,6 +250,60 @@ public final class AutoActionJob extends Actions.Job {
     switch (AutoActionVerdict.classify(air, wasBreaking, lastTargetState != null)) {
       case BROKEN -> {
         if (lastTargetState != null) RollbackJob.recordBreak(pos, lastTargetState, "AutoActionJob");
+        ItemStack heldAfter = mc.player.getMainHandItem();
+        int afterDmg = heldAfter.isDamageableItem() ? heldAfter.getDamageValue() : -1;
+        int dmgDelta =
+            (minePreDamage >= 0 && afterDmg >= minePreDamage) ? (afterDmg - minePreDamage) : 0;
+        if (ToolDurabilityPolicy.isLowWarning(heldAfter)) {
+          ToolDurabilityPolicy.maybeWakeupLowDurability(heldAfter, mc.player.getInventory().selected);
+          var snap = ToolDurabilityPolicy.inspectStack(heldAfter);
+          if (snap != null) {
+            lowDurabilityNote =
+                " [TOOL_LOW_DURABILITY] 剩余 " + snap.remaining() + "/" + snap.maxDamage()
+                    + "（" + snap.durabilityPct() + "%）";
+          }
+        }
+        boolean newDropSeen = false;
+        Set<String> groundDropIds = new LinkedHashSet<>();
+        for (var e :
+            mc.level.getEntitiesOfClass(
+                net.minecraft.world.entity.item.ItemEntity.class, new AABB(pos).inflate(3.5))) {
+          if (mineDropsBefore.add(e.getUUID())) {
+            newDropSeen = true;
+            var dropped = e.getItem();
+            if (!dropped.isEmpty()) {
+              groundDropIds.add(BuiltInRegistries.ITEM.getKey(dropped.getItem()).toString());
+            }
+          }
+        }
+        Map<String, Integer> afterBag = PlayerEvidence.actual("*");
+        Set<String> gainedIds = new LinkedHashSet<>();
+        int totalGained = 0;
+        for (var entry : afterBag.entrySet()) {
+          int diff = entry.getValue() - minePreBag.getOrDefault(entry.getKey(), 0);
+          if (diff > 0) {
+            totalGained += diff;
+            gainedIds.add(entry.getKey().split("#", 2)[0]);
+          }
+        }
+        if (!allowBreak && !mineToolId.isEmpty() && dmgDelta > 0) {
+          boolean noProg =
+              ToolNoProgressGuard.isNoProgressLoss(
+                  mineToolId,
+                  lastBrokenId,
+                  dmgDelta,
+                  true,
+                  totalGained,
+                  gainedIds,
+                  newDropSeen,
+                  groundDropIds);
+          var obs = noProgressGuard.record(mineToolId, lastBrokenId, noProg);
+          if (obs.verdict() == ToolNoProgressGuard.Verdict.TRIGGERED) {
+            releaseHoldKey();
+            finish("失败：" + obs.reason() + summaryJson());
+            return;
+          }
+        }
         completedActions++;
         wasBreaking = false;
         miningStarted = false;
@@ -314,7 +387,15 @@ public final class AutoActionJob extends Actions.Job {
 
     int chosenSlot = chooseMineToolSlot(mc, state);
     if (chosenSlot < 0) {
-      finishSummary("可用镐子已全部用尽或达到耐久保护线");
+      if (sawCriticalDurability && !sawBrokenTool) {
+        finish(
+            "失败：[TOOL_LOW_DURABILITY_STOP] 工具剩余耐久低于保护线（<5% 或 ≤5 点），已自动停机防打碎；请更换或传 allow_break=true。"
+                + summaryJson());
+      } else if (sawBrokenTool) {
+        finish("失败：[TOOL_BROKEN] 可用工具已破损或触发耐久保护，请修复或更换新工具。" + summaryJson());
+      } else {
+        finishSummary("可用镐子已全部用尽或达到耐久保护线");
+      }
       return;
     }
     if (chosenSlot >= 9) {
@@ -350,6 +431,17 @@ public final class AutoActionJob extends Actions.Job {
       }
     }
     if (!miningStarted) {
+      ItemStack activeTool = mc.player.getMainHandItem();
+      mineToolId =
+          activeTool.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(activeTool.getItem()).toString();
+      minePreDamage = activeTool.isDamageableItem() ? activeTool.getDamageValue() : -1;
+      minePreBag = PlayerEvidence.actual("*");
+      mineDropsBefore.clear();
+      for (var e :
+          mc.level.getEntitiesOfClass(
+              net.minecraft.world.entity.item.ItemEntity.class, new AABB(pos).inflate(3.5))) {
+        mineDropsBefore.add(e.getUUID());
+      }
       mc.gameMode.startDestroyBlock(pos, hit.getDirection());
       miningStarted = true;
     } else {
@@ -521,34 +613,38 @@ public final class AutoActionJob extends Actions.Job {
 
   private static boolean hasBlockEntityContentsOrProgress(Minecraft mc, BlockPos pos) {
     if (mc.level == null || !mc.level.hasChunkAt(pos)) return false;
+    var rootState = mc.level.getBlockState(pos);
+    if (singleBlockEntityHasWork(mc, pos)) return true;
+    // Check orthogonal same-block neighbors (e.g. Ex Deorum connected multi-block sieves).
+    var rootBlock = rootState.getBlock();
+    for (int dx = -2; dx <= 2; dx++) {
+      for (int dz = -2; dz <= 2; dz++) {
+        int dist = Math.abs(dx) + Math.abs(dz);
+        if (dist == 0 || dist > 2) continue;
+        BlockPos nb = pos.offset(dx, 0, dz);
+        if (!mc.level.hasChunkAt(nb)) continue;
+        if (mc.level.getBlockState(nb).is(rootBlock) && singleBlockEntityHasWork(mc, nb)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean singleBlockEntityHasWork(Minecraft mc, BlockPos pos) {
     var be = mc.level.getBlockEntity(pos);
     if (be == null) return false;
     var tag = NeoItemCompat.blockEntityTag(be);
     for (String key : tag.getAllKeys()) {
       String lower = key.toLowerCase(Locale.ROOT);
-      if (lower.equals("mesh")) continue;
       if (lower.contains("progress")) {
         try {
           if (tag.getDouble(key) > 1e-4) return true;
         } catch (RuntimeException ignored) {
         }
-        String raw = tag.get(key).getAsString();
-        if (!raw.isBlank() && !raw.equals("0") && !raw.equals("0.0") && !raw.equals("0.0f")) {
-          return true;
-        }
       }
-      if (lower.equals("contents")
-          || lower.equals("input")
-          || lower.equals("item")
-          || lower.equals("items")
-          || lower.equals("inventory")) {
-        String s = tag.get(key).toString();
-        if (!s.isBlank()
-            && !s.equals("{}")
-            && !s.equals("[]")
-            && !s.contains("minecraft:air")) {
-          return true;
-        }
+      if (GeneratorPolicy.hasDrainableBlockEntityEntry(key, tag.get(key).toString())) {
+        return true;
       }
     }
     return false;
@@ -597,11 +693,24 @@ public final class AutoActionJob extends Actions.Job {
     if (!holdMode && !itemFilter.isBlank() && !itemFilter.equals("*")) {
       if (!Actions.match(mc.player.getMainHandItem(), itemFilter)) {
         if (!drainingContents && hasInventoryMatch(mc, itemFilter)) {
+          drainSyncWaitTicks = 0;
+          drainEmptyTicks = 0;
           refillMove = InventoryMove.ensure(s -> Actions.match(s, itemFilter));
           return;
         }
-        // Drain tail phase: finish sieving/processing whatever remains inside the block entity.
+        // Drain tail phase: wait briefly for server BE sync after the last input, then empty completely.
         boolean hasBeLeft = hasBlockEntityContentsOrProgress(mc, pos);
+        if (!drainingContents && !hasBeLeft && completedActions > 0 && drainSyncWaitTicks < 6) {
+          drainSyncWaitTicks++;
+          return;
+        }
+        if (hasBeLeft) {
+          drainSyncWaitTicks = 0;
+          drainEmptyTicks = 0;
+        } else if (drainingContents && drainEmptyTicks < 4) {
+          drainEmptyTicks++;
+          return;
+        }
         String drainStateNow = MachineObservation.state(pos);
         if (!drainingContents) {
           lastDrainState = drainStateNow == null ? "" : drainStateNow;
@@ -726,13 +835,24 @@ public final class AutoActionJob extends Actions.Job {
   }
 
   private int chooseMineToolSlot(Minecraft mc, BlockState state) {
+    sawBrokenTool = false;
+    sawCriticalDurability = false;
     if (!toolFilter.isEmpty()) {
       int bestSlot = -1;
       float bestScore = untilToolsSpent ? Float.MAX_VALUE : -Float.MAX_VALUE;
       for (int i = 0; i < 36; i++) {
         var s = mc.player.getInventory().getItem(i);
         if (s.isEmpty() || !Actions.match(s, toolFilter)) continue;
-        if (s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() <= minDurability) continue;
+        if (ToolDurabilityPolicy.isBrokenStack(s, minDurability, state)) {
+          sawBrokenTool = true;
+          continue;
+        }
+        int effReserve =
+            ToolDurabilityPolicy.effectiveReserve(s.getMaxDamage(), minDurability, allowBreak);
+        if (!allowBreak && ToolDurabilityPolicy.isBrokenStack(s, effReserve, state)) {
+          sawCriticalDurability = true;
+          continue;
+        }
         float speed = s.getDestroySpeed(state);
         if (untilToolsSpent ? speed < bestScore : speed > bestScore) {
           bestScore = speed;
@@ -748,7 +868,16 @@ public final class AutoActionJob extends Actions.Job {
       var s = mc.player.getInventory().getItem(i);
       if (s.isEmpty()) continue;
       if (needsTool && !s.isCorrectToolForDrops(state)) continue;
-      if (s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() <= minDurability) continue;
+      if (ToolDurabilityPolicy.isBrokenStack(s, minDurability, state)) {
+        sawBrokenTool = true;
+        continue;
+      }
+      int effReserve =
+          ToolDurabilityPolicy.effectiveReserve(s.getMaxDamage(), minDurability, allowBreak);
+      if (!allowBreak && ToolDurabilityPolicy.isBrokenStack(s, effReserve, state)) {
+        sawCriticalDurability = true;
+        continue;
+      }
       float speed = s.getDestroySpeed(state);
       if (speed <= 1.0f && needsTool) continue;
       if (!needsTool && speed <= 1.0f) continue;
@@ -765,6 +894,11 @@ public final class AutoActionJob extends Actions.Job {
       }
     }
     if (bestSlot < 0 && !needsTool && !untilToolsSpent) {
+      var held = mc.player.getMainHandItem();
+      if (!held.isEmpty() && ToolDurabilityPolicy.isBrokenStack(held, minDurability, state)) {
+        sawBrokenTool = true;
+        return -1;
+      }
       return mc.player.getInventory().selected;
     }
     return bestSlot;
@@ -807,6 +941,7 @@ public final class AutoActionJob extends Actions.Job {
             + " 次，净增 "
             + gained
             + " 件。"
+            + lowDurabilityNote
             + json;
     if (sweepDrops
         && !managed

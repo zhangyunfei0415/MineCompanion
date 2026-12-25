@@ -67,7 +67,7 @@ final class QedCycle {
     var slots = new ArrayList<SlotInfo>();
     for (int i = 0; i < menu.slots.size(); i++) {
       var s = menu.getSlot(i);
-      if (s.container == mc.player.getInventory()) continue;
+      if (PlayerSlots.isPlayer(s, mc.player.getInventory())) continue;
       if (s.hasItem() || !s.isActive()) throw new IllegalStateException("[QED_OCCUPIED] 工位有在途物料或不可用");
       slots.add(new SlotInfo(i, s.getContainerSlot()));
     }
@@ -103,7 +103,7 @@ final class QedCycle {
     for (int i = 0; i < menu.slots.size(); i++) {
       var slot = menu.getSlot(i);
       var stack = slot.getItem();
-      if (slot.container == player.getInventory() && slot.isActive() && slot.mayPickup(player)
+      if (PlayerSlots.isPlayer(slot, player.getInventory()) && slot.isActive() && slot.mayPickup(player)
           && stack.getCount() > reserved.getOrDefault(i, 0) && Actions.match(stack, key)
           && (key.contains("#sha256:") || !NeoItemCompat.hasTag(stack))
           && !LogisticsRuntime.protectedItem(stack)
@@ -114,7 +114,7 @@ final class QedCycle {
   }
 
   private int bagCount() {
-    return menu.slots.stream().filter(s -> s.container == Minecraft.getInstance().player.getInventory())
+    return menu.slots.stream().filter(s -> PlayerSlots.isPlayer(s, Minecraft.getInstance().player.getInventory()))
         .map(s -> s.getItem()).filter(s -> Actions.match(s, TORCH) && !NeoItemCompat.hasTag(s))
         .mapToInt(ItemStack::getCount).sum();
   }

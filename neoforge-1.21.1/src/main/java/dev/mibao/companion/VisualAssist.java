@@ -117,7 +117,7 @@ public final class VisualAssist {
     for (var s : menu.slots) {
       specs.add(
           new UiSignature.SlotSpec(
-              s.getClass().getName(), s.x, s.y, s.container == player.getInventory()));
+              s.getClass().getName(), s.x, s.y, PlayerSlots.isPlayer(s, player.getInventory())));
     }
     return specs;
   }
@@ -140,7 +140,7 @@ public final class VisualAssist {
           .append(',')
           .append(s.y)
           .append(',')
-          .append(s.container == p.getInventory());
+          .append(PlayerSlots.isPlayer(s, p.getInventory()));
     try {
       return HexFormat.of()
           .formatHex(

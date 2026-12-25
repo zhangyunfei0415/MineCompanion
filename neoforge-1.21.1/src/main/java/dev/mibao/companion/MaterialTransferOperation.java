@@ -81,7 +81,7 @@ final class MaterialTransferOperation {
       after = AeTerminalBridge.amount(fp);
     } else if ("CONTAINER".equals(adapter) && record.has("source") && verifiedStorageAt(pos)) {
       for (var slot : menu.slots)
-        if (slot.container != mc.player.getInventory() && !slot.getItem().isEmpty()
+        if (!PlayerSlots.isPlayer(slot, mc.player.getInventory()) && !slot.getItem().isEmpty()
             && fp.equals(WorldSense.fingerprint(slot.getItem()))) after += slot.getItem().getCount();
     } else return 0;
     int stepCount = intField(record, "step_count", 0);

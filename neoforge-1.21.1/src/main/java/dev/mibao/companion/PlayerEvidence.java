@@ -67,8 +67,8 @@ public final class PlayerEvidence {
     var menu = menuId == 0 ? p.inventoryMenu : p.containerMenu;
     if (menu.containerId == menuId && slot >= 0 && slot < menu.slots.size()) {
       var s = menu.slots.get(slot);
-      int i = s.getContainerSlot();
-      if (s.container == p.getInventory() && i >= 0 && i < 41) {
+      int i = PlayerSlots.slotIndex(s, p.getInventory());
+      if (i >= 0 && i < 41) {
         inventory.put(i, stack.copy());
         receivedSlots.add(i);
         revision++;

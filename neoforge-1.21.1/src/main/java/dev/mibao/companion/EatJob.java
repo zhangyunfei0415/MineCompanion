@@ -12,7 +12,18 @@ public final class EatJob extends Actions.Job {
   private int phase, count, food, usingTicks;
   private long vitals, lease;
   private String fingerprint;
-  private boolean used, alwaysEdible;
+  private float oldPitch;
+  private boolean used, alwaysEdible, adjustedPitch, closedScreenFirst;
+
+  @Override
+  boolean allowedDuringRecovery() {
+    return true;
+  }
+
+  public static float safeEatPitch(float currentPitch, boolean lookingAtBlockOrEntity) {
+    if (!lookingAtBlockOrEntity) return currentPitch;
+    return currentPitch <= -45.0f ? currentPitch : -60.0f;
+  }
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -59,6 +70,14 @@ public final class EatJob extends Actions.Job {
       return;
     }
     if (phase == 0) {
+      if (!closedScreenFirst
+          && mc().screen != null
+          && mc().player.containerMenu != mc().player.inventoryMenu
+          && mc().player.containerMenu.getCarried().isEmpty()) {
+        mc().player.closeContainer();
+        closedScreenFirst = true;
+        return;
+      }
       int r = prepare.tick();
       if (r < 0) {
         finish("失败：" + prepare.error);
@@ -73,18 +92,27 @@ public final class EatJob extends Actions.Job {
         finish("[FOOD_NOT_NEEDED] 饱食度已满，当前食物无需进食。");
         return;
       }
+      oldPitch = mc().player.getXRot();
+      boolean lookingAtTarget =
+          mc().hitResult != null
+              && mc().hitResult.getType() != net.minecraft.world.phys.HitResult.Type.MISS;
+      float nextPitch = safeEatPitch(oldPitch, lookingAtTarget);
+      if (nextPitch != oldPitch) {
+        mc().player.setXRot(nextPitch);
+        adjustedPitch = true;
+      }
       fingerprint = WorldSense.fingerprint(stack);
       PlayerEvidence.begin();
       count = PlayerEvidence.total(PlayerEvidence.actual(fingerprint));
       food = mc().player.getFoodData().getFoodLevel();
       vitals = InventoryEvidence.vitalsRevision;
-      lease = PlayerControls.generation;
       mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
       if (!mc().player.isUsingItem()) {
         finish("失败：食物未进入正常使用状态，停止输入。");
         return;
       }
       PlayerControls.holdFood();
+      lease = PlayerControls.generation;
       phase = 1;
       return;
     }
@@ -140,6 +168,7 @@ public final class EatJob extends Actions.Job {
     if (mc().player != null && mc().gameMode != null && mc().player.isUsingItem())
       mc().gameMode.releaseUsingItem(mc().player);
     prepare.stop();
+    if (adjustedPitch && mc().player != null) mc().player.setXRot(oldPitch);
     if (mc().player != null) mc().player.getInventory().selected = oldSlot;
     super.stop();
   }

@@ -67,7 +67,7 @@ final class WorkstationOutputJob extends Actions.Job {
       for (int i = 0; i < menu.slots.size(); i++) {
         var candidate = menu.getSlot(i);
         var existing = candidate.getItem();
-        if (candidate.container == mc.player.getInventory() && candidate.mayPlace(expected)
+        if (PlayerSlots.isPlayer(candidate, mc.player.getInventory()) && candidate.mayPlace(expected)
             && (existing.isEmpty() || NeoItemCompat.isSameItemSameTags(existing, expected))
             && candidate.getMaxStackSize(expected) - existing.getCount() >= expected.getCount()) {
           destination = i;

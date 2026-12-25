@@ -4,11 +4,10 @@ import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.ItemStack;
 
-/** Standard menu operation plus full resync; unknown menus need natural server evidence. */
+/** Standard menu operation plus strict conservation verification and stale-view-safe autoStow. */
 public final class MenuClickJob extends Actions.Job {
   private final int slot, button;
   private final ClickType type;
@@ -16,20 +15,43 @@ public final class MenuClickJob extends Actions.Job {
   private final boolean stow;
   private final boolean menuView;
   private final boolean autoStow;
+  private final boolean hasExplicitMenuIds;
+  private int expectedMenuId, expectedMenuStateId;
+  private boolean initialViewValidated;
   private boolean stowIssued, stowDone;
-  private long stowBefore;
+  private long stowBeforeContentRev, stowBeforeBindGen, stowBeforeCursorRev, stowBeforeTargetRev;
   private int stowTarget = -1;
+  private ItemStack stowTargetPre = ItemStack.EMPTY;
   private String stowNote = "";
   private Object menu;
   private Screen screen;
-  private List<ItemStack> expected;
-  private ItemStack cursor;
-  private long before;
-  private boolean issued, changed;
+  private long beforeBindGen, beforeContentRev, beforeCursorRev, beforeTargetRev;
+  private long[] beforeSlotRevs = new long[0];
+  private List<MenuClickVerdict.SlotSnap> priorSnaps = List.of();
+  private MenuClickVerdict.SlotSnap priorCursorSnap;
+  private boolean issued, destinationHasCapacity = true;
   private int affected;
-  private ItemStack priorTarget, priorCursor;
-  private boolean refreshRequested;
+  private ItemStack priorTarget = ItemStack.EMPTY;
+  private boolean refreshRequested, preSyncRequested, preSyncCapturedTarget;
+  private int preSyncTicks;
+  private long preSyncBindGen;
+  private ItemStack preSyncTargetBefore = ItemStack.EMPTY;
   private final String style = RuntimeStrategy.executionStyle();
+
+  static boolean shouldForceRefresh(
+      String style, ClickType type, boolean isCraftingMenu, boolean isResultSlot) {
+    return !ExecutionStyle.fluent(style)
+        || type == ClickType.QUICK_MOVE
+        || isCraftingMenu
+        || isResultSlot;
+  }
+
+  static boolean shouldRetryRefresh(int ticks, boolean isCraftingMenu, boolean synchronizedNow) {
+    if (synchronizedNow) return false;
+    return isCraftingMenu
+        ? (ticks == 4 || ticks == 15 || ticks == 40 || ticks == 75)
+        : (ticks == 15 || ticks == 45 || ticks == 75);
+  }
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -37,7 +59,7 @@ public final class MenuClickJob extends Actions.Job {
 
   public MenuClickJob(
       int slot, int button, String type, long view, boolean stow, Consumer<String> done) {
-    this(slot, button, type, view, stow, false, false, done);
+    this(slot, button, type, view, stow, false, false, false, -1, -1, done);
   }
 
   /**
@@ -45,13 +67,33 @@ public final class MenuClickJob extends Actions.Job {
    * inspect_gui, validated through MenuContext instead of the GUI stamp.
    */
   public MenuClickJob(int slot, int button, String type, long view, Consumer<String> done) {
-    this(slot, button, type, view, false, true, false, done);
+    this(slot, button, type, view, false, true, false, false, -1, -1, done);
   }
 
   /** click_slot path with autoStow: a held cursor is first stored in the player inventory. */
   public static MenuClickJob clickSlot(
       int slot, int button, String type, long view, boolean autoStow, Consumer<String> done) {
-    return new MenuClickJob(slot, button, type, view, false, true, autoStow, done);
+    return new MenuClickJob(slot, button, type, view, false, true, autoStow, false, -1, -1, done);
+  }
+
+  /** click_slot path retaining explicit caller menu_id and menu_state_id for upfront checks. */
+  public static MenuClickJob clickSlot(
+      int slot,
+      int button,
+      String type,
+      long view,
+      int expectedMenuId,
+      int expectedMenuStateId,
+      boolean autoStow,
+      Consumer<String> done) {
+    return new MenuClickJob(
+        slot, button, type, view, false, true, autoStow, true, expectedMenuId, expectedMenuStateId, done);
+  }
+
+  /** gui_slot path with optional autoStow before QUICK_MOVE/SWAP. */
+  public static MenuClickJob guiSlot(
+      int slot, int button, String type, long view, boolean autoStow, Consumer<String> done) {
+    return new MenuClickJob(slot, button, type, view, false, false, autoStow, false, -1, -1, done);
   }
 
   private MenuClickJob(
@@ -62,6 +104,9 @@ public final class MenuClickJob extends Actions.Job {
       boolean stow,
       boolean menuView,
       boolean autoStow,
+      boolean hasExplicitMenuIds,
+      int expectedMenuId,
+      int expectedMenuStateId,
       Consumer<String> done) {
     super(done);
     this.slot = slot;
@@ -70,6 +115,9 @@ public final class MenuClickJob extends Actions.Job {
     this.stow = stow;
     this.menuView = menuView;
     this.autoStow = autoStow;
+    this.hasExplicitMenuIds = hasExplicitMenuIds;
+    this.expectedMenuId = expectedMenuId;
+    this.expectedMenuStateId = expectedMenuStateId;
     String normalizedType = type == null ? "PICKUP" : type.strip().toUpperCase(Locale.ROOT);
     if (!Set.of("PICKUP", "QUICK_MOVE", "SWAP").contains(normalizedType))
       throw new IllegalArgumentException("仅支持PICKUP/QUICK_MOVE/SWAP");
@@ -78,18 +126,172 @@ public final class MenuClickJob extends Actions.Job {
       throw new IllegalArgumentException("PICKUP/QUICK_MOVE按钮0..1；SWAP为快捷栏0..8");
   }
 
+  private void validateOriginalViewNonSync() {
+    if (stow || initialViewValidated) return;
+    if (menuView) {
+      if (hasExplicitMenuIds) {
+        MenuContext.validateNonSync(expectedMenuId, expectedMenuStateId, view, slot, !autoStow);
+      } else {
+        MenuContext.validateStoredNonSync(view, slot);
+      }
+    } else {
+      GuiContext.validateSlotNonSync(view, slot);
+    }
+    initialViewValidated = true;
+  }
+
+  private static String strictKey(ItemStack stack) {
+    return stack == null || stack.isEmpty() ? "" : WorldSense.fingerprint(stack);
+  }
+
+  private static boolean isResultSlotObj(Slot s) {
+    return s instanceof ResultSlot
+        || s instanceof FurnaceResultSlot
+        || s instanceof MerchantResultSlot;
+  }
+
+  private static MenuClickVerdict.SlotSnap snapOf(
+      AbstractContainerMenu m, int index, ItemStack stack) {
+    var inv = mc().player.getInventory();
+    Slot slotObj = m.getSlot(index);
+    boolean isPlayer = PlayerSlots.isPlayer(slotObj, inv);
+    boolean isResult = isResultSlotObj(slotObj) || (m instanceof CraftingMenu && index == 0);
+    int max = stack.isEmpty() ? 64 : Math.max(stack.getMaxStackSize(), slotObj.getMaxStackSize(stack));
+    return new MenuClickVerdict.SlotSnap(
+        index, isPlayer, isResult, strictKey(stack), stack.isEmpty() ? 0 : stack.getCount(), max);
+  }
+
+  private static MenuClickVerdict.SlotSnap cursorSnap(ItemStack carried) {
+    return new MenuClickVerdict.SlotSnap(
+        -1, false, false, strictKey(carried), carried.isEmpty() ? 0 : carried.getCount(), 64);
+  }
+
+  private static List<MenuClickVerdict.SlotSnap> snapAll(
+      AbstractContainerMenu m, List<ItemStack> stacks) {
+    int count = Math.min(m.slots.size(), stacks.size());
+    List<MenuClickVerdict.SlotSnap> out = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) out.add(snapOf(m, i, stacks.get(i)));
+    return out;
+  }
+
+  static boolean allowsOverstackQuickMove(
+      boolean sophisticatedMenu, boolean sophisticatedMixinApplied) {
+    return sophisticatedMenu && sophisticatedMixinApplied;
+  }
+
+  private static MenuClickVerdict.MenuKind classifyMenuKind(
+      AbstractContainerMenu m, int clickedSlot) {
+    Slot s = m.getSlot(clickedSlot);
+    if (m instanceof CraftingMenu && (clickedSlot == 0 || s instanceof ResultSlot)) {
+      return MenuClickVerdict.MenuKind.CRAFTING_RESULT;
+    }
+    if (s instanceof FurnaceResultSlot || s instanceof MerchantResultSlot) {
+      return MenuClickVerdict.MenuKind.FURNACE_OR_MERCHANT_RESULT;
+    }
+    if (m instanceof ChestMenu
+        || m instanceof HopperMenu
+        || m instanceof DispenserMenu
+        || m instanceof ShulkerBoxMenu
+        || ModMenuReceipts.isSophisticatedMenuClass(m.getClass())
+        || MenuContext.isSafeGenericStorageMenu()) {
+      return MenuClickVerdict.MenuKind.TWO_PARTITION_STORAGE;
+    }
+    if (m instanceof InventoryMenu || m instanceof CraftingMenu) {
+      return MenuClickVerdict.MenuKind.KNOWN_INVENTORY_OR_INPUT;
+    }
+    return MenuClickVerdict.MenuKind.UNKNOWN_MENU;
+  }
+
+  private static boolean checkDestHasCapacity(AbstractContainerMenu m, int clickedSlot) {
+    var inv = mc().player.getInventory();
+    Slot srcSlot = m.getSlot(clickedSlot);
+    ItemStack moving = srcSlot.getItem();
+    if (moving.isEmpty()) return false;
+    boolean srcIsPlayer = PlayerSlots.isPlayer(srcSlot, inv);
+    for (int i = 0; i < m.slots.size(); i++) {
+      Slot cand = m.getSlot(i);
+      if (PlayerSlots.isPlayer(cand, inv) == srcIsPlayer || isResultSlotObj(cand)) continue;
+      if (!cand.mayPlace(moving)) continue;
+      ItemStack existing = cand.getItem();
+      int limit = cand.getMaxStackSize(moving);
+      if (existing.isEmpty() && limit > 0) return true;
+      if (NeoItemCompat.isSameItemSameTags(existing, moving) && existing.getCount() < limit) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int findHotbarMenuSlot(AbstractContainerMenu m, int hotbarIndex) {
+    var inv = mc().player.getInventory();
+    for (int i = 0; i < m.slots.size(); i++) {
+      Slot s = m.getSlot(i);
+      if (PlayerSlots.isPlayer(s, inv) && PlayerSlots.slotIndex(s, inv) == hotbarIndex) return i;
+    }
+    return -1;
+  }
+
   @Override
   void tick() {
     if (!issued) {
-      if (menuView && autoStow && !stowDone) {
+      // ALWAYS validate original view identity/state/layout BEFORE any preSync or autoStow writes.
+      validateOriginalViewNonSync();
+      var curMenu = mc().player == null ? null : mc().player.containerMenu;
+      if (curMenu == null) {
+        finishResult("失败：当前没有打开的容器菜单。");
+        return;
+      }
+      if (!MenuContext.synchronizedNow()) {
+        if (MenuRefresh.supported() && curMenu.getCarried().isEmpty() && preSyncTicks < 25) {
+          if (!preSyncRequested) {
+            if (slot >= 0 && slot < curMenu.slots.size()) {
+              preSyncTargetBefore = curMenu.getSlot(slot).getItem().copy();
+              preSyncCapturedTarget = true;
+            }
+            preSyncBindGen = MenuContext.bindGeneration();
+            if (MenuRefresh.request()) preSyncRequested = true;
+          }
+          preSyncTicks++;
+          Actions.status = "GUI槽位操作 · 等待菜单短重同步";
+          return;
+        }
+      } else if (preSyncRequested) {
+        preSyncRequested = false;
+        if (MenuContext.bindGeneration() != preSyncBindGen) {
+          finishResult("失败：[MENU_CHANGED] 等待重同步期间菜单已切换，未执行任何点击。");
+          return;
+        }
+        if (!stow
+            && preSyncCapturedTarget
+            && curMenu.getCarried().isEmpty()
+            && slot >= 0
+            && slot < curMenu.slots.size()
+            && !StackSyncMatcher.syncStable(preSyncTargetBefore, curMenu.getSlot(slot).getItem())) {
+          finishResult("失败：[SLOT_CHANGED] 等待重同步期间目标槽位已变化，未执行点击。");
+          return;
+        }
+        if (!stow && preSyncCapturedTarget && curMenu.getCarried().isEmpty()) {
+          view = GuiContext.observe().get("gui_view").getAsLong();
+          expectedMenuId = curMenu.containerId;
+          expectedMenuStateId = curMenu.getStateId();
+        }
+      }
+      if (autoStow && !stowDone) {
         autoStowStep();
         return;
       }
       if (stow) GuiContext.observe();
-      else if (menuView) MenuContext.validateStored(view, slot);
-      else GuiContext.validateSlot(view, slot);
+      else if (menuView) {
+        if (hasExplicitMenuIds) {
+          MenuContext.validate(expectedMenuId, expectedMenuStateId, view, slot, false);
+        } else {
+          MenuContext.validateStored(view, slot);
+        }
+      } else {
+        GuiContext.validateSlot(view, slot);
+      }
       if (!MenuContext.synchronizedNow()) {
-        finishResult("失败：菜单尚无稳定服务器快照，请等候再观察。");
+        finishResult("失败：[MENU_NOT_SYNCED] 菜单尚无稳定服务器快照，请等候再观察。");
         return;
       }
       var m = mc().player.containerMenu;
@@ -102,7 +304,7 @@ public final class MenuClickJob extends Actions.Job {
         target = -1;
         for (int i = 0; i < m.slots.size(); i++) {
           var s = m.getSlot(i);
-          if (s.container == mc().player.getInventory()
+          if (PlayerSlots.isPlayerMainOrHotbar(s, mc().player.getInventory())
               && !s.hasItem()
               && s.mayPlace(m.getCarried())
               && s.getMaxStackSize(m.getCarried()) >= m.getCarried().getCount()) {
@@ -121,7 +323,12 @@ public final class MenuClickJob extends Actions.Job {
       }
       if (!stow && Store.config.wirelessTerminalAdapt && type == ClickType.QUICK_MOVE) {
         var targetSlotObj = m.getSlot(target);
-        if (targetSlotObj.container != mc().player.getInventory()
+        boolean allowOverstack =
+            allowsOverstackQuickMove(
+                ModMenuReceipts.isSophisticatedMenuClass(m.getClass()),
+                dev.mibao.companion.neo.receiptmixins.CompatMixinPlugin.sophisticatedApplied());
+        if (!allowOverstack
+            && !PlayerSlots.isPlayer(targetSlotObj, mc().player.getInventory())
             && targetSlotObj.getItem().getCount() > 64) {
           finish(
               "失败：[OVERSTACK_SLOT_BLOCKED] 检测到超堆(>64)容器槽，禁止 QUICK_MOVE；请改用定量 PICKUP 且勿全局禁用当前模组。");
@@ -139,68 +346,136 @@ public final class MenuClickJob extends Actions.Job {
           return;
         }
       }
-      var prior = m.slots.stream().map(s -> s.getItem().copy()).toList();
-      var oldCursor = m.getCarried().copy();
+      var priorStacks = m.slots.stream().map(s -> s.getItem().copy()).toList();
+      priorSnaps = snapAll(m, priorStacks);
+      priorCursorSnap = cursorSnap(m.getCarried().copy());
       affected = target;
       priorTarget = m.getSlot(target).getItem().copy();
-      priorCursor = oldCursor.copy();
       menu = m;
       screen = mc().screen;
-      before = MenuContext.revision();
-      Actions.click(target, stow ? 0 : button, stow ? ClickType.PICKUP : type);
-      expected = m.slots.stream().map(s -> s.getItem().copy()).toList();
-      cursor = m.getCarried().copy();
-      changed = !ItemStack.matches(oldCursor, cursor);
-      for (int i = 0; i < prior.size(); i++)
-        changed |= !ItemStack.matches(prior.get(i), expected.get(i));
+      beforeBindGen = MenuContext.bindGeneration();
+      beforeContentRev = MenuContext.contentRevision();
+      beforeCursorRev = MenuContext.cursorRevision();
+      beforeTargetRev = MenuContext.slotRevision(target);
+      beforeSlotRevs = new long[m.slots.size()];
+      for (int i = 0; i < m.slots.size(); i++) beforeSlotRevs[i] = MenuContext.slotRevision(i);
+      destinationHasCapacity = type == ClickType.QUICK_MOVE && checkDestHasCapacity(m, target);
+
+      ClickType dispatchType = stow ? ClickType.PICKUP : type;
+      boolean isCrafting = m instanceof CraftingMenu;
+      boolean isResult = isResultSlotObj(m.getSlot(target));
+      Actions.click(target, stow ? 0 : button, dispatchType);
       issued = true;
       if (menuView) MenuContext.consumeObservation();
       GuiContext.invalidate();
-      if (!ExecutionStyle.fluent(style)) {
-        refreshRequested = true;
-        MenuRefresh.request();
+      if (shouldForceRefresh(style, dispatchType, isCrafting, isResult)) {
+        refreshRequested = MenuRefresh.request();
       }
       return;
     }
+
     Actions.status = "GUI槽位操作 · 等待服务器核对";
-    if (menu != mc().player.containerMenu || screen != mc().screen) {
-      finishResult("部分完成：点击后界面改变，无法继续核对，未重试。");
+    var m = mc().player.containerMenu;
+    if (menu != m || screen != mc().screen || MenuContext.bindGeneration() != beforeBindGen) {
+      finishResult("部分完成：点击后界面或菜单实例改变，无法继续核对，未重试。");
       return;
     }
-    if (MenuContext.revision() > before && MenuContext.synchronizedNow()) {
-      var m = mc().player.containerMenu;
-      boolean same =
-          expected.size() == m.slots.size() && StackSyncMatcher.syncStable(cursor, m.getCarried());
-      for (int i = 0; same && i < expected.size(); i++)
-        same = StackSyncMatcher.syncStable(expected.get(i), m.getSlot(i).getItem());
-      boolean observed =
-          !StackSyncMatcher.syncStable(priorTarget, m.getSlot(affected).getItem())
-              || !StackSyncMatcher.syncStable(priorCursor, m.getCarried());
-      finishResult(
-          same && changed
-              ? "成功：槽位与鼠标物品变化已由服务器同步核对；生产完成需再检查产物。"
-              : same
-                  ? (type == ClickType.QUICK_MOVE
-                      ? "部分完成：[QUICK_MOVE_NO_EFFECT] 服务器确认快捷转移未生效（目标模组容器可能未实现 Shift 转移），建议改用 deposit/fetch 或普通 PICKUP 点击。"
-                          + AdapterHint.sentence(MenuContext.adapterFamily())
-                          + (Store.config.wirelessTerminalAdapt && priorTarget.getCount() > 64
-                              ? " 检测到超堆(>64)存储槽，请改用定量 PICKUP 且勿全局禁用当前模组。"
-                              : "")
-                      : "部分完成：服务器确认槽位没有变化，请检查物品、槽位条件或机器适配。")
-                  : observed
-                      ? "成功：已取得服务器同步，目标槽或鼠标确有变化；异步结果不同于预测，须重新观察实际数量，不代表生产已完成。"
-                      : "部分完成：服务器结果与点击预测不同，请重新观察；没有重复点击。");
-      return;
+
+    boolean fullFresh =
+        MenuContext.contentRevision() > beforeContentRev
+            && MenuContext.synchronizedNow()
+            && MenuContext.coveredSlotCount() >= m.slots.size();
+    boolean relevantSlotFresh =
+        ticks >= 15
+            && MenuContext.synchronizedNow()
+            && MenuContext.coveredSlotCount() >= m.slots.size()
+            && MenuContext.slotRevision(affected) > beforeTargetRev;
+
+    if (fullFresh || relevantSlotFresh) {
+      var serverSlots = MenuContext.serverSnapshotSlots();
+      var serverCursor = MenuContext.serverSnapshotCursor();
+      var afterSnaps = snapAll(m, serverSlots);
+      var afterCursorSnap = cursorSnap(serverCursor);
+      ClickType dispatchType = stow ? ClickType.PICKUP : type;
+      MenuClickVerdict.Result verdict;
+      if (dispatchType == ClickType.QUICK_MOVE) {
+        var kind = classifyMenuKind(m, affected);
+        verdict =
+            MenuClickVerdict.classifyQuickMove(
+                kind,
+                affected,
+                priorSnaps,
+                afterSnaps,
+                priorCursorSnap,
+                afterCursorSnap,
+                fullFresh,
+                destinationHasCapacity);
+      } else if (dispatchType == ClickType.SWAP) {
+        int hbMenuSlot = findHotbarMenuSlot(m, button);
+        if (hbMenuSlot >= 0 && hbMenuSlot < priorSnaps.size() && hbMenuSlot < afterSnaps.size()) {
+          verdict =
+              MenuClickVerdict.classifySwap(
+                  affected,
+                  priorSnaps.get(affected),
+                  afterSnaps.get(affected),
+                  priorSnaps.get(hbMenuSlot),
+                  afterSnaps.get(hbMenuSlot),
+                  priorCursorSnap,
+                  afterCursorSnap,
+                  fullFresh);
+        } else {
+          verdict =
+              MenuClickVerdict.classifyPickup(
+                  affected,
+                  priorSnaps.get(affected),
+                  afterSnaps.get(affected),
+                  priorCursorSnap,
+                  afterCursorSnap,
+                  fullFresh);
+        }
+      } else {
+        verdict =
+            MenuClickVerdict.classifyPickup(
+                affected,
+                priorSnaps.get(affected),
+                afterSnaps.get(affected),
+                priorCursorSnap,
+                afterCursorSnap,
+                fullFresh);
+      }
+      // At tick 15 without a full snapshot, only accept a strictly verified positive change;
+      // otherwise keep waiting for the authoritative full packet up to tick 100.
+      if (fullFresh || verdict.status() == MenuClickVerdict.Status.VERIFIED) {
+        if (verdict.status() == MenuClickVerdict.Status.VERIFIED
+            && MenuContext.source() != null
+            && MenuContext.synchronizedNow()) {
+          try {
+            WorldSense.rememberInventory(MenuContext.source());
+          } catch (RuntimeException ignored) {
+          }
+        }
+        String hint =
+            verdict.status() == MenuClickVerdict.Status.NO_EFFECT
+                    && dispatchType == ClickType.QUICK_MOVE
+                ? AdapterHint.sentence(MenuContext.adapterFamily())
+                : "";
+        finishResult(verdict.summary() + hint);
+        return;
+      }
     }
+
     ++ticks;
-    if (ExecutionStyle.needsRefresh(style, refreshRequested, ticks, false)) {
-      refreshRequested = true;
-      MenuRefresh.request();
+    if (ExecutionStyle.needsRefresh(style, refreshRequested, ticks, false)
+        || shouldRetryRefresh(
+            ticks,
+            m instanceof CraftingMenu || m instanceof InventoryMenu,
+            MenuContext.synchronizedNow())) {
+      refreshRequested = MenuRefresh.request() || refreshRequested;
     }
     if (ticks > 100) {
       String menuName = menu == null ? "null" : menu.getClass().getSimpleName();
       finishResult(
-          "部分完成：[MENU_SYNC_TIMEOUT] 点击已发送，但没有获得完整一致的服务器结果"
+          "部分完成：[MENU_SYNC_TIMEOUT] [UNVERIFIED] 点击已发送，但100刻内未取得完整一致的服务器快照；实际转移量未知，不重发"
               + "（menu="
               + menuName
               + ", resync="
@@ -214,19 +489,20 @@ public final class MenuClickJob extends Actions.Job {
   }
 
   /**
-   * click_slot autoStow: stow the held cursor into the player inventory, then refresh the number.
+   * click_slot / gui_slot autoStow: stow the held cursor into a non-target player inventory slot,
+   * confirm via full snapshot or fresh slot+cursor evidence, then re-observe the same menu.
    */
   private void autoStowStep() {
     var m = mc().player.containerMenu;
     var carried = m.getCarried();
     if (!stowIssued) {
-      // Only before the stow click: afterwards an empty cursor is just the client prediction.
       if (carried.isEmpty()) {
         if (Store.config.wirelessTerminalAdapt
             && !PlayerEvidence.cursorConfirmed()
             && !MenuContext.synchronizedNow()
-            && !(m instanceof net.minecraft.world.inventory.InventoryMenu)) {
-          finish("部分完成：[CURSOR_UNVERIFIED] 客户端光标为空但服务器尚未确认，请先 resync_inventory，不要盲目 stow_cursor。");
+            && !(m instanceof InventoryMenu)) {
+          finish(
+              "部分完成：[CURSOR_UNVERIFIED] 客户端光标为空但服务器尚未确认，请先 resync_inventory，不要盲目 stow_cursor。");
           return;
         }
         stowDone = true;
@@ -236,73 +512,91 @@ public final class MenuClickJob extends Actions.Job {
         finish("失败：[MENU_UNCONFIRMED] 菜单尚无稳定服务器快照，请等候再观察。");
         return;
       }
-      stowTarget = stowPlan(m, carried).slot();
+      Set<Integer> excluded = new HashSet<>();
+      excluded.add(slot);
+      if (type == ClickType.SWAP) {
+        int hb = findHotbarMenuSlot(m, button);
+        if (hb >= 0) excluded.add(hb);
+      }
+      stowTarget = stowPlan(m, carried, excluded).slot();
       if (stowTarget < 0) {
         finish("失败：" + StowLadder.receipt(StowLadder.report(0, false, false, StowLadder.BLOCKED, ""), -1));
         return;
       }
-      stowBefore = MenuContext.revision();
+      stowBeforeBindGen = MenuContext.bindGeneration();
+      stowBeforeContentRev = MenuContext.contentRevision();
+      stowBeforeCursorRev = MenuContext.cursorRevision();
+      stowBeforeTargetRev = MenuContext.slotRevision(slot);
+      stowTargetPre = (slot >= 0 && slot < m.slots.size()) ? m.getSlot(slot).getItem().copy() : ItemStack.EMPTY;
+      menu = m;
+      screen = mc().screen;
       Actions.status = "GUI槽位操作 · 自动收回鼠标物品";
       Actions.click(stowTarget, 0, ClickType.PICKUP);
       stowIssued = true;
-      // A correctly predicted click may get no slot packet back; ask once for the server snapshot.
       MenuRefresh.request();
       return;
     }
-    if (MenuContext.revision() > stowBefore
-        && MenuContext.synchronizedNow()
-        && m.getCarried().isEmpty()) {
+    if (menu != m || screen != mc().screen || MenuContext.bindGeneration() != stowBeforeBindGen) {
+      finish("部分完成：自动收回鼠标物品期间界面或菜单实例变化，已停止，未执行目标点击。");
+      return;
+    }
+    boolean fullFresh =
+        MenuContext.contentRevision() > stowBeforeContentRev && MenuContext.synchronizedNow();
+    boolean cursorClearedFresh =
+        MenuContext.cursorRevision() > stowBeforeCursorRev
+            && MenuContext.synchronizedNow()
+            && MenuContext.serverSnapshotCursor().isEmpty();
+    if ((fullFresh || cursorClearedFresh) && m.getCarried().isEmpty()) {
+      if (slot >= 0
+          && slot < m.slots.size()
+          && !StackSyncMatcher.syncStable(stowTargetPre, m.getSlot(slot).getItem())) {
+        finish("部分完成：自动收回鼠标后目标槽位已发生变化，已取消后续点击，请重新观察。");
+        return;
+      }
       stowNote = "已自动收回鼠标物品到玩家槽位 " + stowTarget + "；";
       view = GuiContext.observe().get("gui_view").getAsLong();
+      expectedMenuId = m.containerId;
+      expectedMenuStateId = m.getStateId();
       stowDone = true;
       return;
     }
     ++ticks;
-    if (ticks > 80) finish("部分完成：自动收回鼠标物品已发送但未取得服务器一致快照，未继续点击；请重新inspect_menu后重试。");
+    if (ticks > 80)
+      finish("部分完成：自动收回鼠标物品已发送但未取得服务器一致快照，未继续点击；请重新inspect_menu后重试。");
   }
 
   private void finishResult(String text) {
     finish(stowNote + text);
   }
 
-  /** First player slot that can take the whole cursor stack, preferring a mergeable slot. */
   static int stowTargetSlot(AbstractContainerMenu menu, ItemStack carried) {
-    return stowPlan(menu, carried).slot();
+    return stowPlan(menu, carried, Set.of()).slot();
   }
 
-  /**
-   * Picks where to put the held stack, preferring a slot that takes all of it.
-   *
-   * <p>When no slot can take the whole stack the largest partial merge is still progress: a vanilla
-   * left click moves as much as fits and leaves the rest on the cursor, so a retry finishes rather
-   * than repeating the same refusal.
-   *
-   * @param menu the open container menu
-   * @param carried the held stack
-   * @return the chosen option; {@code slot() < 0} means nothing can receive the item
-   */
   static StowLadder.Option stowPlan(AbstractContainerMenu menu, ItemStack carried) {
-    var options = stowOptions(menu, carried);
+    return stowPlan(menu, carried, Set.of());
+  }
+
+  static StowLadder.Option stowPlan(
+      AbstractContainerMenu menu, ItemStack carried, Set<Integer> excludedSlots) {
+    var options = stowOptions(menu, carried, excludedSlots);
     var whole = StowLadder.choose(options, carried.getCount(), false);
     return whole.slot() >= 0 ? whole : StowLadder.bestEffort(options, false);
   }
 
-  /**
-   * Player slots that can accept part of the cursor stack, merge targets first.
-   *
-   * @param menu the open container menu
-   * @param carried the held stack
-   * @return candidates in ladder order; empty when no player slot may receive the item
-   */
   static List<StowLadder.Option> stowOptions(AbstractContainerMenu menu, ItemStack carried) {
+    return stowOptions(menu, carried, Set.of());
+  }
+
+  static List<StowLadder.Option> stowOptions(
+      AbstractContainerMenu menu, ItemStack carried, Set<Integer> excludedSlots) {
     var inventory = Minecraft.getInstance().player.getInventory();
     var merges = new ArrayList<StowLadder.Option>();
     var empties = new ArrayList<StowLadder.Option>();
     for (int i = 0; i < menu.slots.size(); i++) {
+      if (excludedSlots != null && excludedSlots.contains(i)) continue;
       var s = menu.getSlot(i);
-      if (s.container != inventory
-          || s.getContainerSlot() < 0
-          || s.getContainerSlot() >= 36
+      if (!PlayerSlots.isPlayerMainOrHotbar(s, inventory)
           || !s.mayPlace(carried)) continue;
       ItemStack existing = s.getItem();
       if (existing.isEmpty()) {
@@ -315,7 +609,6 @@ public final class MenuClickJob extends Actions.Job {
     merges.addAll(empties);
     return merges;
   }
-
 
   @Override
   String interrupted() {

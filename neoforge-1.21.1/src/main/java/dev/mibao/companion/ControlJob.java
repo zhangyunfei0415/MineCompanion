@@ -99,6 +99,9 @@ public final class ControlJob extends Actions.Job {
       if (!MenuContext.synchronizedNow()
           || (MenuRefresh.supported() && MenuContext.revision() <= closeRevision)) {
         ++ticks;
+        if (!MenuContext.synchronizedNow() && (ticks == 15 || ticks == 45)) {
+          MenuRefresh.request();
+        }
         if (!MenuRefresh.vanillaWhitelisted() && ticks > 40 && InventorySession.canClose()) {
           mc.player.closeContainer();
           GuiContext.invalidate();

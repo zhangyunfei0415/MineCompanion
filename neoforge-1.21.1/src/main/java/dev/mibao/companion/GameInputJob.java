@@ -16,7 +16,7 @@ public final class GameInputJob extends Actions.Job {
   private final String kind;
   private final int duration, key, mods, button;
   private Screen screen;
-  private boolean started, held;
+  private boolean started, held, clickPending;
   private boolean completing;
   private JsonObject navigationBefore = new JsonObject();
   private double x, y;
@@ -250,10 +250,36 @@ public final class GameInputJob extends Actions.Job {
           completing = true;
           return;
         }
+        if (button == 2
+            && screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
+          // Wait one render tick after positioning AgentPointer so hoveredSlot refreshes.
+          clickPending = true;
+          return;
+        }
         held = true;
         AgentPointer.button(button, true);
-        screenEvent(() -> screen.mouseClicked(x, y, button));
+        screenEvent(() -> ScreenMouseDispatch.click(screen, x, y, button));
       }
+      return;
+    }
+    if (clickPending) {
+      if (mc.screen != screen
+          || mc.player != dispatchPlayer
+          || mc.getWindow().getWindow() != dispatchWindow) {
+        finish("输入已释放；界面已变化，请重新inspect_screen。");
+        return;
+      }
+      if (pointerStarted) {
+        if (!AgentPointer.active()) {
+          finish("[INPUT_LEASE_REVOKED] GUI pointer input stopped");
+          return;
+        }
+        AgentPointer.beat();
+      }
+      clickPending = false;
+      held = true;
+      AgentPointer.button(button, true);
+      screenEvent(() -> ScreenMouseDispatch.click(screen, x, y, button));
       return;
     }
     if (mc.screen != screen || mc.player != dispatchPlayer || mc.getWindow().getWindow() != dispatchWindow) {
@@ -309,7 +335,7 @@ public final class GameInputJob extends Actions.Job {
           && Companion.inputFocusPermitted()) {
         if (kind.equals("key")) screenEvent(() -> screen.keyReleased(key, 0, mods));
         else if (pointerStarted && AgentPointer.active()) {
-          screenEvent(() -> screen.mouseReleased(x, y, button));
+          screenEvent(() -> ScreenMouseDispatch.release(screen, x, y, button));
         }
       }
       if (worldMappingOwned && worldMapping != null) {

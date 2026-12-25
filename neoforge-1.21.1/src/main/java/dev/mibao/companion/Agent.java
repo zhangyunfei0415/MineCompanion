@@ -2829,6 +2829,8 @@ public final class Agent {
                   a.has("sweep_drops") && a.get("sweep_drops").getAsBoolean(),
                   number(a, "eat_threshold", 12),
                   done);
+          if (Actions.job instanceof AutoActionJob autoJob)
+            autoJob.allowBreak(a.has("allow_break") && a.get("allow_break").getAsBoolean());
         }
         case "policy_whitelist" -> {
           String act = str(a, "action", "list").strip().toLowerCase(Locale.ROOT);
@@ -3385,6 +3387,8 @@ public final class Agent {
                   null);
           BlueprintPrepareJob.attachCraft(Actions.job);
         }
+        case "craft_grid" -> Actions.job = new CraftGridJob(a, done);
+        case "configure_pipe" -> Actions.job = new ConfigurePipeJob(a, done);
         case "smelt_batch" -> {
           String input = SkillCatalog.required(a, "item");
           var recipe = CookingStation.current().recipe(input);
@@ -3414,7 +3418,8 @@ public final class Agent {
                 PlatformJob.preview(
                         BuildingTools.area(a, str(a, "kind", "platform").equals("bridge")))
                     .toString());
-        case "build_status" -> done.accept(PlatformJob.status().toString());
+        case "build_status" ->
+            done.accept(PlatformJob.status(a.has("trace") && a.get("trace").getAsBoolean()).toString());
         case "build_platform", "build_bridge" ->
             Actions.job =
                 new PlatformJob(
@@ -3552,15 +3557,18 @@ public final class Agent {
                             ? QuestBookBridge.inspect()
                             : GuiContext.observe())
                     .toString());
-        case "gui_slot" ->
-            Actions.job =
-                new MenuClickJob(
-                    SkillCatalog.bounded(a, "slot", -1, 0, 511),
-                    SkillCatalog.bounded(a, "button", 0, 0, 8),
-                    str(a, "type", "PICKUP"),
-                    requiredView(a),
-                    false,
-                    done);
+        case "gui_slot" -> {
+          String clickType = resolveSlotClickType(a);
+          boolean autoStow = "QUICK_MOVE".equals(clickType) || "SWAP".equals(clickType);
+          Actions.job =
+              MenuClickJob.guiSlot(
+                  SkillCatalog.bounded(a, "slot", -1, 0, 511),
+                  SkillCatalog.bounded(a, "button", 0, 0, "SWAP".equals(clickType) ? 8 : 1),
+                  clickType,
+                  requiredView(a),
+                  autoStow,
+                  done);
+        }
         case "gui_button", "gui_text", "gui_scroll" -> {
           if (!a.has("gui_view") || !tool.equals("gui_scroll") && !a.has("widget"))
             throw new IllegalArgumentException(
@@ -3597,6 +3605,12 @@ public final class Agent {
             done.accept(PlayerControls.bindings(str(a, "query", "")).toString());
         case "open_inventory" -> Actions.job = new ControlJob(tool, "", 1, done);
         case "close_screen" -> {
+          if (MenuContext.source() != null && MenuContext.synchronizedNow()) {
+            try {
+              WorldSense.rememberInventory(MenuContext.source());
+            } catch (RuntimeException ignored) {
+            }
+          }
           if (mc().screen != null && !mc().player.containerMenu.getCarried().isEmpty())
             Actions.job = new GuiExitJob(false, done);
           else Actions.job = new ControlJob(tool, "", 1, done);
@@ -3638,6 +3652,11 @@ public final class Agent {
                   SkillCatalog.bounded(a, "slot", -1, -1, 8));
           Actions.job =
               new Actions.Job(done) {
+                @Override
+                boolean allowedDuringRecovery() {
+                  return true;
+                }
+
                 void tick() {
                   Actions.status = "背包整理 · 等待服务器确认";
                   int r = move.tick();
@@ -3762,6 +3781,11 @@ public final class Agent {
         case "swim_out", "unstick" -> {
           Actions.job =
               new Actions.Job(done) {
+                @Override
+                boolean allowedDuringRecovery() {
+                  return true;
+                }
+
                 final SwimRecovery recovery =
                     new SwimRecovery(SkillCatalog.bounded(a, "ticks", 120, 20, 160));
 
@@ -3803,7 +3827,9 @@ public final class Agent {
                           && a.get("allow_fluid_neighbor").getAsBoolean())
                   .groundDrops(
                       DropCapacityPolicy.allowGround(str(a, "drop_policy", "allow_ground")))
-                  .withKey(str(a, "hold_key", ""));
+                  .withKey(str(a, "hold_key", ""))
+                  .withTool(str(a, "tool", ""))
+                  .allowBreak(a.has("allow_break") && a.get("allow_break").getAsBoolean());
         }
         case "mine_expedition" -> Actions.job = new MiningExpedition(a, done);
         case "plan_mining" -> done.accept(MiningPlanner.plan(a).toString());
@@ -3821,7 +3847,9 @@ public final class Agent {
                         done)
                     .requireAxe(a.has("require_axe") && a.get("require_axe").getAsBoolean())
                     .naturalTree(a.has("natural_tree") && a.get("natural_tree").getAsBoolean())
-                    .withKey(str(a, "hold_key", ""));
+                    .withKey(str(a, "hold_key", ""))
+                    .withTool(str(a, "tool", ""))
+                    .allowBreak(a.has("allow_break") && a.get("allow_break").getAsBoolean());
         }
         case "collect_mined" -> {
           if (a.has("expedition_id")) Actions.job = MiningExpedition.collection(a, done);
@@ -3942,24 +3970,25 @@ public final class Agent {
           int slot = number(a, "slot", -1);
           // inspect_gui's gui_view now shares inspect_menu's numbering; accept either id.
           long view = a.has("view_id") ? number(a, "view_id", -1) : number(a, "gui_view", -1);
-          String clickType = str(a, "type", "PICKUP").strip().toUpperCase(Locale.ROOT);
+          String clickType = resolveSlotClickType(a);
           boolean autoStow =
               a.has("autoStow") && !a.get("autoStow").isJsonNull()
                   ? a.get("autoStow").getAsBoolean()
                   : ("QUICK_MOVE".equals(clickType) || "SWAP".equals(clickType));
-          if (!autoStow)
-            MenuContext.validate(
-                number(a, "menu_id", -1),
-                number(a, "menu_state_id", -1),
-                view,
-                slot,
-                "QUICK_MOVE".equals(clickType) || "SWAP".equals(clickType));
+          int expectedMenuId = number(a, "menu_id", -1);
+          int expectedStateId = number(a, "menu_state_id", -1);
+          boolean requireEmptyCursor = !autoStow && ("QUICK_MOVE".equals(clickType) || "SWAP".equals(clickType));
+          // Always reject stale/expired/wrong-menu/wrong-state views upfront before any autoStow or preSync write.
+          MenuContext.validateNonSync(
+              expectedMenuId, expectedStateId, view, slot, requireEmptyCursor);
           Actions.job =
               MenuClickJob.clickSlot(
                   slot,
                   SkillCatalog.bounded(a, "button", 0, 0, "SWAP".equals(clickType) ? 8 : 1),
                   clickType,
                   view,
+                  expectedMenuId,
+                  expectedStateId,
                   autoStow,
                   done);
         }
@@ -4628,6 +4657,15 @@ public final class Agent {
                         false);
                   });
         });
+  }
+
+  static String resolveSlotClickType(JsonObject a) {
+    String t = str(a, "type", "").strip().toUpperCase(Locale.ROOT);
+    String act = str(a, "action", "").strip().toUpperCase(Locale.ROOT);
+    if (!t.isEmpty() && !act.isEmpty() && !t.equals(act)) {
+      throw new IllegalArgumentException("[INVALID_ARGUMENT] type 与 action 参数冲突，请只传其一");
+    }
+    return !t.isEmpty() ? t : (!act.isEmpty() ? act : "PICKUP");
   }
 
   public static String str(JsonObject o, String key, String fallback) {

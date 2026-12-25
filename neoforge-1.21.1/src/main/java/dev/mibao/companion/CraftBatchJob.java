@@ -530,9 +530,7 @@ public final class CraftBatchJob extends Actions.Job {
     var m = mc.player.containerMenu;
     Map<String, Integer> out = new HashMap<>();
     for (var s : m.slots) {
-      if (s.container == mc.player.getInventory()
-          && s.getContainerSlot() >= 0
-          && s.getContainerSlot() < 36
+      if (PlayerSlots.isPlayerMainOrHotbar(s, mc.player.getInventory())
           && !s.getItem().isEmpty()) {
         out.merge(WorldSense.fingerprint(s.getItem()), s.getItem().getCount(), Integer::sum);
       }
@@ -710,9 +708,7 @@ public final class CraftBatchJob extends Actions.Job {
   }
 
   private boolean playerMainSlot(Slot slot) {
-    return slot.container == mc().player.getInventory()
-        && slot.getContainerSlot() >= 0
-        && slot.getContainerSlot() < 36;
+    return PlayerSlots.isPlayerMainOrHotbar(slot, mc().player.getInventory());
   }
 
   private void refresh() {
@@ -810,6 +806,9 @@ public final class CraftBatchJob extends Actions.Job {
           waitingPlacementSync = false;
           snapshotPlacement(m);
           return;
+        }
+        if (!MenuContext.synchronizedNow() && (wait == 6 || wait == 25 || wait == 60)) {
+          MenuRefresh.request();
         }
         if (++wait > 120) {
           finishWithOutcome(buildCurrentOutcome("部分完成：摆料组6秒内未获得完整稳定同步，停止且不重放"));
@@ -1064,7 +1063,13 @@ public final class CraftBatchJob extends Actions.Job {
         queuePlacementGroups(coalesced.clickGroups(), coalesced.usedDrag(), m);
         return;
       } catch (IllegalArgumentException preflightFail) {
-        finishWithOutcome(simpleFailure("FAILED", Rules.clean(preflightFail.getMessage(), 180)));
+        String rawMsg = Rules.clean(preflightFail.getMessage(), 180);
+        if (rawMsg.contains("[CRAFT_BAG_CAPACITY]") && !rawMsg.contains("[BAG_FULL]")) {
+          rawMsg = "[BAG_FULL] " + rawMsg;
+        }
+        String formatted =
+            (rawMsg.startsWith("失败") || rawMsg.startsWith("部分完成")) ? rawMsg : "失败：" + rawMsg;
+        finishWithOutcome(simpleFailure("FAILED", formatted));
         return;
       }
     }

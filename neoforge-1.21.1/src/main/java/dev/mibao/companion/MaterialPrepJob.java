@@ -2271,7 +2271,7 @@ final class MaterialPrepJob extends Actions.Job {
     var playerInv = mc.player == null ? null : mc.player.getInventory();
     Map<String, Integer> stock = new TreeMap<>();
     for (var slot : menu.slots) {
-      if (playerInv != null && slot.container == playerInv) continue;
+      if (playerInv != null && PlayerSlots.isPlayer(slot, playerInv)) continue;
       ItemStack st = slot.getItem();
       if (st.is(net.minecraft.world.item.Items.POTION)) {
         stock.merge(WorldSense.fingerprint(st), st.getCount(), Integer::sum);

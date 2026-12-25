@@ -94,6 +94,21 @@ public final class PreDispatchGate {
         return refuse("失败：" + invalid.getMessage());
       }
     }
+    if ("craft_grid".equals(tool)) {
+      try {
+        CraftGridArgs.parse(safeArgs);
+      } catch (IllegalArgumentException invalid) {
+        return refuse("失败：" + invalid.getMessage());
+      }
+    }
+    if ("configure_pipe".equals(tool)) {
+      try {
+        PipezCompat.parseDirection(string(safeArgs, "side", ""));
+        PipezCompat.TargetMode.parse(string(safeArgs, "mode", ""));
+      } catch (IllegalArgumentException invalid) {
+        return refuse("失败：" + invalid.getMessage());
+      }
+    }
     String error = BlueprintOperations.validate(tool, safeArgs);
     if (!error.isEmpty()) return refuse("失败：" + error);
     var op = BlueprintOperations.classify(tool, safeArgs);
