@@ -164,7 +164,7 @@ final class WirelessTerminalAdapter {
               i,
               slot.getClass().getName(),
               semanticId,
-              slot.container == mc.player.getInventory(),
+              PlayerSlots.isPlayer(slot, mc.player.getInventory()),
               slot.getContainerSlot(),
               slot.mayPickup(mc.player),
               slot.mayPlace(stack),

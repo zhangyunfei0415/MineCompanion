@@ -99,6 +99,7 @@ public final class ToolMenu {
                   "plan_recipe",
                   "craft_item",
                   "craft_batch",
+                  "craft_grid",
                   "blueprint_prepare",
                   "material_prep",
                   "smelt_item",
@@ -153,6 +154,7 @@ public final class ToolMenu {
                   "build_bridge",
                   "build_status",
                   "place_block",
+                  "configure_pipe",
                   "interact_block",
                   "use_item_on_block",
                   "look_at",
@@ -353,6 +355,10 @@ public final class ToolMenu {
     if (text.matches("(?s).*(?<![a-z0-9_])(?:ae2?|rs)(?![a-z0-9_]).*")
         || text.matches("(?s).*(applied energistics|refined storage|应用能源|精致存储|recipe|样板|配方|合成|制作|做饭|烹饪|生产|熔炼|酿造|抗火药水|治疗药水|机器|附魔|铁砧|改名|修理|记忆包|本地化|适配).*"))
       return "production";
+    if (text.matches("(?s).*(gui|界面|按钮|tooltip).*")) return "gui";
+    if (text.matches("(?s).*(管道|pipez|扳手|configure_pipe).*")) return "construction";
+    if (text.matches("(?s).*(整平|平地|填平|区域填充|水田开荒|terraform).*")) return "construction";
+    if (text.matches("(?s).*(平台|搭建|建造|回滚|撤销|恢复方块|桥|照明|火把).*")) return "construction";
     if (text.matches("(?s).*(农|种|收割|骨粉|田|作物|甘蔗|竹子|仙人掌|南瓜|西瓜).*")) return "farming";
     if (text.matches("(?s).*(战斗|攻击|防身|怪).*")) return "combat";
     if (text.matches("(?s).*(采|挖|矿|砍|木|拾取|收集|钓鱼|fishing).*")) return "gathering";

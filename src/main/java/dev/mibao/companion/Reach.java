@@ -163,10 +163,48 @@ public final class Reach {
       Vec3 eye,
       Direction onlyFace,
       java.util.function.Predicate<BlockHitResult> accept) {
+    return placementFrom(target, eye, null, null, onlyFace, accept, true);
+  }
+
+  static BlockHitResult placementFrom(
+      BlockPos target,
+      Vec3 eye,
+      AABB candidateBody,
+      net.minecraft.world.phys.shapes.VoxelShape targetCollisionShape,
+      Direction onlyFace,
+      java.util.function.Predicate<BlockHitResult> accept) {
+    return placementFrom(target, eye, candidateBody, targetCollisionShape, onlyFace, accept, false);
+  }
+
+  static boolean bodyIntersectsShape(
+      BlockPos target,
+      AABB candidateBody,
+      net.minecraft.world.phys.shapes.VoxelShape targetCollisionShape) {
+    if (candidateBody == null) return false;
+    if (targetCollisionShape == null) return candidateBody.intersects(new AABB(target));
+    if (targetCollisionShape.isEmpty()) return false;
+    for (AABB box : targetCollisionShape.toAabbs()) {
+      if (candidateBody.intersects(box.move(target))) return true;
+    }
+    return false;
+  }
+
+  private static BlockHitResult placementFrom(
+      BlockPos target,
+      Vec3 eye,
+      AABB candidateBody,
+      net.minecraft.world.phys.shapes.VoxelShape targetCollisionShape,
+      Direction onlyFace,
+      java.util.function.Predicate<BlockHitResult> accept,
+      boolean deriveBodyFromEyeOffset) {
     var mc = Minecraft.getInstance();
     if (!mc.level.hasChunkAt(target) || !mc.level.getBlockState(target).canBeReplaced())
       return null;
-    if (bodyIntersects(target, eye)) return null;
+    if (deriveBodyFromEyeOffset) {
+      if (bodyIntersects(target, eye)) return null;
+    } else if (bodyIntersectsShape(target, candidateBody, targetCollisionShape)) {
+      return null;
+    }
     if (!mc.level.getBlockState(target).isAir()) {
       BlockHitResult replace = hitFrom(target, eye);
       if (replace != null

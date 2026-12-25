@@ -30,15 +30,19 @@ public final class RecipePlanner {
     SEARCH_LIMIT
   }
 
-  public record Limits(int maxStates, int maxBatches) {
+  public record Limits(int maxStates, int maxBatches, long maxMillis) {
     public Limits {
-      if (maxStates < 1 || maxBatches < 1) {
+      if (maxStates < 1 || maxBatches < 1 || maxMillis < 1L) {
         throw new IllegalArgumentException("Limits must be positive");
       }
     }
 
+    public Limits(int maxStates, int maxBatches) {
+      this(maxStates, maxBatches, 2_000L);
+    }
+
     public static Limits defaults() {
-      return new Limits(4096, 128);
+      return new Limits(4096, 128, 2_000L);
     }
   }
 
@@ -71,47 +75,173 @@ public final class RecipePlanner {
   public record PickResult(PickStatus status, List<String> picks, int statesExplored) {}
 
   private static final class IndexedRecipe {
+    final int index;
     final String id;
     final String output;
     final int amount;
     final boolean table;
     final List<Set<String>> ingredients;
     final List<List<String>> sortedSlots;
+    final List<List<String>> uniqueGroups;
+    final int uniqueGroupCount;
 
-    IndexedRecipe(Recipe r) {
+    IndexedRecipe(int index, Recipe r) {
+      this.index = index;
       this.id = r.id();
       this.output = r.output();
       this.amount = r.amount();
       this.table = r.table();
       this.ingredients = r.ingredients();
       var slots = new ArrayList<List<String>>(r.ingredients().size());
+      var seen = new LinkedHashMap<String, List<String>>();
       for (var set : r.ingredients()) {
         var list = new ArrayList<>(set);
         Collections.sort(list);
-        slots.add(List.copyOf(list));
+        var immutable = List.copyOf(list);
+        slots.add(immutable);
+        seen.putIfAbsent(immutable.toString(), immutable);
       }
       this.sortedSlots = List.copyOf(slots);
+      this.uniqueGroups = List.copyOf(seen.values());
+      this.uniqueGroupCount = this.uniqueGroups.size();
     }
   }
+
+  private record SlotRef(int recipeIdx, int slotIdx) {}
+
+  private record ForwardReachable(boolean[] recipeReachable, Set<String> reachableItems) {}
 
   private final List<IndexedRecipe> recipes;
   private final Map<String, IndexedRecipe> byId;
   private final Map<String, List<IndexedRecipe>> byOutput;
+  private final Map<String, List<SlotRef>> byIngredient;
+  private final List<Integer> zeroSlotRecipes;
 
   public RecipePlanner(List<Recipe> recipes) {
     var sorted = recipes.stream().sorted(Comparator.comparing(Recipe::id)).toList();
     var indexed = new ArrayList<IndexedRecipe>(sorted.size());
     var idMap = new HashMap<String, IndexedRecipe>();
     var outMap = new HashMap<String, List<IndexedRecipe>>();
-    for (var r : sorted) {
-      var ir = new IndexedRecipe(r);
+    var ingMap = new HashMap<String, List<SlotRef>>();
+    var zeroSlots = new ArrayList<Integer>();
+    for (int i = 0; i < sorted.size(); i++) {
+      var ir = new IndexedRecipe(i, sorted.get(i));
       indexed.add(ir);
       idMap.putIfAbsent(ir.id, ir);
       outMap.computeIfAbsent(ir.output, k -> new ArrayList<>()).add(ir);
+      if (ir.uniqueGroupCount == 0) {
+        zeroSlots.add(i);
+      } else {
+        for (int g = 0; g < ir.uniqueGroupCount; g++) {
+          for (String ing : ir.uniqueGroups.get(g)) {
+            ingMap.computeIfAbsent(ing, k -> new ArrayList<>()).add(new SlotRef(i, g));
+          }
+        }
+      }
     }
     this.recipes = List.copyOf(indexed);
     this.byId = Map.copyOf(idMap);
     this.byOutput = Map.copyOf(outMap);
+    this.byIngredient = Map.copyOf(ingMap);
+    this.zeroSlotRecipes = List.copyOf(zeroSlots);
+  }
+
+  private static String namespaceOf(String id) {
+    if (id == null) return "";
+    int colon = id.indexOf(':');
+    return colon > 0 ? id.substring(0, colon) : "minecraft";
+  }
+
+  /**
+   * Picks the most canonical direct recipe producing {@code goal} for missing-material diagnosis,
+   * strictly matching {@code output == goal} and preferring vanilla/same-namespace recipes and
+   * standard ingredients over modded salvage recipes (e.g. {@code reliquary:witch_hat -> stick}).
+   */
+  public Map<String, Integer> diagnoseDirectNeeds(
+      String goal, int amount, Map<String, Integer> currentStock) {
+    if (goal == null || goal.isBlank() || amount < 1) return Map.of();
+    var list = byOutput.get(goal);
+    if (list == null || list.isEmpty()) return Map.of();
+    Map<String, Integer> stockSafe = currentStock == null ? Map.of() : currentStock;
+    String goalNs = namespaceOf(goal);
+
+    IndexedRecipe best = null;
+    int bestSameNs = Integer.MAX_VALUE;
+    int bestIngPenalty = Integer.MAX_VALUE;
+    int bestStockOverlap = Integer.MIN_VALUE;
+    int bestBatches = Integer.MAX_VALUE;
+    int bestSlots = Integer.MAX_VALUE;
+    for (var r : list) {
+      if (r.amount < 1 || !goal.equals(r.output)) continue;
+      if (isCyclePrunedRecipe(r.id, goal, r.sortedSlots, stockSafe)) continue;
+      int sameNs = namespaceOf(r.id).equals(goalNs) ? 0 : 1;
+      int ingPenalty = 0;
+      int stockOverlap = 0;
+      for (var opts : r.sortedSlots) {
+        if (opts.isEmpty()) continue;
+        boolean hasVanillaOrSameNs = false;
+        boolean hasStock = false;
+        for (String opt : opts) {
+          String ns = namespaceOf(opt);
+          if ("minecraft".equals(ns) || goalNs.equals(ns)) hasVanillaOrSameNs = true;
+          if (stockSafe.getOrDefault(opt, 0) > 0) hasStock = true;
+        }
+        if (!hasVanillaOrSameNs) ingPenalty++;
+        if (hasStock) stockOverlap++;
+      }
+      int batches = (amount + r.amount - 1) / r.amount;
+      int slots = r.sortedSlots.size();
+      boolean better =
+          best == null
+              || sameNs < bestSameNs
+              || (sameNs == bestSameNs && ingPenalty < bestIngPenalty)
+              || (sameNs == bestSameNs
+                  && ingPenalty == bestIngPenalty
+                  && stockOverlap > bestStockOverlap)
+              || (sameNs == bestSameNs
+                  && ingPenalty == bestIngPenalty
+                  && stockOverlap == bestStockOverlap
+                  && batches < bestBatches)
+              || (sameNs == bestSameNs
+                  && ingPenalty == bestIngPenalty
+                  && stockOverlap == bestStockOverlap
+                  && batches == bestBatches
+                  && slots < bestSlots)
+              || (sameNs == bestSameNs
+                  && ingPenalty == bestIngPenalty
+                  && stockOverlap == bestStockOverlap
+                  && batches == bestBatches
+                  && slots == bestSlots
+                  && r.id.compareTo(best.id) < 0);
+      if (better) {
+        best = r;
+        bestSameNs = sameNs;
+        bestIngPenalty = ingPenalty;
+        bestStockOverlap = stockOverlap;
+        bestBatches = batches;
+        bestSlots = slots;
+      }
+    }
+    if (best == null) return Map.of();
+    Map<String, Integer> needs = new LinkedHashMap<>();
+    for (var opts : best.sortedSlots) {
+      if (opts.isEmpty()) continue;
+      String pick = null;
+      int pickRank = Integer.MAX_VALUE;
+      for (String opt : opts) {
+        int rank =
+            (stockSafe.getOrDefault(opt, 0) > 0 ? 0 : 4)
+                + ("minecraft".equals(namespaceOf(opt))
+                    ? 0
+                    : (goalNs.equals(namespaceOf(opt)) ? 1 : 2));
+        if (pick == null || rank < pickRank || (rank == pickRank && opt.compareTo(pick) < 0)) {
+          pick = opt;
+          pickRank = rank;
+        }
+      }
+      if (pick != null) needs.merge(pick, bestBatches, Integer::sum);
+    }
+    return Map.copyOf(needs);
   }
 
   public Plan plan(String item, int additional, Map<String, Integer> stock, boolean table) {
@@ -145,8 +275,41 @@ public final class RecipePlanner {
       throw new IllegalArgumentException("制作数量须为1..64");
     }
 
-    Closure closure = buildClosure(target, stock, initialTable);
+    long deadlineNanos =
+        System.nanoTime() + Math.max(50L, limits.maxMillis()) * 1_000_000L;
+
+    // Fast path: prefer direct vanilla / single-recipe plans satisfiable from current stock
+    // (including activating a crafting table already present in stock).
+    if (objective == Objective.FEWEST_BATCHES) {
+      Optional<DetailedPlan> direct =
+          tryDirectSingleRecipe(target, additional, stock, initialTable, objective, limits);
+      if (direct.isPresent()) {
+        return new SearchResult(Status.OPTIMAL, direct, 1);
+      }
+    }
+
+    ForwardReachable forward = computeForwardReachable(stock, initialTable, deadlineNanos);
+    if (forward == null) {
+      return new SearchResult(Status.SEARCH_LIMIT, Optional.empty(), 0);
+    }
+    if (!forward.reachableItems().contains(target)) {
+      return new SearchResult(Status.IMPOSSIBLE, Optional.empty(), 0);
+    }
+
+    Optional<DetailedPlan> fastFallback =
+        tryGoalDirectedPlan(target, additional, stock, initialTable, forward, limits, deadlineNanos);
+
+    Closure closure = buildClosure(target, stock, initialTable, forward, deadlineNanos);
+    if (closure == null) {
+      if (fastFallback.isPresent()) {
+        return new SearchResult(Status.FEASIBLE_LIMIT, fastFallback, 1);
+      }
+      return new SearchResult(Status.SEARCH_LIMIT, Optional.empty(), 0);
+    }
     if (closure.targetIndex < 0 || closure.candidateRecipes.isEmpty()) {
+      if (fastFallback.isPresent()) {
+        return new SearchResult(Status.FEASIBLE_LIMIT, fastFallback, 1);
+      }
       return new SearchResult(Status.IMPOSSIBLE, Optional.empty(), 0);
     }
 
@@ -208,16 +371,18 @@ public final class RecipePlanner {
             Optional.of(replayPlan(cur, nodes, closure, stock)),
             expanded);
       }
-      if (expanded >= limits.maxStates() || workBudget[0] <= 0) {
-        if (incumbent != null) {
-          return new SearchResult(
-              Status.FEASIBLE_LIMIT,
-              Optional.of(replayPlan(incumbent, nodes, closure, stock)),
-              expanded);
-        }
-        return new SearchResult(Status.SEARCH_LIMIT, Optional.empty(), expanded);
+      if (expanded >= limits.maxStates()
+          || workBudget[0] <= 0
+          || ((expanded & 63) == 0 && System.nanoTime() >= deadlineNanos)) {
+        return finishWithFallback(incumbent, fastFallback, nodes, closure, stock, objective, expanded);
       }
       expanded++;
+
+      if (objective == Objective.FEWEST_BATCHES
+          && fastFallback.isPresent()
+          && cur.batches >= fastFallback.get().batches().size()) {
+        continue;
+      }
 
       // Transition 1: activate crafting table if needed and available.
       if (!cur.tableActive && closure.tableIndex >= 0 && cur.stock[closure.tableIndex] > 0) {
@@ -309,13 +474,7 @@ public final class RecipePlanner {
         }
       }
       if (workBudget[0] <= 0) {
-        if (incumbent != null) {
-          return new SearchResult(
-              Status.FEASIBLE_LIMIT,
-              Optional.of(replayPlan(incumbent, nodes, closure, stock)),
-              expanded);
-        }
-        return new SearchResult(Status.SEARCH_LIMIT, Optional.empty(), expanded);
+        return finishWithFallback(incumbent, fastFallback, nodes, closure, stock, objective, expanded);
       }
     }
 
@@ -323,8 +482,39 @@ public final class RecipePlanner {
       return new SearchResult(
           Status.OPTIMAL, Optional.of(replayPlan(incumbent, nodes, closure, stock)), expanded);
     }
+    if (fastFallback.isPresent()) {
+      return new SearchResult(Status.FEASIBLE_LIMIT, fastFallback, expanded);
+    }
     return new SearchResult(
         truncated[0] ? Status.SEARCH_LIMIT : Status.IMPOSSIBLE, Optional.empty(), expanded);
+  }
+
+  private static SearchResult finishWithFallback(
+      SearchNode incumbent,
+      Optional<DetailedPlan> fastFallback,
+      List<SearchNode> nodes,
+      Closure closure,
+      Map<String, Integer> stock,
+      Objective objective,
+      int expanded) {
+    if (incumbent != null) {
+      DetailedPlan incPlan = replayPlan(incumbent, nodes, closure, stock);
+      if (fastFallback.isPresent()
+          && compareCost(
+                  fastFallback.get().batches().size(),
+                  fastFallback.get().totalInitialConsumed(),
+                  incPlan.batches().size(),
+                  incPlan.totalInitialConsumed(),
+                  objective)
+              < 0) {
+        return new SearchResult(Status.FEASIBLE_LIMIT, fastFallback, expanded);
+      }
+      return new SearchResult(Status.FEASIBLE_LIMIT, Optional.of(incPlan), expanded);
+    }
+    if (fastFallback.isPresent()) {
+      return new SearchResult(Status.FEASIBLE_LIMIT, fastFallback, expanded);
+    }
+    return new SearchResult(Status.SEARCH_LIMIT, Optional.empty(), expanded);
   }
 
   /**
@@ -488,8 +678,17 @@ public final class RecipePlanner {
         }
       }
 
+      // Symmetry breaking: enforce non-decreasing item index across identical unassigned/assigned slots.
+      int minOpt = -1;
+      int maxOpt = Integer.MAX_VALUE;
+      for (int s = 0; s < slots.length; s++) {
+        if (assigned[s] == -1 || !Arrays.equals(slots[s], slots[bestSlot])) continue;
+        if (s < bestSlot) minOpt = Math.max(minOpt, assigned[s]);
+        else if (s > bestSlot) maxOpt = Math.min(maxOpt, assigned[s]);
+      }
+
       for (int opt : slots[bestSlot]) {
-        if (stock[opt] <= 0) continue;
+        if (opt < minOpt || opt > maxOpt || stock[opt] <= 0) continue;
         stock[opt]--;
         assigned[bestSlot] = opt;
         if (assignSlotMrv(batch, assigned, filled + 1)) return true;
@@ -574,31 +773,609 @@ public final class RecipePlanner {
     }
   }
 
-  private Closure buildClosure(String target, Map<String, Integer> stock, boolean initialTable) {
+  static boolean isCyclePrunedRecipe(
+      String recipeId, String target, List<List<String>> sortedSlots, Map<String, Integer> stock) {
+    if (recipeId == null || recipeId.isEmpty()) return false;
+    String lower = recipeId.toLowerCase(Locale.ROOT);
+    int colon = lower.indexOf(':');
+    String ns = colon >= 0 ? lower.substring(0, colon) : "";
+    boolean cyclicFamily =
+        (ns.equals("allthecompressed") && lower.contains("decompress"))
+            || ns.equals("compressium")
+            || ns.equals("compactblocks")
+            || (ns.equals("utilitarian")
+                && (lower.endsWith("_to_block") || lower.contains("uncompress")));
+    if (!cyclicFamily) return false;
+    if (target != null && !ns.isEmpty() && target.startsWith(ns + ":")) return false;
+    for (var opts : sortedSlots) {
+      for (String ing : opts) {
+        if (!ing.startsWith("minecraft:") && stock.getOrDefault(ing, 0) > 0) return false;
+      }
+    }
+    return true;
+  }
+
+  private ForwardReachable computeForwardReachable(
+      Map<String, Integer> stock, boolean initialTable, long deadlineNanos) {
+    boolean[] recipeReachable = new boolean[recipes.size()];
+    Set<String> reachableItems = new HashSet<>();
+    ArrayDeque<String> queue = new ArrayDeque<>();
+    Map<Integer, boolean[]> slotSat = new HashMap<>();
+    Map<Integer, Integer> remainingSlots = new HashMap<>();
+    List<Integer> pendingTableRecipes = new ArrayList<>();
+    boolean tableAvailable = initialTable || stock.getOrDefault(TABLE_ITEM, 0) > 0;
+
+    for (int rIdx : zeroSlotRecipes) {
+      IndexedRecipe r = recipes.get(rIdx);
+      if (r.amount < 1) continue;
+      if (!r.table || tableAvailable) {
+        recipeReachable[rIdx] = true;
+        if (reachableItems.add(r.output)) queue.add(r.output);
+        if (r.output.equals(TABLE_ITEM)) tableAvailable = true;
+      } else {
+        pendingTableRecipes.add(rIdx);
+      }
+    }
+
+    for (var e : stock.entrySet()) {
+      if (e.getValue() != null && e.getValue() > 0 && reachableItems.add(e.getKey())) {
+        queue.add(e.getKey());
+      }
+    }
+
+    int ops = 0;
+    while (!queue.isEmpty()) {
+      if ((++ops & 255) == 0 && System.nanoTime() >= deadlineNanos) return null;
+      String item = queue.removeFirst();
+      var refs = byIngredient.get(item);
+      if (refs == null) continue;
+      for (SlotRef ref : refs) {
+        int rIdx = ref.recipeIdx();
+        if (recipeReachable[rIdx]) continue;
+        IndexedRecipe r = recipes.get(rIdx);
+        if (r.amount < 1) continue;
+        boolean[] sat =
+            slotSat.computeIfAbsent(rIdx, k -> new boolean[recipes.get(k).uniqueGroupCount]);
+        if (sat[ref.slotIdx()]) continue;
+        sat[ref.slotIdx()] = true;
+        int left = remainingSlots.getOrDefault(rIdx, r.uniqueGroupCount) - 1;
+        remainingSlots.put(rIdx, left);
+        if (left == 0) {
+          if (!r.table || tableAvailable) {
+            recipeReachable[rIdx] = true;
+            if (reachableItems.add(r.output)) queue.add(r.output);
+            if (r.output.equals(TABLE_ITEM) && !tableAvailable) {
+              tableAvailable = true;
+              for (int pendingIdx : pendingTableRecipes) {
+                if (recipeReachable[pendingIdx]) continue;
+                recipeReachable[pendingIdx] = true;
+                IndexedRecipe pr = recipes.get(pendingIdx);
+                if (reachableItems.add(pr.output)) queue.add(pr.output);
+              }
+              pendingTableRecipes.clear();
+            }
+          } else {
+            pendingTableRecipes.add(rIdx);
+          }
+        }
+      }
+    }
+    return new ForwardReachable(recipeReachable, reachableItems);
+  }
+
+  private static boolean isRedundantSameTagConversion(
+      IndexedRecipe r, Set<String> parentOpts, Set<String> reachableItems) {
+    if (parentOpts == null || parentOpts.size() <= 1) return false;
+    if (r.sortedSlots.size() != 1 || r.amount > 1) return false;
+    for (String ing : r.sortedSlots.get(0)) {
+      if (reachableItems.contains(ing) && parentOpts.contains(ing)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int comparePreferredOption(String a, String b, Map<String, Integer> avail) {
+    int cmpStock = Integer.compare(avail.getOrDefault(b, 0), avail.getOrDefault(a, 0));
+    if (cmpStock != 0) return cmpStock;
+    int cmpNs = Integer.compare(a.startsWith("minecraft:") ? 0 : 1, b.startsWith("minecraft:") ? 0 : 1);
+    if (cmpNs != 0) return cmpNs;
+    return a.compareTo(b);
+  }
+
+  private Optional<DetailedPlan> tryDirectSingleRecipe(
+      String target,
+      int additional,
+      Map<String, Integer> stock,
+      boolean initialTable,
+      Objective objective,
+      Limits limits) {
+    var list = byOutput.get(target);
+    if (list == null || list.isEmpty()) return Optional.empty();
+    boolean hasStockTable = stock.getOrDefault(TABLE_ITEM, 0) > 0;
+    var candidates = new ArrayList<>(list);
+    candidates.sort(
+        Comparator.comparingInt((IndexedRecipe r) -> r.id.startsWith("minecraft:") ? 0 : 1)
+            .thenComparingInt(r -> r.table ? 1 : 0)
+            .thenComparingInt(r -> r.sortedSlots.size())
+            .thenComparing(r -> r.id));
+
+    DetailedPlan best = null;
+    IndexedRecipe bestRecipe = null;
+    for (var r : candidates) {
+      if (r.amount < 1) continue;
+      if (r.table && !initialTable && !hasStockTable) continue;
+      if (isCyclePrunedRecipe(r.id, target, r.sortedSlots, stock)) continue;
+      int batchesNeeded = (additional + r.amount - 1) / r.amount;
+      if (batchesNeeded < 1 || batchesNeeded > limits.maxBatches()) continue;
+      boolean activateTableFromStock = r.table && !initialTable;
+      if (batchesNeeded + (activateTableFromStock ? 1 : 0) > limits.maxStates()) continue;
+
+      Map<String, Integer> avail = new HashMap<>(stock);
+      Map<String, Integer> consumed = new HashMap<>();
+      if (activateTableFromStock) {
+        if (avail.getOrDefault(TABLE_ITEM, 0) < 1) continue;
+        avail.put(TABLE_ITEM, avail.get(TABLE_ITEM) - 1);
+        consumed.merge(TABLE_ITEM, 1, Integer::sum);
+      }
+      List<String> batchIds = new ArrayList<>(batchesNeeded);
+      List<Batch> steps = new ArrayList<>(batchesNeeded);
+      boolean ok = true;
+      for (int b = 0; b < batchesNeeded && ok; b++) {
+        int slotCount = r.sortedSlots.size();
+        String[] picked = new String[slotCount];
+        boolean[] doneSlot = new boolean[slotCount];
+        for (int filled = 0; filled < slotCount; filled++) {
+          int bestSlot = -1;
+          int bestAvailOpts = Integer.MAX_VALUE;
+          for (int s = 0; s < slotCount; s++) {
+            if (doneSlot[s]) continue;
+            int countOpts = 0;
+            for (String ing : r.sortedSlots.get(s)) {
+              if (avail.getOrDefault(ing, 0) > 0) countOpts++;
+            }
+            if (countOpts == 0) {
+              ok = false;
+              break;
+            }
+            if (countOpts < bestAvailOpts) {
+              bestAvailOpts = countOpts;
+              bestSlot = s;
+              if (countOpts == 1) break;
+            }
+          }
+          if (!ok || bestSlot < 0) break;
+          String chosen = null;
+          for (String ing : r.sortedSlots.get(bestSlot)) {
+            if (avail.getOrDefault(ing, 0) <= 0) continue;
+            if (chosen == null || comparePreferredOption(ing, chosen, avail) < 0) {
+              chosen = ing;
+            }
+          }
+          if (chosen == null) {
+            ok = false;
+            break;
+          }
+          avail.put(chosen, avail.get(chosen) - 1);
+          consumed.merge(chosen, 1, Integer::sum);
+          picked[bestSlot] = chosen;
+          doneSlot[bestSlot] = true;
+        }
+        if (ok) {
+          batchIds.add(r.id);
+          steps.add(new Batch(r.id, List.of(picked), r.table));
+        }
+      }
+      if (!ok) continue;
+      Map<String, Integer> rem = new LinkedHashMap<>();
+      for (var e : avail.entrySet())
+        if (e.getValue() > 0 || stock.containsKey(e.getKey())) rem.put(e.getKey(), e.getValue());
+      rem.merge(target, batchesNeeded * r.amount, Integer::sum);
+      Map<String, Use> uses = new LinkedHashMap<>();
+      int totalInit = 0;
+      for (var e : consumed.entrySet()) {
+        uses.put(e.getKey(), new Use(e.getKey(), e.getValue(), 0));
+        totalInit += e.getValue();
+      }
+      DetailedPlan candPlan =
+          new DetailedPlan(
+              List.copyOf(batchIds),
+              List.copyOf(steps),
+              Collections.unmodifiableMap(rem),
+              activateTableFromStock,
+              Collections.unmodifiableMap(consumed),
+              Collections.unmodifiableMap(uses),
+              totalInit);
+      if (best == null
+          || compareCost(
+                  candPlan.batches().size(),
+                  candPlan.totalInitialConsumed(),
+                  best.batches().size(),
+                  best.totalInitialConsumed(),
+                  objective)
+              < 0
+          || (compareCost(
+                  candPlan.batches().size(),
+                  candPlan.totalInitialConsumed(),
+                  best.batches().size(),
+                  best.totalInitialConsumed(),
+                  objective)
+              == 0
+              && compareDirectTie(r, bestRecipe) < 0)) {
+        best = candPlan;
+        bestRecipe = r;
+      }
+    }
+    return Optional.ofNullable(best);
+  }
+
+  private static int compareDirectTie(IndexedRecipe a, IndexedRecipe b) {
+    int c = Integer.compare(a.id.startsWith("minecraft:") ? 0 : 1, b.id.startsWith("minecraft:") ? 0 : 1);
+    if (c != 0) return c;
+    c = Integer.compare(a.table ? 1 : 0, b.table ? 1 : 0);
+    if (c != 0) return c;
+    c = Integer.compare(a.sortedSlots.size(), b.sortedSlots.size());
+    if (c != 0) return c;
+    return a.id.compareTo(b.id);
+  }
+
+  private Optional<DetailedPlan> tryGoalDirectedPlan(
+      String target,
+      int additional,
+      Map<String, Integer> stock,
+      boolean initialTable,
+      ForwardReachable forward,
+      Limits limits,
+      long deadlineNanos) {
+    final int maxDepth = 6;
+    final int maxNodes = Math.min(256, limits.maxStates());
+    int[] nodesUsed = {0};
+
+    class BackSolver {
+      boolean produceItem(
+          String goal,
+          int needed,
+          Set<String> parentOpts,
+          Map<String, Integer> avail,
+          boolean[] tableActive,
+          List<String> outBatches,
+          Set<String> visiting,
+          int depth) {
+        if (needed <= 0) return true;
+        if (depth > maxDepth || ++nodesUsed[0] > maxNodes || System.nanoTime() >= deadlineNanos) {
+          return false;
+        }
+        if (avail.getOrDefault(goal, 0) >= needed) return true;
+        if (visiting.contains(goal)) return false;
+        var rawRecipes = byOutput.get(goal);
+        if (rawRecipes == null || rawRecipes.isEmpty()) return false;
+
+        List<IndexedRecipe> cands = new ArrayList<>();
+        for (var r : rawRecipes) {
+          if (r.amount < 1 || !forward.recipeReachable()[r.index]) continue;
+          if (isCyclePrunedRecipe(r.id, target, r.sortedSlots, stock)) continue;
+          if (!goal.equals(target)
+              && !goal.equals(TABLE_ITEM)
+              && isRedundantSameTagConversion(r, parentOpts, forward.reachableItems())) continue;
+          cands.add(r);
+        }
+        cands.sort(
+            Comparator.comparingInt((IndexedRecipe r) -> r.id.startsWith("minecraft:") ? 0 : 1)
+                .thenComparingInt(r -> (r.table && !tableActive[0]) ? 1 : 0)
+                .thenComparingInt(r -> r.sortedSlots.size())
+                .thenComparingInt(r -> -r.amount)
+                .thenComparing(r -> r.id));
+
+        int tried = 0;
+        for (var r : cands) {
+          if (tried >= 8 || nodesUsed[0] > maxNodes || System.nanoTime() >= deadlineNanos) break;
+          tried++;
+          Map<String, Integer> snapAvail = new HashMap<>(avail);
+          boolean[] snapTable = {tableActive[0]};
+          List<String> snapBatches = new ArrayList<>(outBatches);
+          visiting.add(goal);
+          boolean ok = true;
+          int deficit = needed - snapAvail.getOrDefault(goal, 0);
+          int batchesNeeded = (deficit + r.amount - 1) / r.amount;
+          if (snapBatches.size() + batchesNeeded > limits.maxBatches()) {
+            ok = false;
+          }
+          for (int b = 0; b < batchesNeeded && ok; b++) {
+            if (r.table && !snapTable[0]) {
+              if (snapAvail.getOrDefault(TABLE_ITEM, 0) <= 0) {
+                if (!produceItem(
+                    TABLE_ITEM, 1, null, snapAvail, snapTable, snapBatches, visiting, depth + 1)) {
+                  ok = false;
+                  break;
+                }
+              }
+              int tCount = snapAvail.getOrDefault(TABLE_ITEM, 0);
+              if (tCount <= 0) {
+                ok = false;
+                break;
+              }
+              snapAvail.put(TABLE_ITEM, tCount - 1);
+              snapTable[0] = true;
+            }
+            // Reserve/craft ingredients for one batch of r: prefer already in-stock variants first.
+            List<Integer> missingSlots = new ArrayList<>();
+            List<String> chosenNow = new ArrayList<>();
+            for (int s = 0; s < r.sortedSlots.size(); s++) {
+              String pick = null;
+              for (String opt : r.sortedSlots.get(s)) {
+                if (snapAvail.getOrDefault(opt, 0) <= 0) continue;
+                if (pick == null || comparePreferredOption(opt, pick, snapAvail) < 0) pick = opt;
+              }
+              if (pick != null) {
+                snapAvail.put(pick, snapAvail.get(pick) - 1);
+                chosenNow.add(pick);
+              } else {
+                missingSlots.add(s);
+              }
+            }
+            for (int s : missingSlots) {
+              var opts = r.sortedSlots.get(s);
+              var optSet = r.ingredients.get(s);
+              // Re-check stock first (an earlier missing slot may have crafted extra items).
+              String stocked = null;
+              for (String opt : opts) {
+                if (snapAvail.getOrDefault(opt, 0) <= 0) continue;
+                if (stocked == null || comparePreferredOption(opt, stocked, snapAvail) < 0) {
+                  stocked = opt;
+                }
+              }
+              if (stocked != null) {
+                snapAvail.put(stocked, snapAvail.get(stocked) - 1);
+                continue;
+              }
+              List<String> subCands = new ArrayList<>();
+              for (String opt : opts) {
+                if (forward.reachableItems().contains(opt)
+                    && byOutput.containsKey(opt)
+                    && !visiting.contains(opt)) {
+                  subCands.add(opt);
+                }
+              }
+              subCands.sort((a, b2) -> {
+                int na = a.startsWith("minecraft:") ? 0 : 1;
+                int nb = b2.startsWith("minecraft:") ? 0 : 1;
+                return na != nb ? Integer.compare(na, nb) : a.compareTo(b2);
+              });
+              boolean slotOk = false;
+              int subTried = 0;
+              for (String opt : subCands) {
+                if (subTried >= 6) break;
+                subTried++;
+                Map<String, Integer> subAvail = new HashMap<>(snapAvail);
+                boolean[] subTable = {snapTable[0]};
+                List<String> subBatches = new ArrayList<>(snapBatches);
+                if (produceItem(
+                    opt, 1, optSet, subAvail, subTable, subBatches, visiting, depth + 1)) {
+                  if (subAvail.getOrDefault(opt, 0) > 0) {
+                    subAvail.put(opt, subAvail.get(opt) - 1);
+                    snapAvail = subAvail;
+                    snapTable[0] = subTable[0];
+                    snapBatches = subBatches;
+                    slotOk = true;
+                    break;
+                  }
+                }
+              }
+              if (!slotOk) {
+                ok = false;
+                break;
+              }
+            }
+            if (!ok) break;
+            snapAvail.merge(r.output, r.amount, Integer::sum);
+            snapBatches.add(r.id);
+            if (snapBatches.size() > limits.maxBatches()) {
+              ok = false;
+              break;
+            }
+          }
+          visiting.remove(goal);
+          if (ok && snapAvail.getOrDefault(goal, 0) >= needed) {
+            avail.clear();
+            avail.putAll(snapAvail);
+            tableActive[0] = snapTable[0];
+            outBatches.clear();
+            outBatches.addAll(snapBatches);
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+
+    Map<String, Integer> avail = new HashMap<>();
+    for (var e : stock.entrySet()) {
+      if (e.getValue() != null && e.getValue() > 0) avail.put(e.getKey(), e.getValue());
+    }
+    boolean[] tableActive = {initialTable};
+    List<String> batches = new ArrayList<>();
+    int goalStock = avail.getOrDefault(target, 0) + additional;
+    if (!new BackSolver()
+        .produceItem(target, goalStock, null, avail, tableActive, batches, new HashSet<>(), 0)) {
+      return Optional.empty();
+    }
+    Optional<DetailedPlan> replayed =
+        verifyAndReplayPlan(batches, target, additional, stock, initialTable, limits);
+    if (replayed.isPresent()
+        && replayed.get().batches().size() + (replayed.get().needsTable() ? 1 : 0)
+            > limits.maxStates()) {
+      return Optional.empty();
+    }
+    return replayed;
+  }
+
+  private Optional<DetailedPlan> verifyAndReplayPlan(
+      List<String> batchIds,
+      String target,
+      int additional,
+      Map<String, Integer> initialStock,
+      boolean initialTable,
+      Limits limits) {
+    if (batchIds.isEmpty() || batchIds.size() > limits.maxBatches()) return Optional.empty();
+    var simInit = new HashMap<String, Integer>();
+    for (var e : initialStock.entrySet()) {
+      if (e.getValue() != null && e.getValue() > 0) simInit.put(e.getKey(), e.getValue());
+    }
+    var simCrafted = new HashMap<String, Integer>();
+    var usedInit = new HashMap<String, Integer>();
+    var usedCrafted = new HashMap<String, Integer>();
+    var steps = new ArrayList<Batch>(batchIds.size());
+    boolean tableActive = initialTable;
+    boolean needsTable = false;
+
+    for (String id : batchIds) {
+      var r = byId.get(id);
+      if (r == null || r.amount < 1) return Optional.empty();
+      if (r.table && !tableActive) {
+        int tableAvail =
+            simInit.getOrDefault(TABLE_ITEM, 0) + simCrafted.getOrDefault(TABLE_ITEM, 0);
+        if (tableAvail < 1) return Optional.empty();
+        consumeTracked(TABLE_ITEM, simInit, simCrafted, usedInit, usedCrafted);
+        tableActive = true;
+        needsTable = true;
+      }
+      int slotCount = r.sortedSlots.size();
+      String[] picked = new String[slotCount];
+      boolean[] done = new boolean[slotCount];
+      for (int filled = 0; filled < slotCount; filled++) {
+        int bestSlot = -1;
+        int bestAvail = Integer.MAX_VALUE;
+        for (int s = 0; s < slotCount; s++) {
+          if (done[s]) continue;
+          int cnt = 0;
+          for (String opt : r.sortedSlots.get(s)) {
+            if (simInit.getOrDefault(opt, 0) + simCrafted.getOrDefault(opt, 0) > 0) cnt++;
+          }
+          if (cnt == 0) return Optional.empty();
+          if (cnt < bestAvail) {
+            bestAvail = cnt;
+            bestSlot = s;
+            if (cnt == 1) break;
+          }
+        }
+        String chosen = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (String opt : r.sortedSlots.get(bestSlot)) {
+          int cAvail = simCrafted.getOrDefault(opt, 0);
+          int iAvail = simInit.getOrDefault(opt, 0);
+          int tot = cAvail + iAvail;
+          if (tot <= 0) continue;
+          int score = (cAvail > 0 ? 1_000_000 : 0) + (opt.startsWith("minecraft:") ? 100_000 : 0) + tot;
+          if (chosen == null || score > bestScore || (score == bestScore && opt.compareTo(chosen) < 0)) {
+            chosen = opt;
+            bestScore = score;
+          }
+        }
+        if (chosen == null) return Optional.empty();
+        consumeTracked(chosen, simInit, simCrafted, usedInit, usedCrafted);
+        picked[bestSlot] = chosen;
+        done[bestSlot] = true;
+      }
+      simCrafted.merge(r.output, r.amount, Integer::sum);
+      steps.add(new Batch(r.id, List.of(picked), r.table));
+    }
+
+    int finalTarget =
+        simInit.getOrDefault(target, 0) + simCrafted.getOrDefault(target, 0);
+    if (finalTarget < Math.max(0, initialStock.getOrDefault(target, 0)) + additional) {
+      return Optional.empty();
+    }
+    var remaining = new HashMap<String, Integer>();
+    for (var e : simInit.entrySet()) {
+      if (e.getValue() > 0 || initialStock.containsKey(e.getKey())) {
+        remaining.merge(e.getKey(), e.getValue(), Integer::sum);
+      }
+    }
+    for (var e : simCrafted.entrySet()) {
+      remaining.merge(e.getKey(), e.getValue(), Integer::sum);
+    }
+    var consumed = new HashMap<String, Integer>();
+    int totalInit = 0;
+    for (var e : usedInit.entrySet()) {
+      if (e.getValue() > 0) {
+        consumed.put(e.getKey(), e.getValue());
+        totalInit += e.getValue();
+      }
+    }
+    var uses = new HashMap<String, Use>();
+    var allUsed = new HashSet<String>(usedInit.keySet());
+    allUsed.addAll(usedCrafted.keySet());
+    for (String item : allUsed) {
+      uses.put(
+          item,
+          new Use(item, usedInit.getOrDefault(item, 0), usedCrafted.getOrDefault(item, 0)));
+    }
+    return Optional.of(
+        new DetailedPlan(
+            List.copyOf(batchIds),
+            List.copyOf(steps),
+            Map.copyOf(remaining),
+            needsTable,
+            Map.copyOf(consumed),
+            Map.copyOf(uses),
+            totalInit));
+  }
+
+  private Closure buildClosure(
+      String target,
+      Map<String, Integer> stock,
+      boolean initialTable,
+      ForwardReachable forward,
+      long deadlineNanos) {
+    record QueueItem(String item, Set<String> parentOpts) {}
     var visitedItems = new LinkedHashSet<String>();
+    var expandedUnrestricted = new HashSet<String>();
+    var expandedRestricted = new HashSet<String>();
     var relevantRecipes = new LinkedHashSet<Integer>();
-    var queue = new ArrayDeque<String>();
+    var queue = new ArrayDeque<QueueItem>();
     visitedItems.add(target);
-    queue.add(target);
+    queue.add(new QueueItem(target, null));
 
     boolean addedTable = false;
+    int ops = 0;
     while (!queue.isEmpty()) {
-      String out = queue.removeFirst();
+      if ((++ops & 63) == 0 && System.nanoTime() >= deadlineNanos) return null;
+      QueueItem cur = queue.removeFirst();
+      String out = cur.item();
+      boolean unrestricted = cur.parentOpts() == null || cur.parentOpts().size() <= 1;
+      if (unrestricted) {
+        if (!expandedUnrestricted.add(out)) continue;
+      } else {
+        if (expandedUnrestricted.contains(out) || !expandedRestricted.add(out)) continue;
+      }
       var list = byOutput.get(out);
       if (list == null) continue;
       for (var r : list) {
-        if (r.amount < 1) continue;
-        relevantRecipes.add(recipes.indexOf(r));
+        if (r.amount < 1 || !forward.recipeReachable()[r.index]) continue;
+        if (isCyclePrunedRecipe(r.id, target, r.sortedSlots, stock)) continue;
+        if (!unrestricted
+            && !out.equals(target)
+            && !out.equals(TABLE_ITEM)
+            && isRedundantSameTagConversion(r, cur.parentOpts(), forward.reachableItems())) {
+          continue;
+        }
+        relevantRecipes.add(r.index);
         if (r.table && !initialTable && !addedTable) {
           addedTable = true;
-          if (visitedItems.add(TABLE_ITEM)) queue.add(TABLE_ITEM);
+          if (visitedItems.add(TABLE_ITEM)) queue.add(new QueueItem(TABLE_ITEM, null));
         }
-        for (var opts : r.sortedSlots) {
-          for (String ing : opts) {
+        for (int s = 0; s < r.sortedSlots.size(); s++) {
+          Set<String> optSet = r.ingredients.get(s);
+          for (String ing : r.sortedSlots.get(s)) {
+            if (!forward.reachableItems().contains(ing)) continue;
             boolean producible = byOutput.containsKey(ing);
-            boolean stocked = stock.getOrDefault(ing, 0) > 0;
-            if ((producible || stocked) && visitedItems.add(ing)) {
-              queue.add(ing);
+            visitedItems.add(ing);
+            if (producible) {
+              if (optSet.size() <= 1 && !expandedUnrestricted.contains(ing)) {
+                queue.add(new QueueItem(ing, null));
+              } else if (!expandedUnrestricted.contains(ing) && !expandedRestricted.contains(ing)) {
+                queue.add(new QueueItem(ing, optSet));
+              }
             }
           }
         }

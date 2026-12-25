@@ -45,6 +45,10 @@ public final class Actions {
 
     abstract void tick();
 
+    boolean allowedDuringRecovery() {
+      return false;
+    }
+
     void child(String tool, JsonObject args, Consumer<String> continuation) {
       if (job != this || awaitingChild) return;
       long token = ++childToken;
@@ -202,7 +206,7 @@ public final class Actions {
             SurvivalPolicy.critical(mc().player.getMaxHealth()),
             Store.config.testIgnoreLowHealth)
         && !HealthRecovery.active()
-        && !(job instanceof EatJob)) {
+        && !HealthRecovery.preservesActiveJob(job)) {
       job.finish("失败：[RECOVERY_REQUIRED] 生命偏低，停止当前作业，先观察并恢复。");
       return;
     }
@@ -263,6 +267,19 @@ public final class Actions {
     o.addProperty("y", p.getY());
     o.addProperty("z", p.getZ());
     o.addProperty("job", status);
+    int freeSlots = 0;
+    for (int i = 0; i < p.getInventory().items.size(); i++) {
+      if (p.getInventory().items.get(i).isEmpty()) freeSlots++;
+    }
+    o.addProperty("free_inventory_slots", freeSlots);
+    WorldTimeTracker.append(o);
+    if (p.fishing != null) {
+      var fishing = new JsonObject();
+      fishing.addProperty("hook_id", p.fishing.getId());
+      Boolean biting = FishingSignal.biting(p.fishing);
+      if (biting != null) fishing.addProperty("biting", biting);
+      o.add("fishing", fishing);
+    }
     o.add("menu_summary", menuSummary());
     o.addProperty("details", "inspect_menu offset/limit; inspect_gui; observe compact=false");
     return o;
@@ -273,7 +290,7 @@ public final class Actions {
     var m = mc().player.containerMenu;
     int slots = 0, empty = 0;
     for (var s : m.slots)
-      if (s.container != mc().player.getInventory()) {
+      if (!PlayerSlots.isPlayer(s, mc().player.getInventory())) {
         slots++;
         if (!s.hasItem()) empty++;
       }
@@ -324,6 +341,7 @@ public final class Actions {
     o.addProperty("health", p.getHealth());
     o.addProperty("max_health", p.getMaxHealth());
     o.addProperty("food", p.getFoodData().getFoodLevel());
+    WorldTimeTracker.append(o);
     o.addProperty("job", ActionSummary.describe(status));
     o.add("local_execution", LocalExecutor.observe());
     JsonArray inv = new JsonArray();
@@ -412,9 +430,40 @@ public final class Actions {
     if (!s.isEmpty()) {
       o.addProperty("name", s.getHoverName().getString());
       o.addProperty("fingerprint", WorldSense.fingerprint(s));
-      if (s.hasTag()) o.addProperty("nbt", Rules.clean(s.getTag().toString(), 1800));
+      var dur = ToolDurabilityPolicy.inspectStack(s);
+      if (dur != null) {
+        o.addProperty("damage", dur.damage());
+        o.addProperty("max_damage", dur.maxDamage());
+        o.addProperty("remaining", dur.remaining());
+        o.addProperty("durability_pct", dur.durabilityPct());
+        if (dur.lowWarning()) o.addProperty("low_durability", true);
+        if (dur.criticalStop()) o.addProperty("critical_durability", true);
+      }
+      if (NeoItemCompat.hasTag(s)) o.addProperty("nbt", NeoItemCompat.tagString(s, 1800));
     }
     return o;
+  }
+
+  public static JsonArray lowDurabilityTools() {
+    JsonArray arr = new JsonArray();
+    var p = mc().player;
+    if (p == null) return arr;
+    for (int i = 0; i < 36; i++) {
+      ItemStack s = p.getInventory().getItem(i);
+      var dur = ToolDurabilityPolicy.inspectStack(s);
+      if (dur == null || !dur.lowWarning()) continue;
+      JsonObject v = new JsonObject();
+      v.addProperty("slot", i);
+      v.addProperty("id", BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
+      v.addProperty("name", s.getHoverName().getString());
+      v.addProperty("damage", dur.damage());
+      v.addProperty("max_damage", dur.maxDamage());
+      v.addProperty("remaining", dur.remaining());
+      v.addProperty("durability_pct", dur.durabilityPct());
+      v.addProperty("critical_durability", dur.criticalStop());
+      arr.add(v);
+    }
+    return arr;
   }
 
   private static JsonObject describeSlot(int i) {
@@ -422,15 +471,17 @@ public final class Actions {
     var slot = p.containerMenu.slots.get(i);
     JsonObject v = item(slot.getItem());
     v.addProperty("menu_slot", i);
+    boolean isPlayer = PlayerSlots.isPlayer(slot, p.getInventory());
+    int playerIdx = isPlayer ? PlayerSlots.slotIndex(slot, p.getInventory()) : -1;
     v.addProperty(
         "role",
-        slot.container == p.getInventory()
-            ? (slot.getContainerSlot() >= 0 && slot.getContainerSlot() <= 40
+        isPlayer
+            ? (playerIdx >= 0 && playerIdx <= 40
                 ? "player_"
-                    + InventoryLayout.role(InventoryLayout.menuSlot(slot.getContainerSlot()))
+                    + InventoryLayout.role(InventoryLayout.menuSlot(playerIdx))
                 : "player_extra")
             : MenuRefresh.role(i));
-    v.addProperty("player_inventory", slot.container == p.getInventory());
+    v.addProperty("player_inventory", isPlayer);
     v.addProperty("container_slot", slot.getContainerSlot());
     v.addProperty("x", slot.x);
     v.addProperty("y", slot.y);
@@ -446,7 +497,7 @@ public final class Actions {
     }
     v.addProperty("can_pickup", slot.mayPickup(p));
     v.addProperty("max_stack", slot.getMaxStackSize());
-    if (Store.config.wirelessTerminalAdapt && slot.container != p.getInventory()) {
+    if (Store.config.wirelessTerminalAdapt && !isPlayer) {
       String semId = "";
       try {
         Object sem =
@@ -474,8 +525,7 @@ public final class Actions {
     }
     if (!p.containerMenu.getCarried().isEmpty())
       v.addProperty("accepts_cursor", slot.mayPlace(p.containerMenu.getCarried()));
-    if (QedStationContract.isKnownMenu(p.containerMenu.getClass().getName())
-        && slot.container != p.getInventory()) {
+    if (QedStationContract.isKnownMenu(p.containerMenu.getClass().getName()) && !isPlayer) {
       v.addProperty("machine_slot_role", QedStationContract.roleForMenuSlot(i));
     }
     return v;
@@ -498,15 +548,32 @@ public final class Actions {
     o.addProperty("total_slots", menu.slots.size());
     o.add("cursor_stack", item(menu.getCarried()));
     JsonArray slots = new JsonArray();
+    int containerSlots = 0, containerEmpty = 0, playerEmptySlots = 0;
+    for (int i = 0; i < menu.slots.size(); i++) {
+      var s = menu.slots.get(i);
+      if (PlayerSlots.isPlayer(s, mc().player.getInventory())) {
+        if (PlayerSlots.isPlayerMainOrHotbar(s, mc().player.getInventory()) && !s.hasItem()) {
+          playerEmptySlots++;
+        }
+      } else {
+        containerSlots++;
+        if (!s.hasItem()) containerEmpty++;
+      }
+    }
     for (int i = Math.max(0, offset); i < Math.min(menu.slots.size(), offset + limit); i++)
       slots.add(describeSlot(i));
     o.add("slots", slots);
+    o.addProperty("container_slots", containerSlots);
+    o.addProperty("container_empty", containerEmpty);
+    o.addProperty("container_occupied", Math.max(0, containerSlots - containerEmpty));
+    o.addProperty("container_full", containerSlots > 0 && containerEmpty == 0);
+    o.addProperty("player_empty_slots", playerEmptySlots);
     o.addProperty("menu_sync", MenuContext.syncStatus());
     if (QedStationContract.isKnownMenu(menu.getClass().getName())) {
       var nonPlayer = new ArrayList<QedStationContract.SlotInfo>();
       for (int i = 0; i < menu.slots.size(); i++) {
         var slot = menu.slots.get(i);
-        if (slot.container != mc().player.getInventory()) {
+        if (!PlayerSlots.isPlayer(slot, mc().player.getInventory())) {
           nonPlayer.add(new QedStationContract.SlotInfo(i, slot.getContainerSlot()));
         }
       }
@@ -587,7 +654,7 @@ public final class Actions {
   private static String inventorySnapshot() {
     JsonArray a = new JsonArray();
     for (var slot : mc().player.containerMenu.slots)
-      if (slot.container != mc().player.getInventory() && !slot.getItem().isEmpty())
+      if (!PlayerSlots.isPlayer(slot, mc().player.getInventory()) && !slot.getItem().isEmpty())
         a.add(item(slot.getItem()));
     return Rules.clean(a.toString(), 20000);
   }
@@ -752,8 +819,8 @@ public final class Actions {
         && !args.has("place")) {
       BlockPos surface =
           ColumnProbe.nearest(
-              args.get("x").getAsInt(),
-              args.get("z").getAsInt(),
+              SkillCatalog.boundedFloor(args, "x", 0, -30_000_000, 30_000_000),
+              SkillCatalog.boundedFloor(args, "z", 0, -30_000_000, 30_000_000),
               mc().player.blockPosition().getY(),
               32);
       if (surface == null)
@@ -783,9 +850,9 @@ public final class Actions {
     if (!args.has("x") || !args.has("y") || !args.has("z"))
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 请指定 place、object 或完整 x/y/z");
     return new BlockPos(
-        SkillCatalog.bounded(args, "x", 0, -30_000_000, 30_000_000),
-        SkillCatalog.bounded(args, "y", 0, -30_000_000, 30_000_000),
-        SkillCatalog.bounded(args, "z", 0, -30_000_000, 30_000_000));
+        SkillCatalog.boundedFloor(args, "x", 0, -30_000_000, 30_000_000),
+        SkillCatalog.boundedFloor(args, "y", 0, -30_000_000, 30_000_000),
+        SkillCatalog.boundedFloor(args, "z", 0, -30_000_000, 30_000_000));
   }
 
   public static void transfer(

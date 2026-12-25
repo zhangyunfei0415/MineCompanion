@@ -113,7 +113,84 @@ public final class DismantleCatalog {
           "create:shaft",
           "create:cogwheel",
           "create:large_cogwheel",
-          "create:depot");
+          "create:depot",
+          "exdeorum:infested_leaves",
+          "pipez:item_pipe",
+          "pipez:fluid_pipe",
+          "pipez:energy_pipe",
+          "pipez:gas_pipe",
+          "pipez:universal_pipe",
+          "ae2:growth_accelerator",
+          "ae2:cable_bus",
+          "fluxnetworks:flux_plug",
+          "fluxnetworks:flux_point",
+          "laserio:laser_node",
+          "mekanism:basic_universal_cable",
+          "mekanism:advanced_universal_cable",
+          "mekanism:elite_universal_cable",
+          "mekanism:ultimate_universal_cable",
+          "mekanism:basic_mechanical_pipe",
+          "mekanism:advanced_mechanical_pipe",
+          "mekanism:elite_mechanical_pipe",
+          "mekanism:ultimate_mechanical_pipe",
+          "mekanism:basic_pressurized_tube",
+          "mekanism:advanced_pressurized_tube",
+          "mekanism:elite_pressurized_tube",
+          "mekanism:ultimate_pressurized_tube",
+          "mekanism:basic_logistical_transporter",
+          "mekanism:advanced_logistical_transporter",
+          "mekanism:elite_logistical_transporter",
+          "mekanism:ultimate_logistical_transporter",
+          "mekanism:basic_thermodynamic_conductor",
+          "mekanism:advanced_thermodynamic_conductor",
+          "mekanism:elite_thermodynamic_conductor",
+          "mekanism:ultimate_thermodynamic_conductor",
+          "mekanism:restrictive_transporter",
+          "mekanism:diversion_transporter",
+          "powah:energy_cable_starter",
+          "powah:energy_cable_basic",
+          "powah:energy_cable_hardened",
+          "powah:energy_cable_blazing",
+          "powah:energy_cable_niotic",
+          "powah:energy_cable_spirited",
+          "powah:energy_cable_nitro",
+          "powah:thermo_generator_starter",
+          "powah:thermo_generator_basic",
+          "powah:thermo_generator_hardened",
+          "powah:thermo_generator_blazing",
+          "powah:thermo_generator_niotic",
+          "powah:thermo_generator_spirited",
+          "powah:thermo_generator_nitro",
+          "powah:solar_panel_starter",
+          "powah:solar_panel_basic",
+          "powah:solar_panel_hardened",
+          "powah:solar_panel_blazing",
+          "powah:solar_panel_niotic",
+          "powah:solar_panel_spirited",
+          "powah:solar_panel_nitro",
+          "powah:magmator_starter",
+          "powah:magmator_basic",
+          "powah:magmator_hardened",
+          "powah:magmator_blazing",
+          "powah:magmator_niotic",
+          "powah:magmator_spirited",
+          "powah:magmator_nitro",
+          "powah:energizing_rod_starter",
+          "powah:energizing_rod_basic",
+          "powah:energizing_rod_hardened",
+          "powah:energizing_rod_blazing",
+          "powah:energizing_rod_niotic",
+          "powah:energizing_rod_spirited",
+          "powah:energizing_rod_nitro",
+          "powah:ender_gate_starter",
+          "powah:ender_gate_basic",
+          "powah:ender_gate_hardened",
+          "powah:ender_gate_blazing",
+          "powah:ender_gate_niotic",
+          "powah:ender_gate_spirited",
+          "powah:ender_gate_nitro");
+
+  private static final List<String> BUILT_IN_SAFE_PREFIXES = List.of("growthacceleratortiers:");
 
   /** Never unlocked, even when a hand-edited file lists them. */
   private static final Set<String> HARD_REFUSED =
@@ -124,7 +201,20 @@ public final class DismantleCatalog {
           "minecraft:repeating_command_block",
           "minecraft:chain_command_block",
           "minecraft:barrier",
-          "minecraft:end_portal_frame");
+          "minecraft:end_portal_frame",
+          "minecraft:budding_amethyst");
+
+  private static final List<String> HARD_REFUSED_PREFIXES = List.of("geore:budding_");
+
+  public static boolean isHardRefused(String id) {
+    String norm = normalize(id);
+    if (norm.isEmpty()) return false;
+    if (HARD_REFUSED.contains(norm)) return true;
+    for (String prefix : HARD_REFUSED_PREFIXES) {
+      if (norm.startsWith(prefix)) return true;
+    }
+    return false;
+  }
 
   private static List<Entry> loaded = builtIn();
   private static boolean readYet;
@@ -156,8 +246,11 @@ public final class DismantleCatalog {
   public static synchronized boolean allows(String id) {
     bindDefault();
     String norm = normalize(id);
-    if (norm.isEmpty() || HARD_REFUSED.contains(norm)) return false;
+    if (norm.isEmpty() || isHardRefused(norm)) return false;
     for (Entry e : loaded) if (e.id().equals(norm)) return e.dropsVerified();
+    for (String prefix : BUILT_IN_SAFE_PREFIXES) {
+      if (norm.startsWith(prefix)) return true;
+    }
     return false;
   }
 
@@ -171,7 +264,7 @@ public final class DismantleCatalog {
     bindDefault();
     String norm = normalize(id);
     if (norm.isEmpty() || !norm.contains(":")) return "";
-    if (HARD_REFUSED.contains(norm)) return "；该方块属永久保护项，不通过白名单放行。";
+    if (isHardRefused(norm)) return "；该方块属永久保护项，不通过白名单放行。";
     Entry known = find(norm);
     String file = "config/logistics-companion/" + FILE;
     if (known != null)
@@ -249,7 +342,7 @@ public final class DismantleCatalog {
         if (!el.isJsonObject()) continue;
         JsonObject o = el.getAsJsonObject();
         String id = normalize(str(o, "id"));
-        if (!valid(id) || HARD_REFUSED.contains(id)) continue;
+        if (!valid(id) || isHardRefused(id)) continue;
         String risk = str(o, "risk").strip().toUpperCase(Locale.ROOT);
         boolean verified =
             o.has("drops_verified")

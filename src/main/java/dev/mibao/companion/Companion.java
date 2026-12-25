@@ -215,6 +215,7 @@ public final class Companion {
     }
     if (e.phase != TickEvent.Phase.END) return;
     PlayerControls.completedVanillaTick();
+    guarded("WorldTimeTracker", WorldTimeTracker::tick);
     Minecraft mc = Minecraft.getInstance();
     while (PANEL.consumeClick()) mc.setScreen(new WorkbenchScreen());
     while (QUICK_START.consumeClick()) WatchMode.startWatching();
@@ -466,6 +467,7 @@ public final class Companion {
   @SubscribeEvent
   public void manualMenuClick(
       net.minecraftforge.client.event.ScreenEvent.MouseButtonPressed.Pre e) {
+    if (GameInputJob.injecting) return;
     if (Cooperation.active()
         && e.getScreen()
             instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen)
@@ -509,7 +511,10 @@ public final class Companion {
     ChatBuffer.record(
         Store.scope(), chatKind, senderName, senderUuidStr, text, System.currentTimeMillis());
     HarnessController.chatEvent(chatKind, senderName, text);
-    if (e instanceof ClientChatReceivedEvent.System) CommandJob.feedback(e.getMessage());
+    if (e instanceof ClientChatReceivedEvent.System) {
+      CommandJob.feedback(e.getMessage());
+      TargetedInteractionJob.observeSystemMessage(e.getMessage());
+    }
     if (!ClientRolePolicy.shouldProcessPublicChat(
         mc.player.getGameProfile().getName(),
         Store.config.owner,

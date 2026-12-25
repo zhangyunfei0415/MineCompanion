@@ -3,8 +3,8 @@ plugins {
     id 'net.minecraftforge.gradle' version '6.0.54'
 }
 group = 'dev.mibao'
-version = '0.9.3rc4'
-def buildId = 'forge-1.20.1-0.9.3rc4-03'
+version = '0.9.3rc10'
+def buildId = 'forge-1.20.1-0.9.3rc10-01'
 def buildValues = [modVersion: project.version.toString(), buildId: buildId]
 base { archivesName = 'logistics-companion' }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17; withSourcesJar() }
@@ -58,9 +58,9 @@ tasks.named('processResources') {
 // Test the packaged classes too; this also avoids directory-classpath canonicalization
 // problems on restricted Windows hosts.
 tasks.named('compileTestJava', JavaCompile) {
-    dependsOn tasks.named('jar')
-    classpath = configurations.validationRuntime + files(tasks.named('jar').flatMap { it.archiveFile })
+    dependsOn tasks.named('classes')
+    classpath = configurations.validationRuntime + sourceSets.main.output
 }
 tasks.named('test', Test) {
-    classpath = sourceSets.test.output + configurations.validationRuntime + files(tasks.named('jar').flatMap { it.archiveFile })
+    classpath = sourceSets.test.output + configurations.validationRuntime + sourceSets.main.output + sourceSets.main.compileClasspath
 }

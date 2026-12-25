@@ -91,6 +91,50 @@ public final class PlayerControls {
     return vanilla || ai;
   }
 
+  public record OverlayInput(
+      boolean up,
+      boolean down,
+      boolean left,
+      boolean right,
+      float forwardImpulse,
+      float leftImpulse,
+      boolean shiftKeyDown) {}
+
+  static OverlayInput computeMovementOverlay(
+      OverlayInput current,
+      boolean aiUp,
+      boolean aiDown,
+      boolean aiLeft,
+      boolean aiRight,
+      boolean aiSneak,
+      boolean playerMovingSlowly,
+      boolean canSlowBySneak,
+      double sneakSpeedAttr) {
+    boolean shift = mergedSneak(current.shiftKeyDown(), aiSneak);
+    boolean validAttr = Double.isFinite(sneakSpeedAttr) && sneakSpeedAttr >= 0.0;
+    float scale = validAttr ? (float) Math.min(1.0, sneakSpeedAttr) : 0.0f;
+    boolean directional = aiUp || aiDown || aiLeft || aiRight;
+    boolean shouldSlow = playerMovingSlowly || (aiSneak && canSlowBySneak);
+    if (directional) {
+      boolean up = current.up() || aiUp;
+      boolean down = current.down() || aiDown;
+      boolean left = current.left() || aiLeft;
+      boolean right = current.right() || aiRight;
+      float rawFwd = (up ? 1.0f : 0.0f) - (down ? 1.0f : 0.0f);
+      float rawLeft = (left ? 1.0f : 0.0f) - (right ? 1.0f : 0.0f);
+      float mult = shouldSlow ? scale : 1.0f;
+      return new OverlayInput(up, down, left, right, rawFwd * mult, rawLeft * mult, shift);
+    }
+    float fwd = current.forwardImpulse();
+    float leftImp = current.leftImpulse();
+    if (aiSneak && canSlowBySneak && !playerMovingSlowly) {
+      fwd *= scale;
+      leftImp *= scale;
+    }
+    return new OverlayInput(
+        current.up(), current.down(), current.left(), current.right(), fwd, leftImp, shift);
+  }
+
   public static void applyMovementOverlay(LocalPlayer player, Input input) {
     var mc = mc();
     if (mc == null || mc.player != player || mc.screen != null) return;
@@ -101,19 +145,40 @@ public final class PlayerControls {
     }
     if (!authorized() || !movementCurrent()) return;
     var o = mc.options;
-    boolean directional = held.contains(o.keyUp) || held.contains(o.keyDown)
-        || held.contains(o.keyLeft) || held.contains(o.keyRight);
-    if (directional) {
-      input.up |= held.contains(o.keyUp);
-      input.down |= held.contains(o.keyDown);
-      input.left |= held.contains(o.keyLeft);
-      input.right |= held.contains(o.keyRight);
-      input.forwardImpulse = (input.up ? 1 : 0) - (input.down ? 1 : 0);
-      input.leftImpulse = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    }
-    input.jumping |= held.contains(o.keyJump);
     boolean aiSneak = sneakToken != 0 && !player.isPassenger();
-    input.shiftKeyDown = mergedSneak(input.shiftKeyDown, aiSneak);
+    boolean canSlow = !player.getAbilities().flying && !player.isSwimming() && !player.isPassenger();
+    double sneakSpeed =
+        Math.min(
+            1.0,
+            0.3
+                + net.minecraft.world.item.enchantment.EnchantmentHelper.getSneakingSpeedBonus(
+                    player));
+    OverlayInput next =
+        computeMovementOverlay(
+            new OverlayInput(
+                input.up,
+                input.down,
+                input.left,
+                input.right,
+                input.forwardImpulse,
+                input.leftImpulse,
+                input.shiftKeyDown),
+            held.contains(o.keyUp),
+            held.contains(o.keyDown),
+            held.contains(o.keyLeft),
+            held.contains(o.keyRight),
+            aiSneak,
+            player.isMovingSlowly(),
+            canSlow,
+            sneakSpeed);
+    input.up = next.up();
+    input.down = next.down();
+    input.left = next.left();
+    input.right = next.right();
+    input.forwardImpulse = next.forwardImpulse();
+    input.leftImpulse = next.leftImpulse();
+    input.jumping |= held.contains(o.keyJump);
+    input.shiftKeyDown = next.shiftKeyDown();
     if (aiSneak && sneakSampleToken != sneakToken) {
       sneakSampleToken = sneakToken;
       sneakSampleTick = ticks;
@@ -283,6 +348,13 @@ public final class PlayerControls {
           && !other.isUnbound()
           && other.getKey().equals(key.getKey())
           && conflictsInContext(key.getKeyConflictContext(), other.getKeyConflictContext())
+          && !shouldIgnoreConflict(
+              key.getName(),
+              other.getName(),
+              mc().screen == null,
+              other.getKeyConflictContext()
+                  == net.minecraftforge.client.settings.KeyConflictContext.GUI,
+              Store.config == null ? List.of() : Store.config.customIgnoreKeyConflicts)
           && InputPolicy.conflict(other.getName(), modifiers, effectiveModifier(other)))
         return "KEY_CONFLICT:与 " + other.getName() + " 的完整组合冲突";
     return "";
@@ -314,6 +386,35 @@ public final class PlayerControls {
       release();
       throw new IllegalArgumentException("[KEY_CLICK_UNAVAILABLE] 无法安全投递独立按键，不广播到其他绑定");
     }
+  }
+
+  static boolean isGuiOnlyModKey(String keyName) {
+    if (keyName == null || keyName.isBlank()) return false;
+    String lower = keyName.strip().toLowerCase(Locale.ROOT);
+    return lower.contains("invtweaks")
+        || lower.contains("sort_inventory")
+        || lower.contains("inventory_sort")
+        || lower.contains("ftbquests.gui.")
+        || lower.contains("key.jei.")
+        || lower.contains("key.emi.")
+        || lower.contains("key.rei.")
+        || lower.contains("key.curios.open")
+        || lower.contains("key.inventoryprofiles")
+        || lower.endsWith(".gui.move_up")
+        || lower.endsWith(".gui.move_down");
+  }
+
+  static boolean shouldIgnoreConflict(
+      String selectedName,
+      String otherName,
+      boolean inWorldScreenNull,
+      boolean otherContextGuiOnly,
+      Collection<String> ignoredConflictKeys) {
+    if (WhitelistPolicy.matchesPrefixOrExact(selectedName, ignoredConflictKeys)
+        || WhitelistPolicy.matchesPrefixOrExact(otherName, ignoredConflictKeys)) {
+      return true;
+    }
+    return inWorldScreenNull && (otherContextGuiOnly || isGuiOnlyModKey(otherName));
   }
 
   static boolean conflictsInContext(

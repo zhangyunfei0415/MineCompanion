@@ -209,6 +209,27 @@ public final class SkillCatalog {
     return o;
   }
 
+  public static int boundedFloor(JsonObject a, String key, int fallback, int min, int max) {
+    int n;
+    try {
+      if (!a.has(key)) {
+        n = fallback;
+      } else {
+        double d = a.get(key).getAsBigDecimal().doubleValue();
+        if (!Double.isFinite(d)) throw new IllegalArgumentException("non-finite");
+        double floored = Math.floor(d);
+        if (floored < Integer.MIN_VALUE || floored > Integer.MAX_VALUE) {
+          throw new IllegalArgumentException("overflow");
+        }
+        n = (int) floored;
+      }
+    } catch (Exception e) {
+      throw new IllegalArgumentException(key + " 必须是范围内的数值");
+    }
+    if (n < min || n > max) throw new IllegalArgumentException(key + " 必须在 " + min + ".." + max);
+    return n;
+  }
+
   public static int bounded(JsonObject a, String key, int fallback, int min, int max) {
     int n;
     try {

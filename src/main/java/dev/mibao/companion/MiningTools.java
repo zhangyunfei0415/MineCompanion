@@ -26,7 +26,7 @@ final class MiningTools {
       var stack = inventory.getItem(i);
       if (stack.isEmpty()
           || !matchesPolicy(stack, policy)
-          || stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= reserve
+          || ToolDurabilityPolicy.isBrokenStack(stack, reserve, state)
           || state.requiresCorrectToolForDrops() && !stack.isCorrectToolForDrops(state)) continue;
       if (stack.getDestroySpeed(state) > speed) {
         speed = stack.getDestroySpeed(state);

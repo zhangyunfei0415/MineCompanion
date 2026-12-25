@@ -12,10 +12,42 @@ public final class EatJob extends Actions.Job {
   private int phase, count, food, usingTicks;
   private long vitals, lease;
   private String fingerprint;
-  private boolean used, alwaysEdible;
+  private float oldPitch;
+  private boolean used, alwaysEdible, adjustedPitch, closedScreenFirst;
+
+  @Override
+  boolean allowedDuringRecovery() {
+    return true;
+  }
+
+  public static float safeEatPitch(float currentPitch, boolean lookingAtBlockOrEntity) {
+    if (!lookingAtBlockOrEntity) return currentPitch;
+    return currentPitch <= -45.0f ? currentPitch : -60.0f;
+  }
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
+  }
+
+  public static boolean isSafeAutoFood(
+      net.minecraft.world.item.ItemStack stack, net.minecraft.world.entity.player.Player player) {
+    if (stack == null || stack.isEmpty() || player == null) return false;
+    var properties = stack.getFoodProperties(player);
+    if (properties == null || properties.getNutrition() <= 0) return false;
+    boolean harmful = false;
+    for (var possible : properties.getEffects()) {
+      net.minecraft.world.effect.MobEffectInstance inst =
+          possible == null ? null : possible.getFirst();
+      if (inst != null
+          && inst.getEffect().getCategory()
+              == net.minecraft.world.effect.MobEffectCategory.HARMFUL) {
+        harmful = true;
+        break;
+      }
+    }
+    String id =
+        net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+    return ControlPolicy.isSafeFood(id, true, properties.getNutrition(), harmful);
   }
 
   public EatJob(String filter, Consumer<String> done) {
@@ -26,9 +58,8 @@ public final class EatJob extends Actions.Job {
             s ->
                 !s.isEmpty()
                     && s.getFoodProperties(mc().player) != null
-                    && (!filter.equals("*") || ControlPolicy.FOOD.contains(
-                        net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem()).toString()))
-                    && (!s.hasTag() || filter.contains("#"))
+                    && (!filter.equals("*") || isSafeAutoFood(s, mc().player))
+                    && (!NeoItemCompat.hasTag(s) || filter.contains("#"))
                     && Actions.match(s, filter));
   }
 
@@ -40,6 +71,14 @@ public final class EatJob extends Actions.Job {
       return;
     }
     if (phase == 0) {
+      if (!closedScreenFirst
+          && mc().screen != null
+          && mc().player.containerMenu != mc().player.inventoryMenu
+          && mc().player.containerMenu.getCarried().isEmpty()) {
+        mc().player.closeContainer();
+        closedScreenFirst = true;
+        return;
+      }
       int r = prepare.tick();
       if (r < 0) {
         finish("失败：" + prepare.error);
@@ -54,18 +93,27 @@ public final class EatJob extends Actions.Job {
         finish("[FOOD_NOT_NEEDED] 饱食度已满，当前食物无需进食。");
         return;
       }
+      oldPitch = mc().player.getXRot();
+      boolean lookingAtTarget =
+          mc().hitResult != null
+              && mc().hitResult.getType() != net.minecraft.world.phys.HitResult.Type.MISS;
+      float nextPitch = safeEatPitch(oldPitch, lookingAtTarget);
+      if (nextPitch != oldPitch) {
+        mc().player.setXRot(nextPitch);
+        adjustedPitch = true;
+      }
       fingerprint = WorldSense.fingerprint(stack);
       PlayerEvidence.begin();
       count = PlayerEvidence.total(PlayerEvidence.actual(fingerprint));
       food = mc().player.getFoodData().getFoodLevel();
       vitals = InventoryEvidence.vitalsRevision;
-      lease = PlayerControls.generation;
       mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
       if (!mc().player.isUsingItem()) {
         finish("失败：食物未进入正常使用状态，停止输入。");
         return;
       }
       PlayerControls.holdFood();
+      lease = PlayerControls.generation;
       phase = 1;
       return;
     }
@@ -121,6 +169,7 @@ public final class EatJob extends Actions.Job {
     if (mc().player != null && mc().gameMode != null && mc().player.isUsingItem())
       mc().gameMode.releaseUsingItem(mc().player);
     prepare.stop();
+    if (adjustedPitch && mc().player != null) mc().player.setXRot(oldPitch);
     if (mc().player != null) mc().player.getInventory().selected = oldSlot;
     super.stop();
   }

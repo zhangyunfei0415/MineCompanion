@@ -20,12 +20,12 @@ MineCompanion is an AI companion for Minecraft that connects language models and
 
 | Minecraft | 加载器 | 当前最新预览版 | 稳定/历史版本 | 源码分支 | 导航 |
 |---|---|---|---|---|---|
-| 1.20.1 | Forge 47.4.x · Java 17 | [0.9.3rc4 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4) | [0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) / [0.9.0](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) | [main](https://github.com/zhangyunfei0415/MineCompanion/tree/main) | Baritone |
-| 1.21.1 | NeoForge 21.1.266 · Java 21 | [0.9.3rc4 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4) | [0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) | [neoforge-1.21.1](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1) | Baritone / NeoNavigator v2 |
-| 26.1.2 | NeoForge 26.1.2.130+ · Java 25（ATM11 预备） | [0.9.3rc4 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4) | — | [neoforge-26.1.2](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.1.2) | NeoNavigator v2（零 Baritone） |
-| 26.2 | NeoForge 26.2.0.95+ · Java 25 | [0.9.3rc4 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4) | — | [neoforge-26.2](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.2) | NeoNavigator v2（零 Baritone） |
+| 1.20.1 | Forge 47.4.x · Java 17 | [0.9.3rc10 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10) | [0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) / [0.9.0](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.0) | [main](https://github.com/zhangyunfei0415/MineCompanion/tree/main) | Baritone |
+| 1.21.1 | NeoForge 21.1.0+ (21.1.266) · Java 21 | [0.9.3rc10 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10) | [0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) | [neoforge-1.21.1](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-1.21.1) | NeoNavigator v2（历史 rc4 含 Baritone） |
+| 26.1.2 | NeoForge 26.1.2.130+ · Java 25（ATM11 预备） | [0.9.3rc10 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10) | — | [neoforge-26.1.2](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.1.2) | NeoNavigator v2（零 Baritone） |
+| 26.2 | NeoForge 26.2.0.95+ · Java 25 | [0.9.3rc10 (Pre-release)](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10) | — | [neoforge-26.2](https://github.com/zhangyunfei0415/MineCompanion/tree/neoforge-26.2) | NeoNavigator v2（零 Baritone） |
 
-[0.9.3rc4 Pre-release 下载](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)提供 Forge 1.20.1 / NeoForge 1.21.1（Baritone 与 NeoNavigator v2）、NeoForge 26.1.2（ATM11 预备 · NeoNavigator v2）及 NeoForge 26.2（NeoNavigator v2）运行包（正式版 `Latest` 仍保留 [v0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2)）。请按游戏版本、加载器与导航引擎选择，每个实例只装一个运行包。
+[0.9.3rc10 Pre-release 下载](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10)提供 Forge 1.20.1（Baritone 1.10.1）以及 NeoForge 1.21.1 / 26.1.2 / 26.2（零 Baritone · NeoNavigator v2）四个平台的最新预览运行包（正式版 `Latest` 仍保留 [v0.9.2](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2)）。请按游戏版本与加载器选择，每个实例只装一个运行包。
 
 ## 快速安装
 

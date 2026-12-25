@@ -509,10 +509,27 @@ public final class ToolResultLedger {
       String item,
       String targetKey,
       String shortage) {
+    return containerReceiptJson(
+        verified, deposit, reopened, cursorAnomaly, moved, wanted, item, targetKey, shortage, -1, -1);
+  }
+
+  public static String containerReceiptJson(
+      boolean verified,
+      boolean deposit,
+      boolean reopened,
+      boolean cursorAnomaly,
+      int moved,
+      int wanted,
+      String item,
+      String targetKey,
+      String shortage,
+      int containerSlots,
+      int containerEmpty) {
     int safeMoved = verified ? Math.max(0, moved) : 0;
     int safeWanted = Math.max(0, wanted);
     int missing = verified ? Math.max(0, safeWanted - safeMoved) : safeWanted;
     boolean fullSuccess = verified && safeMoved >= safeWanted;
+    boolean containerFull = containerSlots > 0 && containerEmpty == 0;
     String status = !verified ? "unverified" : (fullSuccess ? "verified" : "partial");
     String summary =
         verified
@@ -526,6 +543,11 @@ public final class ToolResultLedger {
                 + safeWanted
                 + " 个 "
                 + (item == null ? "" : item)
+                + (containerSlots >= 0
+                    ? (containerFull
+                        ? "；容器已满（剩余空槽 0/" + containerSlots + "）"
+                        : "；容器剩余空槽 " + containerEmpty + "/" + containerSlots)
+                    : "")
                 + (!fullSuccess && shortage != null && !shortage.isBlank() ? "；" + shortage : "")
             : cursorAnomaly
                 ? "失败：[CURSOR_ANOMALY] 批次归还时源槽位已被其他物品占用，鼠标物品未按计划归位；双方库存不确定，请核对。不会继续重试点击。"
@@ -541,12 +563,19 @@ public final class ToolResultLedger {
     out.addProperty("actual", safeMoved);
     out.addProperty("target", safeWanted);
     out.addProperty("missing", missing);
+    if (containerSlots >= 0) {
+      out.addProperty("container_slots", containerSlots);
+      out.addProperty("container_empty", containerEmpty);
+      out.addProperty("container_full", containerFull);
+    }
     if (!fullSuccess) {
       out.addProperty(
           "reason_code",
           cursorAnomaly
               ? "CURSOR_ANOMALY"
-              : (!verified ? "TRANSFER_UNVERIFIED" : "PARTIAL_TRANSFER"));
+              : (!verified
+                  ? "TRANSFER_UNVERIFIED"
+                  : (deposit && containerFull ? "CONTAINER_FULL" : "PARTIAL_TRANSFER")));
     }
     out.addProperty("summary", summary);
     return out.toString();

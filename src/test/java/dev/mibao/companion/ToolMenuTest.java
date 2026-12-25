@@ -157,7 +157,7 @@ class ToolMenuTest {
   void p1CompactMenuSizesAndNumericCatalogBaselineRemainBounded() {
     JsonArray full = ToolSchemas.all();
     var fullMetrics = ToolMenu.measure("all", full);
-    assertEquals(225, fullMetrics.toolCount());
+    assertEquals(227, fullMetrics.toolCount());
     for (String sampleTask :
         List.of("制作并交付八块铁锭", "把农田整平", "先搭平台再农作", "种植和收割", "搬运铁锭")) {
       String prof = ToolMenu.profile("metric_" + sampleTask.hashCode(), sampleTask);

@@ -11,7 +11,8 @@ public final class MenuSyncEvidence<T> {
   private final BiPredicate<T, T> same;
   private Object owner;
   private int id, state;
-  private long revision, received;
+  private long revision, contentRevision, bindGeneration, cursorRevision, received;
+  private long[] slotRevisions = new long[0];
   private List<T> slots;
   private T cursor;
 
@@ -24,6 +25,7 @@ public final class MenuSyncEvidence<T> {
       clear();
       this.owner = owner;
       this.id = id;
+      bindGeneration++;
     }
   }
 
@@ -31,6 +33,7 @@ public final class MenuSyncEvidence<T> {
     owner = null;
     slots = null;
     cursor = null;
+    slotRevisions = new long[0];
     received = 0;
     revision++;
   }
@@ -42,6 +45,12 @@ public final class MenuSyncEvidence<T> {
     this.state = state;
     received = now;
     revision++;
+    contentRevision++;
+    cursorRevision = revision;
+    if (slotRevisions.length != slots.size()) {
+      slotRevisions = new long[slots.size()];
+    }
+    Arrays.fill(slotRevisions, revision);
   }
 
   public void slot(Object owner, int id, int state, int slot, T value, long now) {
@@ -51,6 +60,7 @@ public final class MenuSyncEvidence<T> {
     this.state = state;
     received = now;
     revision++;
+    if (slot < slotRevisions.length) slotRevisions[slot] = revision;
   }
 
   public void cursor(Object owner, T value, long now) {
@@ -58,6 +68,7 @@ public final class MenuSyncEvidence<T> {
       cursor = value;
       received = now;
       revision++;
+      cursorRevision = revision;
     }
   }
 
@@ -95,6 +106,30 @@ public final class MenuSyncEvidence<T> {
 
   public long revision() {
     return revision;
+  }
+
+  public long contentRevision() {
+    return contentRevision;
+  }
+
+  public long bindGeneration() {
+    return bindGeneration;
+  }
+
+  public long cursorRevision() {
+    return cursorRevision;
+  }
+
+  public long slotRevision(int slot) {
+    return slot >= 0 && slot < slotRevisions.length ? slotRevisions[slot] : 0L;
+  }
+
+  public List<T> snapshotSlots() {
+    return slots == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(slots));
+  }
+
+  public T snapshotCursor() {
+    return cursor;
   }
 
   public int state() {

@@ -24,7 +24,13 @@ public final class FaceHitMath {
           "top_left",
           "top_right",
           "bottom_left",
-          "bottom_right");
+          "bottom_right",
+          "edge_north",
+          "edge_south",
+          "edge_east",
+          "edge_west",
+          "edge_up",
+          "edge_down");
 
   private FaceHitMath() {}
 
@@ -66,6 +72,75 @@ public final class FaceHitMath {
     return new UV(clampEdge(u), clampEdge(v));
   }
 
+  public static UV resolveUVForFace(String faceName, Double hitU, Double hitV, String subSlot) {
+    if (subSlot != null && !subSlot.isBlank()) {
+      String norm = subSlot.strip().toLowerCase(Locale.ROOT);
+      if (norm.startsWith("edge_")) {
+        String edge = norm.substring(5);
+        UV base = edgeUV(normalizeFace(faceName), edge);
+        double u = hitU != null ? validateUnit("hit_u", hitU) : base.u();
+        double v = hitV != null ? validateUnit("hit_v", hitV) : base.v();
+        return new UV(clampEdge(u), clampEdge(v));
+      }
+    }
+    return resolveUV(hitU, hitV, subSlot);
+  }
+
+  private static UV edgeUV(String face, String edge) {
+    double lo = 0.08, hi = 0.92, mid = 0.50;
+    return switch (face) {
+      case "north" -> switch (edge) {
+        case "west" -> new UV(hi, mid);
+        case "east" -> new UV(lo, mid);
+        case "up" -> new UV(mid, hi);
+        case "down" -> new UV(mid, lo);
+        default -> throw invalidEdge(face, edge);
+      };
+      case "south" -> switch (edge) {
+        case "west" -> new UV(lo, mid);
+        case "east" -> new UV(hi, mid);
+        case "up" -> new UV(mid, hi);
+        case "down" -> new UV(mid, lo);
+        default -> throw invalidEdge(face, edge);
+      };
+      case "east" -> switch (edge) {
+        case "south" -> new UV(lo, mid);
+        case "north" -> new UV(hi, mid);
+        case "up" -> new UV(mid, hi);
+        case "down" -> new UV(mid, lo);
+        default -> throw invalidEdge(face, edge);
+      };
+      case "west" -> switch (edge) {
+        case "north" -> new UV(lo, mid);
+        case "south" -> new UV(hi, mid);
+        case "up" -> new UV(mid, hi);
+        case "down" -> new UV(mid, lo);
+        default -> throw invalidEdge(face, edge);
+      };
+      case "up" -> switch (edge) {
+        case "west" -> new UV(lo, mid);
+        case "east" -> new UV(hi, mid);
+        case "north" -> new UV(mid, hi);
+        case "south" -> new UV(mid, lo);
+        default -> throw invalidEdge(face, edge);
+      };
+      case "down" -> switch (edge) {
+        case "west" -> new UV(lo, mid);
+        case "east" -> new UV(hi, mid);
+        case "north" -> new UV(mid, lo);
+        case "south" -> new UV(mid, hi);
+        default -> throw invalidEdge(face, edge);
+      };
+      default -> throw new IllegalArgumentException(
+          "[INVALID_ARGUMENT] face须为 up/down/north/south/east/west");
+    };
+  }
+
+  private static IllegalArgumentException invalidEdge(String face, String edge) {
+    return new IllegalArgumentException(
+        "[INVALID_ARGUMENT] face=" + face + " 不存在平行边缘 edge_" + edge);
+  }
+
   public static UV fromSubSlot(String subSlot) {
     if (subSlot == null || subSlot.isBlank()) return new UV(0.5, 0.5);
     return switch (subSlot.strip().toLowerCase(Locale.ROOT)) {
@@ -79,7 +154,7 @@ public final class FaceHitMath {
       case "bottom_left", "lower_left" -> new UV(0.25, 0.25);
       case "bottom_right", "lower_right" -> new UV(0.75, 0.25);
       default -> throw new IllegalArgumentException(
-          "[INVALID_ARGUMENT] sub_slot须为 center/top/bottom/left/right/top_left/top_right/bottom_left/bottom_right");
+          "[INVALID_ARGUMENT] sub_slot须为 center/top/bottom/left/right/top_left/top_right/bottom_left/bottom_right 或 edge_north/south/east/west/up/down");
     };
   }
 

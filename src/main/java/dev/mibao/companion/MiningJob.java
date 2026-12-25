@@ -39,9 +39,22 @@ public final class MiningJob extends Actions.Job {
   private boolean requireAxe, naturalTree;
   private boolean groundDrops;
   private boolean allowFluidNeighbor;
+  private boolean allowBreak;
+  private boolean criticalDurabilityBlocked;
+  private boolean noProgressStopped;
+  private String noProgressDetail = "";
+  private String lowDurabilityNote = "";
+  private int preBreakDamage = -1;
+  private String preBreakToolId = "";
+  private Map<String, Integer> preBreakBag = Map.of();
   private java.util.function.Predicate<BlockPos> routeGuard;
   private java.util.function.Predicate<BlockPos> targetGuard;
   private String collectionFilter = "*";
+
+  public MiningJob allowBreak(boolean value) {
+    allowBreak = value;
+    return this;
+  }
 
   MiningJob withTargetGuard(java.util.function.Predicate<BlockPos> guard) {
     targetGuard = guard;
@@ -79,9 +92,16 @@ public final class MiningJob extends Actions.Job {
     return this;
   }
 
+  static final int MODIFIER_MAX_TICKS = 300;
   private String modifier = "";
+  private String toolFilter = "";
   private long modifierGeneration = -1;
   private int modifierTicks;
+
+  public MiningJob withTool(String name) {
+    this.toolFilter = name == null ? "" : name.trim();
+    return this;
+  }
 
   public MiningJob withKey(String name) {
     if (!name.isBlank()) {
@@ -171,7 +191,7 @@ public final class MiningJob extends Actions.Job {
   private BlockState original;
   private int cursor, phase, delay, skipped, unknown, observed, rejectedTrees, rejectedSafety;
   private int rescans, lastRescanObserved, genBlinkWait;
-  private boolean capacityBlocked, toolBlocked;
+  private boolean capacityBlocked, toolBlocked, toolBroken;
   private boolean issued, scanned;
   private boolean fallingTarget;
   private boolean neighborFalling;
@@ -245,18 +265,79 @@ public final class MiningJob extends Actions.Job {
     return this;
   }
 
+  private static final java.util.Set<String> CLIENT_SYNCED_EMPTY_MACHINES =
+      java.util.Set.of(
+          "powah:energizing_orb",
+          "exmachinis:flux_hammer",
+          "exmachinis:flux_sieve",
+          "exmachinis:flux_compactor",
+          "exmachinis:item_buffer");
+
+  static boolean isExMachinisOrSyncedEmptyMachine(String blockId) {
+    if (blockId == null || blockId.isBlank()) return false;
+    return CLIENT_SYNCED_EMPTY_MACHINES.contains(blockId)
+        || (blockId.startsWith("exdeorum:")
+            && (blockId.endsWith("_sieve")
+                || blockId.endsWith("_barrel")
+                || blockId.endsWith("_crucible")));
+  }
+
+  static boolean isVerifiedEmptyMachine(BlockPos pos, BlockState state) {
+    if (state == null || !state.hasBlockEntity()) return false;
+    if (freshEmpty(pos)) return true;
+    String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+    return beVerifiedEmpty(pos, id);
+  }
+
+  static boolean isCompoundEmptyMachineNbt(net.minecraft.nbt.CompoundTag tag) {
+    if (tag == null) return false;
+    boolean sawContainer = false;
+    for (String listKey : new String[] {"Items", "Inventory"}) {
+      if (tag.contains(listKey, net.minecraft.nbt.Tag.TAG_LIST)) {
+        sawContainer = true;
+        if (!tag.getList(listKey, net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty()) return false;
+      }
+    }
+    for (String compoundKey : new String[] {"Inventory", "inventory", "upgrades"}) {
+      if (tag.contains(compoundKey, net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+        var sub = tag.getCompound(compoundKey);
+        if (sub.contains("Items", net.minecraft.nbt.Tag.TAG_LIST)) {
+          sawContainer = true;
+          if (!sub.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty()) return false;
+        }
+      }
+    }
+    return sawContainer;
+  }
+
   private String breakDenial(BlockPos pos, BlockState state) {
+    String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
     boolean emptyStorage = state.hasBlockEntity() && targetedAuth && freshEmpty(pos);
+    boolean emptyMachine =
+        emptyStorage || (state.hasBlockEntity() && targetedAuth && beVerifiedEmpty(pos, id));
     return BreakPolicy.denial(
-        BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),
+        id,
         state.hasBlockEntity(),
         targetedAuth,
         confirm,
         emptyStorage,
-        emptyStorage && isObservedGenericStorage(pos));
+        emptyStorage && isObservedGenericStorage(pos),
+        state.is(net.minecraft.tags.BlockTags.LEAVES),
+        emptyMachine);
   }
 
-  private static boolean isObservedGenericStorage(BlockPos pos) {
+  private static boolean beVerifiedEmpty(BlockPos pos, String blockId) {
+    if (!isExMachinisOrSyncedEmptyMachine(blockId)) {
+      return false;
+    }
+    var mc = Minecraft.getInstance();
+    if (mc.level == null || !mc.level.hasChunkAt(pos)) return false;
+    var be = mc.level.getBlockEntity(pos);
+    if (be == null) return false;
+    return isCompoundEmptyMachineNbt(NeoItemCompat.blockEntityTag(be));
+  }
+
+  static boolean isObservedGenericStorage(BlockPos pos) {
     var mc = Minecraft.getInstance();
     var point =
         Store.data.world.get(
@@ -288,7 +369,7 @@ public final class MiningJob extends Actions.Job {
         && inventory.syncedAt > 0
         && !inventory.truncated
         && inventory.slotCount > 0
-        && System.currentTimeMillis() - inventory.observed < 30_000
+        && System.currentTimeMillis() - inventory.observed < 180_000
         && inventory.items.stream().noneMatch(i -> i.count > 0);
   }
 
@@ -416,12 +497,18 @@ public final class MiningJob extends Actions.Job {
             toolBlocked,
             Set.copyOf(terminalRejects));
     String result =
-        (plan.isDone() ? "成功：" : "部分完成：")
-            + (plan.isDone()
+        (plan.isDone() && !noProgressStopped ? "成功：" : "部分完成：")
+            + (plan.isDone() && !noProgressStopped
                 ? ""
-                : capacityBlocked
-                    ? "[NO_CAPACITY] "
-                    : toolBlocked ? "[TOOL_UNAVAILABLE] " : "[PARTIAL_RESULT] ")
+                : noProgressStopped
+                    ? "[NO_PROGRESS_DURABILITY_LOSS] "
+                    : capacityBlocked
+                        ? "[NO_CAPACITY] "
+                        : criticalDurabilityBlocked
+                            ? "[TOOL_LOW_DURABILITY_STOP] "
+                            : toolBroken
+                                ? "[TOOL_BROKEN] "
+                                : toolBlocked ? "[TOOL_UNAVAILABLE] " : "[PARTIAL_RESULT] ")
             + "服务器确认挖除 "
             + observed
             + " / "
@@ -430,6 +517,7 @@ public final class MiningJob extends Actions.Job {
             + filter
             + " 方块。"
             + reason
+            + lowDurabilityNote
             + " 背包已确认新增 "
             + gained
             + " 件（所有变体合计，不等同矿物产量）；后续拾取阶段另行核对。"
@@ -688,9 +776,74 @@ public final class MiningJob extends Actions.Job {
       }
       RollbackJob.recordBreak(target, original, "MiningJob");
       WorldSense.record(target, state);
+      String brokenId = BuiltInRegistries.BLOCK.getKey(original.getBlock()).toString();
+      ItemStack heldAfter = mc().player.getMainHandItem();
+      int afterDamage = heldAfter.isDamageableItem() ? heldAfter.getDamageValue() : -1;
+      int dmgDelta =
+          (preBreakDamage >= 0 && afterDamage >= preBreakDamage) ? (afterDamage - preBreakDamage) : 0;
+      if (!creative && ToolDurabilityPolicy.isLowWarning(heldAfter)) {
+        int slotIdx = mc().player.getInventory().selected;
+        ToolDurabilityPolicy.maybeWakeupLowDurability(heldAfter, slotIdx);
+        var snap = ToolDurabilityPolicy.inspectStack(heldAfter);
+        if (snap != null) {
+          lowDurabilityNote =
+              " [TOOL_LOW_DURABILITY] 剩余 " + snap.remaining() + "/" + snap.maxDamage()
+                  + "（" + snap.durabilityPct() + "%）";
+        }
+      }
+      boolean newDropSeen = false;
+      Set<String> groundDropIds = new LinkedHashSet<>();
+      for (var e :
+          mc().level
+              .getEntitiesOfClass(
+                  net.minecraft.world.entity.item.ItemEntity.class,
+                  new net.minecraft.world.phys.AABB(target).inflate(3.5))) {
+        if (oldDrops.add(e.getUUID())) {
+          newDropSeen = true;
+          var dropped = e.getItem();
+          if (!dropped.isEmpty()) {
+            groundDropIds.add(BuiltInRegistries.ITEM.getKey(dropped.getItem()).toString());
+          }
+        }
+      }
+      Map<String, Integer> afterBag = PlayerEvidence.actual("*");
+      Set<String> gainedIds = new LinkedHashSet<>();
+      int totalGainedDelta = 0;
+      for (var entry : afterBag.entrySet()) {
+        int diff = entry.getValue() - preBreakBag.getOrDefault(entry.getKey(), 0);
+        if (diff > 0) {
+          totalGainedDelta += diff;
+          String baseId = entry.getKey().split("#", 2)[0];
+          gainedIds.add(baseId);
+        }
+      }
+      if (!creative && !preBreakToolId.isEmpty() && dmgDelta > 0) {
+        boolean noProg =
+            ToolNoProgressGuard.isNoProgressLoss(
+                preBreakToolId,
+                brokenId,
+                dmgDelta,
+                true,
+                totalGainedDelta,
+                gainedIds,
+                newDropSeen,
+                groundDropIds);
+        var obs = ToolNoProgressGuard.SHARED.record(preBreakToolId, brokenId, noProg);
+        if (obs.verdict() == ToolNoProgressGuard.Verdict.TRIGGERED && !allowBreak) {
+          noProgressStopped = true;
+          noProgressDetail = obs.reason();
+          nav.stop();
+          mc().gameMode.stopDestroyBlock();
+          target = null;
+          modifierTicks = 0;
+          result(noProgressDetail);
+          return;
+        }
+      }
       nav.stop();
       mc().gameMode.stopDestroyBlock();
       target = null;
+      modifierTicks = 0;
       return;
     }
     if (state.isAir()) {
@@ -730,14 +883,25 @@ public final class MiningJob extends Actions.Job {
     }
     if (!issued && !creative) {
       int selected = -1;
+      boolean sawBroken = false;
+      boolean sawCriticalGuard = false;
       float speed = 0;
       for (int i = 0; i < 36; i++) {
         ItemStack tool = mc().player.getInventory().getItem(i);
+        if (!toolFilter.isEmpty() && (tool.isEmpty() || !Actions.match(tool, toolFilter))) continue;
         if (requireAxe && !(tool.getItem() instanceof AxeItem)) continue;
-        if (tool.isDamageableItem()
-            && tool.getMaxDamage() - tool.getDamageValue() <= minimumDurability) continue;
         if (state.requiresCorrectToolForDrops() && !tool.isCorrectToolForDrops(state)) continue;
         if (!MiningTools.matchesPolicy(tool, toolPolicy)) continue;
+        if (ToolDurabilityPolicy.isBrokenStack(tool, Math.max(1, minimumDurability), state)) {
+          sawBroken = true;
+          continue;
+        }
+        int effReserve =
+            ToolDurabilityPolicy.effectiveReserve(tool.getMaxDamage(), minimumDurability, allowBreak);
+        if (!allowBreak && ToolDurabilityPolicy.isBrokenStack(tool, effReserve, state)) {
+          sawCriticalGuard = true;
+          continue;
+        }
         float s = tool.getDestroySpeed(state);
         if (s > speed) {
           speed = s;
@@ -746,7 +910,18 @@ public final class MiningJob extends Actions.Job {
       }
       if (selected < 0) {
         toolBlocked = true;
-        result("随身背包缺少可正确采集且耐久足够的工具。");
+        if (sawCriticalGuard && !sawBroken) {
+          toolBroken = true;
+          criticalDurabilityBlocked = true;
+          result("工具剩余耐久低于保护线（<5% 或 ≤5 点），已默认阻止继续挖掘以防打碎；请更换/修复工具，或传 allow_break=true 强制继续。");
+        } else if (sawBroken) {
+          toolBroken = true;
+          result("匹配工具已破损/耐久耗尽（如 Pickle Tweaks 破损保护），请修复或更换可用工具。");
+        } else if (!toolFilter.isEmpty()) {
+          result("随身背包缺少指定的可用工具：" + toolFilter + "。");
+        } else {
+          result("随身背包缺少可正确采集且耐久足够的工具。");
+        }
         return;
       }
       if (selected >= 9) {
@@ -758,12 +933,34 @@ public final class MiningJob extends Actions.Job {
       mc().player.getInventory().selected = selected;
     }
     var tool = mc().player.getMainHandItem();
-    if (!creative
-        && tool.isDamageableItem()
-        && tool.getMaxDamage() - tool.getDamageValue() <= minimumDurability) {
+    int activeReserve =
+        ToolDurabilityPolicy.effectiveReserve(tool.getMaxDamage(), minimumDurability, allowBreak);
+    if (!creative && ToolDurabilityPolicy.isBrokenStack(tool, activeReserve, state)) {
+      mc().gameMode.stopDestroyBlock();
+      toolBroken = true;
       toolBlocked = true;
-      result("工具即将损坏。");
+      criticalDurabilityBlocked =
+          !allowBreak && !ToolDurabilityPolicy.isBrokenStack(tool, Math.max(1, minimumDurability), state);
+      result(
+          criticalDurabilityBlocked
+              ? "手中工具剩余耐久低于保护线（<5% 或 ≤5 点），已停挖以防打碎；请更换或传 allow_break=true。"
+              : "手中工具已破损或达到耐久保护线，已停挖。");
       return;
+    }
+    if (!creative && !issued && !allowBreak && !tool.isEmpty()) {
+      String activeToolId = BuiltInRegistries.ITEM.getKey(tool.getItem()).toString();
+      String targetId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+      if (ToolNoProgressGuard.SHARED.isTripped(activeToolId, targetId)) {
+        noProgressStopped = true;
+        toolBlocked = true;
+        result(
+            "工具 "
+                + activeToolId
+                + " 已连续对 "
+                + targetId
+                + " 消耗耐久但无有效新产出，已自动停手；请换工具或传 allow_break=true 强制继续。");
+        return;
+      }
     }
     if (++delay > 300) {
       result("单个方块15秒内未获确认，请检查领地权限、工具或延迟。");
@@ -785,11 +982,14 @@ public final class MiningJob extends Actions.Job {
       modifierTicks = 0;
       return;
     }
-    if (!modifier.isBlank() && ++modifierTicks > 200) {
-      result("修饰键单次保持已达200tick，停止并释放；不重发挖掘");
+    if (!modifier.isBlank() && ++modifierTicks > MODIFIER_MAX_TICKS) {
+      result("修饰键单次保持已达" + MODIFIER_MAX_TICKS + "tick，停止并释放；不重发挖掘");
       return;
     }
     if (!issued) {
+      preBreakToolId = tool.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(tool.getItem()).toString();
+      preBreakDamage = tool.isDamageableItem() ? tool.getDamageValue() : -1;
+      preBreakBag = PlayerEvidence.actual("*");
       mc().gameMode.startDestroyBlock(target, hit.getDirection());
       issued = true;
     } else mc().gameMode.continueDestroyBlock(target, hit.getDirection());

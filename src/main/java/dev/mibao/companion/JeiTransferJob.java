@@ -62,7 +62,7 @@ final class JeiTransferJob extends Actions.Job {
           beforeContainerCount = new java.util.LinkedHashMap<>();
           for (int i = 0; i < menu.slots.size(); i++) {
             var sl = menu.getSlot(i);
-            if (sl.container != mc.player.getInventory() && !sl.getItem().isEmpty()) {
+            if (!PlayerSlots.isPlayer(sl, mc.player.getInventory()) && !sl.getItem().isEmpty()) {
               beforeContainerFp.put(i, WorldSense.fingerprint(sl.getItem()));
               beforeContainerCount.put(i, sl.getItem().getCount());
             }
@@ -144,6 +144,8 @@ final class JeiTransferJob extends Actions.Job {
     boolean matches = filled > 0 && expectedRecipe != null && expectedRecipe.matches(input, mc.level)
         && ItemStack.matches(expectedRecipe.assemble(input, mc.level.registryAccess()), output);
     result.addProperty("verification", matches ? "craft_output_ready" : "craft_output_unverified");
+    result.addProperty("business_success", matches);
+    if (matches) result.addProperty("status", "verified");
     result.addProperty("next", matches
         ? "服务器已同步合成输出，产物仍在输出槽；用当前视图决定是否取出"
         : "网格或输出未与目标配方吻合，保留现场");
@@ -161,7 +163,7 @@ final class JeiTransferJob extends Actions.Job {
     var slotChanges = new JsonArray();
     for (int i = 0; i < menu.slots.size(); i++) {
       var sl = menu.getSlot(i);
-      if (sl.container == mc.player.getInventory()) continue;
+      if (PlayerSlots.isPlayer(sl, mc.player.getInventory())) continue;
       String afterFp = sl.getItem().isEmpty() ? "" : WorldSense.fingerprint(sl.getItem());
       int afterCount = sl.getItem().getCount();
       String prevFp = beforeContainerFp.getOrDefault(i, "");

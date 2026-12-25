@@ -84,7 +84,7 @@ class ToolSchemasTest {
   void p1DeepSeekContractsTightenTenToolsWithoutMutatingGlobalSchemas() {
     JsonArray baseBefore = ToolSchemas.all();
     JsonArray strictAll = ToolSchemas.deepSeekContractView(baseBefore);
-    assertEquals(225, strictAll.size());
+    assertEquals(227, strictAll.size());
 
     Map<String, JsonObject> baseMap = byName(baseBefore);
     Map<String, JsonObject> strictMap = byName(strictAll);

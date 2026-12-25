@@ -23,6 +23,10 @@ public final class StackSyncMatcher {
     return Objects.equals(ta, tb);
   }
 
+  public static boolean appliedMatches(ItemStack a, ItemStack b) {
+    return syncStable(a, b);
+  }
+
   public static boolean isVolatileOnlyMismatch(ItemStack a, ItemStack b) {
     return a != null && b != null && !a.isEmpty() && !b.isEmpty()
         && !ItemStack.matches(a, b)

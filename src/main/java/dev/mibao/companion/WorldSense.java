@@ -197,7 +197,18 @@ public final class WorldSense {
     var point = Store.data.world.get(WorldMemory.key(dim, pos.getX(), pos.getY(), pos.getZ()));
     if (point != null && point.inventory != null) {
       out.add("last_opened_inventory", Store.GSON.toJsonTree(point.inventory));
+      out.addProperty("last_opened_slot_count", point.inventory.slotCount);
+      out.addProperty(
+          "last_opened_empty_slots",
+          Math.max(0, point.inventory.slotCount - point.inventory.items.size()));
+      out.addProperty(
+          "last_opened_full",
+          point.inventory.slotCount > 0 && point.inventory.items.size() >= point.inventory.slotCount);
       out.addProperty("inventory_is_historical", true);
+    }
+    if (PipezCompat.isPipezBlock(s)) {
+      JsonObject pipez = PipezCompat.inspectPipe(mc().level, pos);
+      if (pipez != null) out.add("pipez", pipez);
     }
     return out;
   }
@@ -490,7 +501,7 @@ public final class WorldSense {
             : "unclassified_visible_slots_not_available_inventory";
     for (int i = 0; i < menu.slots.size(); i++) {
       var slot = menu.slots.get(i);
-      if (slot.container == mc().player.getInventory()) continue;
+      if (PlayerSlots.isPlayer(slot, mc().player.getInventory())) continue;
       snapshot.slotCount++;
       ItemStack s = slot.getItem();
       if (s.isEmpty()) continue;

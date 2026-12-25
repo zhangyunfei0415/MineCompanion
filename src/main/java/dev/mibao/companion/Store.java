@@ -186,6 +186,7 @@ public final class Store {
     public java.util.List<String> customSoundWarn = new java.util.ArrayList<>();
     public java.util.List<String> customSoundInfo = new java.util.ArrayList<>();
     public java.util.List<String> customSoundIgnore = new java.util.ArrayList<>();
+    public java.util.List<String> customIgnoreKeyConflicts = new java.util.ArrayList<>();
     public boolean harnessWakeEnabled = false;
     public String harnessWakeEndpoint = "http://127.0.0.1:25580/wake";
     public String harnessWakeToken = "";
@@ -456,11 +457,13 @@ public final class Store {
     if (config.customSoundWarn == null) config.customSoundWarn = new java.util.ArrayList<>();
     if (config.customSoundInfo == null) config.customSoundInfo = new java.util.ArrayList<>();
     if (config.customSoundIgnore == null) config.customSoundIgnore = new java.util.ArrayList<>();
+    if (config.customIgnoreKeyConflicts == null) config.customIgnoreKeyConflicts = new java.util.ArrayList<>();
     WhitelistPolicy.normalizeList(config.customLeftTapPrefixes, "left_tap");
     WhitelistPolicy.normalizeList(config.customGeneratorBlocks, "generator_blocks");
     WhitelistPolicy.normalizeList(config.customSoundWarn, "sound_warn");
     WhitelistPolicy.normalizeList(config.customSoundInfo, "sound_info");
     WhitelistPolicy.normalizeList(config.customSoundIgnore, "sound_ignore");
+    WhitelistPolicy.normalizeList(config.customIgnoreKeyConflicts, "ignore_key_conflict");
     ModelProfileStore.ensureInitialized(config);
     SkillLibrary.refresh();
   }

@@ -393,7 +393,23 @@ public final class HarnessController {
     o.add("death_recovery", DeathRecovery.observe());
     var threat = SoundReflex.observe();
     o.add("threat", threat);
-    o.add("alert_state", threat.get("alert_state"));
+    JsonArray lowTools = Actions.lowDurabilityTools();
+    boolean phantomRisk = o.has("phantom_risk") && o.get("phantom_risk").getAsBoolean();
+    String threatAlert =
+        threat != null && threat.has("alert_state") ? threat.get("alert_state").getAsString() : "clear";
+    JsonArray alerts = new JsonArray();
+    if ("alert".equals(threatAlert)) alerts.add("THREAT_ALERT");
+    if (!lowTools.isEmpty()) alerts.add("TOOL_LOW_DURABILITY");
+    if (phantomRisk) alerts.add("PHANTOM_RISK_NEED_SLEEP");
+    o.add("alerts", alerts);
+    o.add("low_durability_tools", lowTools);
+    o.addProperty(
+        "alert_state",
+        "alert".equals(threatAlert)
+            ? "alert"
+            : (!lowTools.isEmpty()
+                ? "TOOL_LOW_DURABILITY"
+                : (phantomRisk ? "PHANTOM_RISK" : "clear")));
     o.add("combat_state", threat.get("combat_state"));
     o.add("recent_sounds", SoundSense.recentJson());
     o.addProperty("death_phase", DeathRecovery.observe().get("phase").getAsString());
@@ -572,6 +588,19 @@ public final class HarnessController {
         if (tool.equals("gui_distribute")) {
           try {
             GuiDistributeArgs.parse(args);
+          } catch (IllegalArgumentException bad) {
+            contractError = bad.getMessage();
+          }
+        } else if (tool.equals("craft_grid")) {
+          try {
+            CraftGridArgs.parse(args);
+          } catch (IllegalArgumentException bad) {
+            contractError = bad.getMessage();
+          }
+        } else if (tool.equals("configure_pipe")) {
+          try {
+            PipezCompat.parseDirection(Agent.str(args, "side", ""));
+            PipezCompat.TargetMode.parse(Agent.str(args, "mode", ""));
           } catch (IllegalArgumentException bad) {
             contractError = bad.getMessage();
           }

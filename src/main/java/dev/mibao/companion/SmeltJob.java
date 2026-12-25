@@ -168,7 +168,7 @@ public final class SmeltJob extends Actions.Job {
       }
       int have = 0;
       for (var s : m.slots)
-        if (s.container == mc().player.getInventory()) {
+        if (PlayerSlots.isPlayer(s, mc().player.getInventory())) {
           if (plain(s.getItem(), input)) have += s.getItem().getCount();
         }
       if (blueprintFurnace == null && Agent.routine instanceof LogisticsTask) {
@@ -190,7 +190,7 @@ public final class SmeltJob extends Actions.Job {
       for (var slot : m.slots) {
         var stack = slot.getItem();
         int duration = burnTime(stack);
-        if (slot.container != mc().player.getInventory() || duration <= 0) continue;
+        if (!PlayerSlots.isPlayer(slot, mc().player.getInventory()) || duration <= 0) continue;
         // Only ordinary fuels from the inventory; chests/crafting tables/protected items never burn.
         if (!ordinaryFuel(stack) || LogisticsRuntime.protectedItem(stack)) continue;
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
@@ -313,7 +313,7 @@ public final class SmeltJob extends Actions.Job {
       String id = transfer == 0 ? input : fuelId;
       int source = -1;
       for (int i = 3; i < m.slots.size(); i++)
-        if (m.getSlot(i).container == mc().player.getInventory()
+        if (PlayerSlots.isPlayer(m.getSlot(i), mc().player.getInventory())
             && plain(m.getSlot(i).getItem(), id)) {
           source = i;
           break;

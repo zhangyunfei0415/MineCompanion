@@ -232,7 +232,7 @@ public final class RestockTask {
 
   private int countMenu() {
     return mc().player.containerMenu.slots.stream()
-        .filter(s -> s.container != mc().player.getInventory() && Actions.match(s.getItem(), item))
+        .filter(s -> !PlayerSlots.isPlayer(s, mc().player.getInventory()) && Actions.match(s.getItem(), item))
         .mapToInt(s -> s.getItem().getCount())
         .sum();
   }
