@@ -19,8 +19,17 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
       "net.p3pp3rf1y.sophisticatedcore.network.SyncContainerStacksPayload";
   private static final String SOPHISTICATED_SLOT_TARGET =
       "net.p3pp3rf1y.sophisticatedcore.network.SyncSlotStackPayload";
+  private static final String FASTBENCH_PROVIDER_CLASS =
+      "dev/shadowsoffire/fastbench/net/RecipePayload$Provider.class";
+  private static final String FASTBENCH_PROVIDER_TARGET =
+      "dev.shadowsoffire.fastbench.net.RecipePayload$Provider";
   private static volatile boolean sophisticatedStacksApplied;
   private static volatile boolean sophisticatedSlotApplied;
+  private static volatile boolean fastBenchApplied;
+
+  public static boolean fastBenchApplied() {
+    return fastBenchApplied;
+  }
 
   public static boolean sophisticatedApplied() {
     return sophisticatedStacksApplied && sophisticatedSlotApplied;
@@ -65,6 +74,9 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
       return loader.getResource(SOPHISTICATED_STACKS_CLASS) != null
           && loader.getResource(SOPHISTICATED_SLOT_CLASS) != null;
     }
+    if (mixinClassName.endsWith(".FastBenchRecipeMixin")) {
+      return loader.getResource(FASTBENCH_PROVIDER_CLASS) != null;
+    }
     return loader.getResource(targetClassName.replace('.', '/') + ".class") != null;
   }
 
@@ -85,6 +97,11 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
       String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
     if (mixinClassName != null && mixinClassName.endsWith(".SophisticatedContainerMixin")) {
       recordSophisticatedApply(targetClassName);
+    } else if (mixinClassName != null
+        && mixinClassName.endsWith(".FastBenchRecipeMixin")
+        && targetClassName != null
+        && FASTBENCH_PROVIDER_TARGET.equals(targetClassName.replace('/', '.'))) {
+      fastBenchApplied = true;
     }
   }
 }

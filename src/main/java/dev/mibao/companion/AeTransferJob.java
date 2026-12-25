@@ -19,8 +19,9 @@ public final class AeTransferJob extends Actions.Job {
   private String fingerprint;
   private long stored;
   private int requested, resolvedSlot, inventory, completed, delay;
-  private boolean sent, stowing, bulkShiftStep, volatileSourceSeen;
+  private boolean sent, stowing, bulkShiftStep, volatileSourceSeen, staleRecoveryMode;
   private int currentStep = 1;
+  private int dynamicSettledTotal = 0;
   private String networkIdentity = "unknown";
   private long startRevision;
   private MaterialTransferOperation transfer;
@@ -139,7 +140,7 @@ public final class AeTransferJob extends Actions.Job {
           int index = -1;
           for (int i = 0; i < mc().player.containerMenu.slots.size(); i++) {
             var s = mc().player.containerMenu.getSlot(i);
-            if (s.container == mc().player.getInventory() && s.getContainerSlot() == resolvedSlot) {
+            if (PlayerSlots.isPlayer(s, mc().player.getInventory()) && PlayerSlots.slotIndex(s, mc().player.getInventory()) == resolvedSlot) {
               index = i;
               break;
             }
@@ -269,7 +270,8 @@ public final class AeTransferJob extends Actions.Job {
 
       if (verdict.attribution() == TransferAttribution.SourceAttribution.DYNAMIC_UNATTRIBUTED
           && verdict.actionLockReleased()
-          && delay >= 40) {
+          && !deposit
+          && delay >= 20) {
         volatileSourceSeen = true;
         var receipt =
             TransferAttribution.buildAggregateReceipt(
@@ -277,10 +279,38 @@ public final class AeTransferJob extends Actions.Job {
         boolean savedRelease =
             transfer.settleDynamicUnattributed(
                 step, receipt.sourceVerifiedTotal(), receipt.playerConfirmedTotal(), receipt.toJson());
-        var finalReceipt =
-            TransferAttribution.buildAggregateReceipt(
-                requested, completed, 0, step, false, savedRelease, transfer.reference());
-        finish(finalReceipt.toJson().toString());
+        if (!savedRelease) {
+          var finalReceipt =
+              TransferAttribution.buildAggregateReceipt(
+                  requested, completed, 0, step, false, false, transfer.reference());
+          finish(finalReceipt.toJson().toString());
+          return;
+        }
+        dynamicSettledTotal += step;
+        completed += step;
+        if (completed >= requested) {
+          var doneJson = new com.google.gson.JsonObject();
+          doneJson.addProperty("state", "verified");
+          doneJson.addProperty("business_success", true);
+          doneJson.addProperty("requested", requested);
+          doneJson.addProperty("confirmed_delivered", completed);
+          doneJson.addProperty("dynamic_settled_total", dynamicSettledTotal);
+          doneJson.addProperty("dynamic_source_confirmed", true);
+          doneJson.addProperty("action_lock_released", true);
+          doneJson.addProperty("original_write_replay_allowed", false);
+          finish(
+              "成功：AE取出 "
+                  + completed
+                  + "（动态AE入库并发下由服务端背包精确增量核验放行，未重发旧点击）。"
+                  + doneJson);
+          return;
+        }
+        inventory = actualNow;
+        stored = networkNow;
+        PlayerEvidence.begin();
+        sent = false;
+        stowing = false;
+        bulkShiftStep = false;
         return;
       }
       if (verdict.attribution() == TransferAttribution.SourceAttribution.VERIFIED_EXACT && cursorEmpty) {
@@ -331,9 +361,19 @@ public final class AeTransferJob extends Actions.Job {
         new MaterialTransferOperation(dimension, key, "AE", MenuContext.source(), deposit, networkIdentity);
     var old = transfer.pending();
     if (old == null) return false;
-    if (!transfer.canReconcile(old))
+    if (!transfer.canReconcile(old)) {
+      if (!deposit && "AE".equals(Agent.str(old, "adapter", ""))) {
+        staleRecoveryMode = true;
+        fingerprint = key;
+        recovery = old;
+        PlayerEvidence.begin();
+        MenuRefresh.request();
+        return true;
+      }
       throw new IllegalArgumentException("原操作 " + transfer.reference()
           + " 的原终端会话已失效或不匹配，请在工作台恢复记录核实；未再次派发");
+    }
+    staleRecoveryMode = false;
     fingerprint = key;
     recovery = old;
     PlayerEvidence.begin();
@@ -342,21 +382,70 @@ public final class AeTransferJob extends Actions.Job {
   }
 
   private void verifyRecovery() {
-    if (++delay > 100) {
-      finish("部分完成：原操作 " + transfer.reference() + " 缺少双侧证据，仍待核实。");
+    int maxWait = staleRecoveryMode ? 60 : 100;
+    if (++delay > maxWait) {
+      finish("部分完成：原操作 " + transfer.reference() + " 缺少安全核验条件，仍待核实；可在F8工作台恢复记录人工处理。");
       return;
     }
     if (delay % 4 != 0 || !mc().player.containerMenu.getCarried().isEmpty()) return;
     int before = recovery.get("held_before").getAsInt();
     long sourceBefore = recovery.get("source_before").getAsLong();
     int step = recovery.get("step_count").getAsInt();
+    int actualNow = actual();
+    int serverNow = PlayerEvidence.total(PlayerEvidence.confirmed(fingerprint));
+    long netNow = AeTerminalBridge.amount(fingerprint);
+    if (staleRecoveryMode) {
+      String recNet = Agent.str(recovery, "network_identity", "");
+      String recDim = Agent.str(recovery, "dimension", dimension);
+      boolean netOrDimOk =
+          (!recNet.isBlank() && !"unknown".equals(recNet) && recNet.equals(networkIdentity))
+              || recDim.equals(dimension);
+      var stale =
+          TransferAttribution.evaluateStaleAeFetchRecovery(
+              Agent.str(recovery, "adapter", ""),
+              deposit,
+              AeTerminalBridge.available(),
+              mc().player.containerMenu.getCarried().isEmpty(),
+              MenuContext.synchronizedNow(),
+              PlayerEvidence.revision > 0,
+              step,
+              before,
+              actualNow,
+              serverNow,
+              sourceBefore,
+              netNow,
+              netOrDimOk);
+      if (stale.canUnlock()) {
+        var ref = transfer.reference();
+        if (transfer.settleStaleRecovery(stale.targetPhase(), stale.message())) {
+          finish("成功：已通过当前终端与服务端背包只读核验解除原操作 " + ref + "（" + stale.message() + "），未重放旧点击。");
+        } else {
+          finish("部分完成：原操作 " + ref + " 核验通过但保存状态失败，保留现场未重派。");
+        }
+      }
+      return;
+    }
     if (AeTransferProof.confirmed(
-        PlayerEvidence.revision > 0, deposit, step, before, actual(),
-        PlayerEvidence.total(PlayerEvidence.confirmed(fingerprint)), sourceBefore,
-        AeTerminalBridge.amount(fingerprint))) {
+        PlayerEvidence.revision > 0, deposit, step, before, actualNow, serverNow, sourceBefore, netNow)) {
       var ref = transfer.reference();
       transfer.confirm();
       finish("已核实原操作 " + ref + " 的 " + step + " 个物品。本次未派发新转移。");
+      return;
+    }
+    if (!deposit
+        && delay >= 20
+        && PlayerEvidence.revision > 0
+        && actualNow - before == step
+        && serverNow == actualNow
+        && !hasUnexpectedConcurrentGain(
+            bagSnapshotBeforeStep, PlayerEvidence.actual("*"), fingerprint, step)) {
+      var ref = transfer.reference();
+      var receipt =
+          TransferAttribution.buildAggregateReceipt(
+              step, 0, 0, step, false, true, ref);
+      if (transfer.settleDynamicUnattributed(step, 0, step, receipt.toJson())) {
+        finish("成功：原操作 " + ref + " 经动态入库并发背包增量核验已结清 " + step + " 件，未重发旧点击。");
+      }
     }
   }
 

@@ -13,16 +13,20 @@ import org.junit.jupiter.api.Test;
  */
 class Rc1RegressionAndSurfaceTest {
   @Test
-  void toolSurfaceParityMatches228AndToolMenuFarmingStaysBounded() {
+  void toolSurfaceParityMatches230AndToolMenuFarmingStaysBounded() {
     var all = ToolSchemas.all();
     assertEquals(Rules.TOOLS.size(), all.size());
-    assertEquals(228, all.size());
+    assertEquals(230, all.size());
     assertTrue(Rules.TOOLS.contains("inspect_crosshair"));
     assertTrue(Rules.TOOLS.contains("use_crosshair"));
     assertTrue(Rules.TOOLS.contains("material_prep"));
+    assertTrue(Rules.TOOLS.contains("craft_grid"));
+    assertTrue(Rules.TOOLS.contains("configure_pipe"));
     assertFalse(Rules.WRITE.contains("inspect_crosshair"));
     assertTrue(Rules.WRITE.contains("use_crosshair"));
     assertTrue(Rules.WRITE.contains("material_prep"));
+    assertTrue(Rules.WRITE.contains("craft_grid"));
+    assertTrue(Rules.WRITE.contains("configure_pipe"));
     assertTrue(ControlPolicy.needsInputPermission("use_crosshair"));
     assertFalse(ControlPolicy.needsInputPermission("inspect_crosshair"));
 

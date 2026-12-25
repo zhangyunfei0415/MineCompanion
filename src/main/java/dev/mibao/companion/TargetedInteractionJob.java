@@ -24,6 +24,60 @@ public final class TargetedInteractionJob extends Actions.Job {
   private InteractionOutcome outcome;
   private int stage, delay, rotSettleTicks, velocitySettleTicks;
   private boolean hadBlockItem, targetHadBlockEntity;
+  private boolean targetIsBed;
+  private long beforeSetSpawnSeq, beforeBedStatusSeq;
+  private static long setSpawnSeq, bedStatusSeq;
+  private static String lastBedStatusKey = "";
+
+  static String classifyBedTranslationKey(String key) {
+    if (key == null || key.isEmpty()) return "";
+    if ("block.minecraft.set_spawn".equals(key)) return "set_spawn";
+    if (key.startsWith("block.minecraft.bed.")) return "bed_status";
+    return "";
+  }
+
+  static void observeSystemMessage(net.minecraft.network.chat.Component message) {
+    if (message == null
+        || !(message.getContents()
+            instanceof net.minecraft.network.chat.contents.TranslatableContents tc)) return;
+    String key = tc.getKey();
+    String kind = classifyBedTranslationKey(key);
+    if ("set_spawn".equals(kind)) {
+      setSpawnSeq++;
+    } else if ("bed_status".equals(kind)) {
+      lastBedStatusKey = key;
+      bedStatusSeq++;
+    }
+  }
+
+  private boolean tryFinishBedInteraction() {
+    if (!targetIsBed) return false;
+    var p = mc().player;
+    if (p != null && p.isSleeping() && p.getSleepingPos().filter(b -> b.distSqr(pos) <= 2).isPresent()) {
+      finish(
+          "成功：指定床交互已确认进入睡眠；目标="
+              + targetText()
+              + "；动作只发送一次，不重放");
+      return true;
+    }
+    if (setSpawnSeq > beforeSetSpawnSeq) {
+      finish(
+          "成功：指定床交互已由服务器确认设置重生点（block.minecraft.set_spawn）；目标="
+              + targetText()
+              + "；动作只发送一次，不重放");
+      return true;
+    }
+    if (bedStatusSeq > beforeBedStatusSeq && delay >= 8) {
+      finish(
+          "部分完成：服务器已回复床交互状态（"
+              + lastBedStatusKey
+              + "）；目标="
+              + targetText()
+              + "；动作只发送一次，不重放");
+      return true;
+    }
+    return false;
+  }
 
   private static Minecraft mc() {
     return Minecraft.getInstance();
@@ -75,7 +129,7 @@ public final class TargetedInteractionJob extends Actions.Job {
       throw new IllegalArgumentException("hand为main/off");
     this.hand = hand.equals("off") ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
     this.explicitSubHit = FaceHitMath.hasExplicitSubHit(hitU, hitV, subSlot);
-    this.targetUv = FaceHitMath.resolveUV(hitU, hitV, subSlot);
+    this.targetUv = FaceHitMath.resolveUVForFace(this.face.getName(), hitU, hitV, subSlot);
     this.subSlotLabel =
         subSlot != null && !subSlot.isBlank()
             ? subSlot.strip().toLowerCase(java.util.Locale.ROOT)
@@ -200,6 +254,9 @@ public final class TargetedInteractionJob extends Actions.Job {
               && mc().player.getItemInHand(hand).getItem()
                   instanceof net.minecraft.world.item.BlockItem;
       targetHadBlockEntity = state.hasBlockEntity();
+      targetIsBed = !left && state.getBlock() instanceof net.minecraft.world.level.block.BedBlock;
+      beforeSetSpawnSeq = setSpawnSeq;
+      beforeBedStatusSeq = bedStatusSeq;
       BlockPos placedPos = pos.relative(face);
       outcome = InteractionOutcome.begin(pos, placedPos);
       if (explicitSubHit) outcome.recordHitPoint(targetUv.u(), targetUv.v());
@@ -217,13 +274,15 @@ public final class TargetedInteractionJob extends Actions.Job {
         mc().gameMode.startDestroyBlock(pos, face);
         mc().gameMode.stopDestroyBlock();
       } else mc().gameMode.useItemOn(mc().player, hand, hit);
-      sneakHold.release();
+      if (!(left && sneak)) sneakHold.release();
       stage = 2;
       return;
     }
     if (stage == 2) {
-        outcome.tick();
-      if (++delay < 8) return;
+      outcome.tick();
+      if (++delay >= 2 && left && sneak) sneakHold.release();
+      if (delay >= 2 && tryFinishBedInteraction()) return;
+      if (delay < 8) return;
       if (mc().player.containerMenu != mc().player.inventoryMenu) {
         if (MenuContext.synchronizedNow()) {
           finish(
@@ -241,6 +300,7 @@ public final class TargetedInteractionJob extends Actions.Job {
       stage = 3;
       sneakHold.release();
     } else {
+      if (tryFinishBedInteraction()) return;
       outcome.tick();
     }
     if (!outcome.ready()) return;

@@ -498,10 +498,7 @@ public final class MiningExpedition extends Actions.Job {
       boolean food = false;
       for (int i = 0; i < 36; i++) {
         var stack = mc().player.getInventory().getItem(i);
-        if (ControlPolicy.FOOD.contains(
-            net.minecraft.core.registries.BuiltInRegistries.ITEM
-                .getKey(stack.getItem())
-                .toString())) food = true;
+        if (EatJob.isSafeAutoFood(stack, mc().player)) food = true;
       }
       if (food) {
         dispatch(

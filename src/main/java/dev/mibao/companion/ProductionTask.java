@@ -215,7 +215,7 @@ public final class ProductionTask {
                       if (duration <= 0) continue;
                       String id = key(stack);
                       durations.put(id, duration);
-                      if (slot.container != mc().player.getInventory())
+                      if (!PlayerSlots.isPlayer(slot, mc().player.getInventory()))
                         combined.merge(id, stack.getCount(), Integer::sum);
                     }
                     String existing =
@@ -308,9 +308,11 @@ public final class ProductionTask {
     return stock;
   }
 
-  /** Base materials the whole recipe tree consumes, computed with unlimited stock. */
+  /** Base materials the whole recipe tree consumes, preferring canonical recipes matching {@code goal}. */
   private Map<String, Integer> needs(String goal, int amount) {
     planner();
+    Map<String, Integer> direct = planner().diagnoseDirectNeeds(goal, amount, plainStock());
+    if (!direct.isEmpty()) return direct;
     Map<String, Integer> infinite = new HashMap<>();
     for (var r : recipeData) {
       infinite.putIfAbsent(r.output(), 4096);
@@ -412,6 +414,13 @@ public final class ProductionTask {
                 Map.of()));
         return;
       }
+      if (bagFullForNewOutput(currentPlainBagSlots(), item)) {
+        fail(
+            "[BAG_FULL] 背包已满（36/36 且无法合并目标产物 "
+                + item
+                + "），当前也缺少可用材料，未打开合成界面；请先整理背包或存入容器。");
+        return;
+      }
       if (supplySource.isBlank() && !sourceTried && batches == 0 && queue.isEmpty()) {
         if (materialWait == null) {
           materialWait = new SupplyWait(30);
@@ -454,7 +463,7 @@ public final class ProductionTask {
             Map<String, Integer> owned = stock(), combined = new HashMap<>(owned);
             for (var slot : mc().player.containerMenu.slots) {
               var s = slot.getItem();
-              if (slot.container != mc().player.getInventory()
+              if (!PlayerSlots.isPlayer(slot, mc().player.getInventory())
                   && !s.isEmpty()
                   && !NeoItemCompat.hasTag(s))
                 combined.merge(
@@ -579,6 +588,19 @@ public final class ProductionTask {
     }
     if (!queue.isEmpty()) {
       var r = queue.peekFirst();
+      // Re-check the remaining batches against the current inventory and pin this batch's material
+      // variants, so a flexible ingredient cannot consume what a later batch specifically needs.
+      List<String> remainingIds = new ArrayList<>();
+      for (var queued : queue) remainingIds.add(queued.id().toString());
+      var picks = planner().firstBatchPicks(remainingIds, stock());
+      if (picks != null && picks.isEmpty()) {
+        fail(
+            "[CRAFT_MATERIALS] 剩余 "
+                + queue.size()
+                + " 批在当前普通背包下已无法全部完成（材料变体不足），本批未摆料；请补充材料后重新下令");
+        return;
+      }
+      if (!hasRoomForHeadBatch(r, picks)) return;
       boolean needsTable = !ClientRecipes.canCraftIn2x2(r.value());
       if (needsTable && !station(true)) return;
       if (!needsTable
@@ -594,18 +616,6 @@ public final class ProductionTask {
       if (!(mc().player.containerMenu instanceof InventoryMenu)
           && !(mc().player.containerMenu instanceof CraftingMenu)) {
         fail("当前菜单不支持合成");
-        return;
-      }
-      // Re-check the remaining batches against the current inventory and pin this batch's material
-      // variants, so a flexible ingredient cannot consume what a later batch specifically needs.
-      List<String> remainingIds = new ArrayList<>();
-      for (var queued : queue) remainingIds.add(queued.id().toString());
-      var picks = planner().firstBatchPicks(remainingIds, stock());
-      if (picks != null && picks.isEmpty()) {
-        fail(
-            "[CRAFT_MATERIALS] 剩余 "
-                + queue.size()
-                + " 批在当前普通背包下已无法全部完成（材料变体不足），本批未摆料；请补充材料后重新下令");
         return;
       }
       int repeats = coalesceHeadCount(queue, Store.config.multiBatchCrafting, 64);
@@ -790,6 +800,95 @@ public final class ProductionTask {
     RecoveryLedger.put("production", phase, uncertain, d, context.dimension());
   }
 
+  static boolean bagFullForNewOutput(
+      List<InventoryCapacityPlanner.BagSlot> bagSlots, String outputItemId) {
+    if (bagSlots == null || bagSlots.isEmpty()) return false;
+    for (var slot : bagSlots) {
+      if (slot == null || slot.count() <= 0 || slot.fingerprint() == null || slot.fingerprint().isEmpty()) {
+        return false;
+      }
+      if (!slot.protectedSlot() && slot.count() < Math.max(1, slot.maxStack())) {
+        String baseId = slot.fingerprint().split("#", 2)[0];
+        if (baseId.equals(outputItemId)) return false;
+      }
+    }
+    return true;
+  }
+
+  private List<InventoryCapacityPlanner.BagSlot> currentPlainBagSlots() {
+    List<InventoryCapacityPlanner.BagSlot> bagSlots = new ArrayList<>(36);
+    for (int i = 0; i < 36; i++) {
+      var st = mc().player.getInventory().getItem(i);
+      String fp = st.isEmpty() ? "" : WorldSense.fingerprint(st);
+      boolean protectedSlot =
+          !st.isEmpty() && (NeoItemCompat.hasTag(st) || LogisticsRuntime.protectedItem(st));
+      bagSlots.add(
+          new InventoryCapacityPlanner.BagSlot(
+              i, fp, st.getCount(), Math.max(1, st.getMaxStackSize()), protectedSlot, 0));
+    }
+    return bagSlots;
+  }
+
+  static boolean precheckBatchBagCapacity(
+      List<InventoryCapacityPlanner.BagSlot> bagSlots,
+      Map<String, Integer> perBatchInputs,
+      InventoryCapacityPlanner.ItemSpec output) {
+    return InventoryCapacityPlanner.maxCraftOutputBatches(bagSlots, perBatchInputs, output, 1) >= 1;
+  }
+
+  private boolean hasRoomForHeadBatch(RecipeHolder<CraftingRecipe> r, List<String> picks) {
+    var out = ClientRecipes.resultOf(r.value(), mc().level);
+    if (out.isEmpty()) return true;
+    String outId = BuiltInRegistries.ITEM.getKey(out.getItem()).toString();
+    String outFp = WorldSense.fingerprint(out);
+    List<InventoryCapacityPlanner.BagSlot> bagSlots = new ArrayList<>(36);
+    Map<String, Integer> remainingReserve = new HashMap<>();
+    for (int i = 0; i < 36; i++) {
+      var st = mc().player.getInventory().getItem(i);
+      String fp = st.isEmpty() ? "" : WorldSense.fingerprint(st);
+      boolean protectedSlot =
+          !st.isEmpty() && (NeoItemCompat.hasTag(st) || LogisticsRuntime.protectedItem(st));
+      int slotReserve = 0;
+      if (!fp.isEmpty() && reserveSupplies) {
+        int rem = remainingReserve.computeIfAbsent(fp, k -> LogisticsRuntime.reserve(k));
+        slotReserve = Math.min(st.getCount(), Math.max(0, rem));
+        remainingReserve.put(fp, Math.max(0, rem - slotReserve));
+      }
+      bagSlots.add(
+          new InventoryCapacityPlanner.BagSlot(
+              i, fp, st.getCount(), Math.max(1, st.getMaxStackSize()), protectedSlot, slotReserve));
+    }
+    Map<String, Integer> perBatchInputs = new LinkedHashMap<>();
+    if (picks != null && !picks.isEmpty()) {
+      for (String id : picks) {
+        String matchFp = id;
+        for (int i = 0; i < 36; i++) {
+          var st = mc().player.getInventory().getItem(i);
+          if (!st.isEmpty()
+              && !NeoItemCompat.hasTag(st)
+              && BuiltInRegistries.ITEM.getKey(st.getItem()).toString().equals(id)) {
+            matchFp = WorldSense.fingerprint(st);
+            break;
+          }
+        }
+        perBatchInputs.merge(matchFp, 1, Integer::sum);
+      }
+    }
+    boolean fits =
+        precheckBatchBagCapacity(
+            bagSlots,
+            perBatchInputs,
+            new InventoryCapacityPlanner.ItemSpec(
+                outFp, Math.max(1, out.getCount()), Math.max(1, out.getMaxStackSize())));
+    if (!fits) {
+      fail(
+          "[BAG_FULL] 背包已满（无可用空格且无法合并目标产物 "
+              + outId
+              + "），未打开合成界面；请先整理背包或存入容器。");
+    }
+    return fits;
+  }
+
   private void child(String tool, JsonObject a, Runnable success) {
     checkpoint(tool, true);
     pending = true;
@@ -808,7 +907,10 @@ public final class ProductionTask {
               return;
             }
           }
-          if (Rules.actionFailed(r)) {
+          if (Rules.actionFailed(r)
+              || ("craft_batch".equals(tool)
+                  && lastCraftOutcome != null
+                  && (!lastCraftOutcome.success() || lastCraftOutcome.confirmedBatches() <= 0))) {
             fail(r);
             return;
           }

@@ -9,8 +9,8 @@ if (navEngine != 'neonav') {
 }
 
 group = 'dev.mibao.companion'
-version = '0.9.3rc4'
-def buildId = "neoforge-26.1.2-0.9.3rc4-neonav-02"
+version = '0.9.3rc10'
+def buildId = "neoforge-26.1.2-0.9.3rc10-neonav-01"
 def buildValues = [modVersion: project.version.toString(), buildId: buildId, navEngine: navEngine]
 base.archivesName = "logistics-companion-neoforge-26.1.2-neonav"
 

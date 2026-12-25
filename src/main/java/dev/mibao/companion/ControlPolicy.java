@@ -24,6 +24,24 @@ public final class ControlPolicy {
           "minecraft:melon_slice",
           "minecraft:beetroot");
 
+  public static final Set<String> DANGEROUS_FOOD =
+      Set.of(
+          "minecraft:rotten_flesh",
+          "minecraft:poisonous_potato",
+          "minecraft:pufferfish",
+          "minecraft:spider_eye",
+          "minecraft:chicken",
+          "minecraft:chorus_fruit",
+          "minecraft:suspicious_stew",
+          "minecraft:ominous_bottle");
+
+  public static boolean isSafeFood(
+      String itemId, boolean hasFoodProperties, int nutrition, boolean hasHarmfulEffect) {
+    if (!hasFoodProperties || nutrition <= 0 || hasHarmfulEffect || itemId == null) return false;
+    String norm = itemId.strip().toLowerCase(Locale.ROOT);
+    return !norm.isEmpty() && !DANGEROUS_FOOD.contains(norm);
+  }
+
   public static int duration(int ticks) {
     return InputPolicy.ticks(ticks);
   }

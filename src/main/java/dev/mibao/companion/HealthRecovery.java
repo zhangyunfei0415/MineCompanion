@@ -30,6 +30,50 @@ public final class HealthRecovery {
                 && mc().player.getHealth() < SurvivalPolicy.critical(mc().player.getMaxHealth()));
   }
 
+  public static boolean preservesActiveJob(Actions.Job job) {
+    return job != null && (job instanceof EatJob || job.allowedDuringRecovery());
+  }
+
+  public static String recommendNextAction(
+      boolean standingInHazard,
+      boolean canEatNow,
+      boolean foodAvailable,
+      int foodLevel,
+      boolean screenBlocking) {
+    if (standingInHazard) return "unstick_from_hazard";
+    if (screenBlocking) return "stow_cursor_and_close_screen";
+    if (canEatNow) return "eat_food";
+    if (foodLevel >= 18) return "wait_for_natural_regen";
+    if (!foodAvailable) return "need_food_or_healing";
+    return "eat_food";
+  }
+
+  private static final java.util.Set<String> HAZARD_BLOCKS =
+      java.util.Set.of(
+          "minecraft:sweet_berry_bush",
+          "minecraft:fire",
+          "minecraft:soul_fire",
+          "minecraft:cactus",
+          "minecraft:lava",
+          "minecraft:magma_block",
+          "minecraft:wither_rose");
+
+  public static String detectStandingHazard(Minecraft mc) {
+    if (mc == null || mc.player == null || mc.level == null) return "";
+    var feet = mc.player.blockPosition();
+    for (var check : new net.minecraft.core.BlockPos[] {feet, feet.above(), feet.below()}) {
+      if (!mc.level.hasChunkAt(check)) continue;
+      String id =
+          net.minecraft.core.registries.BuiltInRegistries.BLOCK
+              .getKey(mc.level.getBlockState(check).getBlock())
+              .toString();
+      if (HAZARD_BLOCKS.contains(id) && (!check.equals(feet.below()) || "minecraft:magma_block".equals(id))) {
+        return id;
+      }
+    }
+    return "";
+  }
+
   public static boolean allowed(String tool) {
     return java.util.Set.of(
             "observe_compact",
@@ -69,6 +113,11 @@ public final class HealthRecovery {
             "inspect_menu",
             "inspect_gui",
             "eat_food",
+            "select_slot",
+            "look_at",
+            "move_inventory",
+            "unstick",
+            "swim_out",
             "open_inventory",
             "close_screen",
             "stow_cursor",
@@ -90,10 +139,7 @@ public final class HealthRecovery {
       var s = p.getInventory().getItem(i);
       if (!s.isEmpty()
           && !NeoItemCompat.hasTag(s)
-          && ControlPolicy.FOOD.contains(
-              net.minecraft.core.registries.BuiltInRegistries.ITEM
-                  .getKey(s.getItem())
-                  .toString())) {
+          && EatJob.isSafeAutoFood(s, p)) {
         ordinary = true;
         break;
       }
@@ -155,6 +201,7 @@ public final class HealthRecovery {
 
   public static JsonObject observe() {
     var o = new JsonObject();
+    long now = System.currentTimeMillis();
     o.addProperty("active", active());
     o.addProperty("help_notifications", Store.config.helpNotifications);
     o.addProperty("test_ignore_low_health", Store.config.testIgnoreLowHealth);
@@ -162,6 +209,48 @@ public final class HealthRecovery {
     o.addProperty("auto_resume_old_task", false);
     o.addProperty("meal_attempt_limit", 1);
     o.addProperty("window_seconds", 45);
+    o.addProperty("elapsed_seconds", window.elapsedSeconds(now));
+    o.addProperty("window_expired", window.expired(now));
+    var mc = mc();
+    var p = mc == null ? null : mc.player;
+    JsonArray foodItems = new JsonArray();
+    boolean foodAvailable = false;
+    int foodLevel = 20;
+    boolean screenBlocking = false;
+    String hazardBlock = "";
+    if (p != null) {
+      foodLevel = p.getFoodData().getFoodLevel();
+      for (int i = 0; i < 36; i++) {
+        var s = p.getInventory().getItem(i);
+        if (!s.isEmpty() && !NeoItemCompat.hasTag(s) && EatJob.isSafeAutoFood(s, p)) {
+          foodAvailable = true;
+          if (foodItems.size() < 4) {
+            foodItems.add(
+                net.minecraft.core.registries.BuiltInRegistries.ITEM
+                    .getKey(s.getItem())
+                    .toString());
+          }
+        }
+      }
+      screenBlocking =
+          mc.screen != null
+              && (p.containerMenu != p.inventoryMenu || !p.containerMenu.getCarried().isEmpty());
+      hazardBlock = detectStandingHazard(mc);
+    }
+    boolean canEatNow = foodAvailable && foodLevel < 20 && !screenBlocking;
+    o.addProperty("food_available", foodAvailable);
+    o.addProperty("can_eat_now", canEatNow);
+    o.add("food_items", foodItems);
+    o.addProperty("standing_in_hazard", !hazardBlock.isEmpty());
+    o.addProperty("hazard_block", hazardBlock);
+    o.addProperty(
+        "next_action",
+        recommendNextAction(!hazardBlock.isEmpty(), canEatNow, foodAvailable, foodLevel, screenBlocking));
+    JsonArray allowedTools = new JsonArray();
+    for (String t : new String[] {"eat_food", "select_slot", "look_at", "move_inventory", "unstick", "swim_out", "stow_cursor", "close_screen"}) {
+      allowedTools.add(t);
+    }
+    o.add("allowed_recovery_tools", allowedTools);
     return o;
   }
 }

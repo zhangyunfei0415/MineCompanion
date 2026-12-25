@@ -61,6 +61,7 @@ public final class PermissionPolicy {
             || tool.equals("ae_craft_plan")
             || tool.equals("ae_craft_confirm")
             || tool.equals("craft_batch")
+            || tool.equals("craft_grid")
             || tool.equals("craft_recipe")
             || tool.equals("smelt_batch")
             || tool.equals("organize_inventory")

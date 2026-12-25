@@ -43,7 +43,14 @@ public final class StorageMenuPolicy {
           "assembler",
           "enrichment",
           "infuser",
-          "chemical");
+          "chemical",
+          "sieve",
+          "hammer",
+          "compactor",
+          "pulverizer",
+          "centrifuge",
+          "mixer",
+          "press");
 
   private StorageMenuPolicy() {}
 

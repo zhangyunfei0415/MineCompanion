@@ -455,12 +455,11 @@ public final class ClientRecipes {
           Set<String> ids = new TreeSet<>();
           for (var s : ingredientStacks(ing)) {
             if (NeoItemCompat.hasTag(s) || hasCraftingRemainder(s)) {
-              safe = false;
-              break;
+              continue;
             }
             ids.add(BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
           }
-          if (ids.isEmpty() || ids.size() > 128) safe = false;
+          if (ids.isEmpty() || ids.size() > 4096) safe = false;
           ingredients.add(ids);
         }
       if (!safe) continue;

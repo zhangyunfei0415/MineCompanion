@@ -4,6 +4,8 @@
 
 | 版本 | 说明 |
 | --- | --- |
+| **0.9.3rc10** | [Forge 1.20.1 / NeoForge 1.21.1 · 26.1.2 · 26.2 预发布版（rc5–rc10 汇总：虚空搭桥物理闭环、FastBench 同步、耐久与天色、craft_grid/configure_pipe、空检拆机与四平台同步，Pre-release）](RELEASE-0.9.3rc10.md) |
+| **0.9.3rc5** | [NeoForge 1.21.1 · NeoNavigator v2（空岛与工业整合包 11 项问题修复，Pre-release）](RELEASE-0.9.3rc5.md) |
 | **0.9.3rc4** | [Forge 1.20.1 / NeoForge 1.21.1 · 26.1.2（ATM11） · 26.2 预发布版（通用机器执行器、NeoNavigator v2 与 26.x 移植，Pre-release）](RELEASE-0.9.3rc4.md) |
 | **0.9.2** | [Forge 1.20.1 / NeoForge 1.21.1 双平台三构建（全模型减负、虚空钓鱼、DeepSeek 专项优化与 6.3 Astra 终审加固，Pre-release）](RELEASE-0.9.2.md) |
 | **0.9.1rc3** | [NeoForge 1.21.1 · API 模式、输入与自保](RELEASE-0.9.1rc3-20261204.md) |

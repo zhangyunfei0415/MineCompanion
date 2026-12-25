@@ -38,6 +38,7 @@ public final class CapabilityCatalog {
             "interact_block",
             "use_block",
             "use_item_on_block",
+            "configure_pipe",
             "select_slot",
             "use_entity")
         .contains(tool)) return "interaction";
