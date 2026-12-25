@@ -11,10 +11,18 @@ import java.util.regex.Pattern;
 public final class WhitelistPolicy {
   public static final int MAX_ENTRIES = 64;
   public static final Set<String> CATEGORIES =
-      Set.of("left_tap", "generator_blocks", "sound_warn", "sound_info", "sound_ignore");
+      Set.of(
+          "left_tap",
+          "generator_blocks",
+          "sound_warn",
+          "sound_info",
+          "sound_ignore",
+          "ignore_key_conflict");
 
   private static final Pattern ENTRY_PATTERN =
       Pattern.compile("^[a-z0-9_.-]+:[a-z0-9_./-]*$");
+  private static final Pattern KEY_ENTRY_PATTERN =
+      Pattern.compile("^[a-z0-9_.-]{3,128}$");
 
   private static final Set<String> FORBIDDEN_LEFT_TAP =
       Set.of(
@@ -68,12 +76,21 @@ public final class WhitelistPolicy {
   public static String validate(String category, String rawEntry) {
     if (category == null || !CATEGORIES.contains(category))
       throw new IllegalArgumentException(
-          "[INVALID_ARGUMENT] category须为 left_tap/generator_blocks/sound_warn/sound_info/sound_ignore");
+          "[INVALID_ARGUMENT] category须为 left_tap/generator_blocks/sound_warn/sound_info/sound_ignore/ignore_key_conflict");
     String entry = normalizeEntry(rawEntry);
     if (entry.isEmpty())
       throw new IllegalArgumentException("[INVALID_ARGUMENT] 白名单条目不能为空");
     if (entry.contains("*"))
       throw new IllegalArgumentException("[WHITELIST_GUARD] 禁止使用通配符 *，请填写精确ID或命名空间前缀（如 modid:）");
+    if (category.equals("ignore_key_conflict")) {
+      if (!KEY_ENTRY_PATTERN.matcher(entry).matches())
+        throw new IllegalArgumentException(
+            "[INVALID_ARGUMENT] 按键注册名仅允许小写字母/数字/_.-（如 key.ftbultimine）");
+      if (InputPolicy.protectedKey(entry))
+        throw new IllegalArgumentException(
+            "[WHITELIST_GUARD] 禁止将受保护原版按键加入 ignore_key_conflict：" + entry);
+      return entry;
+    }
     if (!ENTRY_PATTERN.matcher(entry).matches())
       throw new IllegalArgumentException(
           "[INVALID_ARGUMENT] 白名单格式须为 namespace:path 或 namespace: 前缀（仅小写字母/数字/_.-/）");
@@ -152,6 +169,16 @@ public final class WhitelistPolicy {
       List<String> soundWarn,
       List<String> soundInfo,
       List<String> soundIgnore) {
+    return describe(leftTap, generatorBlocks, soundWarn, soundInfo, soundIgnore, List.of());
+  }
+
+  public static JsonObject describe(
+      List<String> leftTap,
+      List<String> generatorBlocks,
+      List<String> soundWarn,
+      List<String> soundInfo,
+      List<String> soundIgnore,
+      List<String> ignoreKeyConflicts) {
     var out = new JsonObject();
     out.add("builtin_left_tap", jsonArray(List.of("functionalstorage:", "storagedrawers:")));
     out.add("builtin_generator_blocks", jsonArray(new TreeSet<>(GeneratorPolicy.GENERATOR_BLOCKS)));
@@ -160,6 +187,7 @@ public final class WhitelistPolicy {
     out.add("custom_sound_warn", jsonArray(soundWarn));
     out.add("custom_sound_info", jsonArray(soundInfo));
     out.add("custom_sound_ignore", jsonArray(soundIgnore));
+    out.add("custom_ignore_key_conflict", jsonArray(ignoreKeyConflicts));
     out.addProperty("max_entries_per_category", MAX_ENTRIES);
     return out;
   }

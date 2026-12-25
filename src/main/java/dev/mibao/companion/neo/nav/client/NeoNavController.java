@@ -191,6 +191,8 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
   private boolean authorizedFlightMode;
   private double groundStartY;
   private int groundAirborneTicks;
+  private int ticksSinceJumpRelease = 100;
+  private boolean prevJumpInputSent;
   private long lastGuardGameTick = Long.MIN_VALUE;
   private boolean hasExplicitGoalOverride;
   private volatile int replanCount;
@@ -350,6 +352,8 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     this.authorizedFlightMode = flightBypass || canFly || startFlying;
     this.groundStartY = player.getY();
     this.groundAirborneTicks = 0;
+    this.ticksSinceJumpRelease = 100;
+    this.prevJumpInputSent = false;
     this.lastGuardGameTick = Long.MIN_VALUE;
     this.cancelled.set(false);
     this.lastNodesExpanded = 0;
@@ -736,7 +740,6 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
       setFlying(player, true);
       ownedFlight = true;
     } else if (!finalCmd.wantFlying()
-        && ownedFlight
         && !hoverGoal
         && player.getAbilities().flying
         && player.onGround()) {
@@ -749,6 +752,35 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     } else {
       updateVirtualInput(lastCmd, mc);
     }
+  }
+
+  public record GroundFlightInput(boolean jump, boolean descend, boolean clearFlyingFlag) {}
+
+  /**
+   * Prevents ground pathing from triggering vanilla double-tap flight or skyrocketing under active
+   * {@code CREATIVE_FLIGHT} (e.g. jetpack/gravichest armor).
+   */
+  public static GroundFlightInput sanitizeGroundFlightInput(
+      boolean wantFlying,
+      boolean currentlyFlying,
+      boolean hasFlightCapability,
+      boolean onGround,
+      boolean cmdJump,
+      boolean cmdFlyAscend,
+      boolean cmdFlyDescend,
+      int ticksSinceLastJumpRelease) {
+    if (wantFlying) {
+      return new GroundFlightInput(cmdJump || cmdFlyAscend, cmdFlyDescend, false);
+    }
+    if (currentlyFlying) {
+      return onGround
+          ? new GroundFlightInput(false, false, true)
+          : new GroundFlightInput(false, true, false);
+    }
+    if (hasFlightCapability && cmdJump && (!onGround || ticksSinceLastJumpRelease < 8)) {
+      return new GroundFlightInput(false, cmdFlyDescend, false);
+    }
+    return new GroundFlightInput(cmdJump, cmdFlyDescend, false);
   }
 
   private void movement(MovementInputUpdateEvent event) {
@@ -787,9 +819,34 @@ public final class NeoNavController implements NavigationEngine, AutoCloseable {
     boolean forward = cmd.moveForward() > 0.1f;
     boolean left = cmd.moveStrafe() > 0.1f;
     boolean right = cmd.moveStrafe() < -0.1f;
-    boolean jump = cmd.jump() || cmd.flyAscend();
+    var gf =
+        sanitizeGroundFlightInput(
+            cmd.wantFlying() || hoverGoal,
+            playerRef.getAbilities().flying,
+            ChunkNavSnapshotBuilder.hasFlightCapability(playerRef),
+            playerRef.onGround(),
+            cmd.jump(),
+            cmd.flyAscend(),
+            cmd.flyDescend(),
+            ticksSinceJumpRelease);
+    if (gf.clearFlyingFlag() && !hoverGoal) {
+      setFlying(playerRef, false);
+      ownedFlight = false;
+    }
+    if (gf.jump()) {
+      prevJumpInputSent = true;
+      ticksSinceJumpRelease = 0;
+    } else {
+      if (prevJumpInputSent) {
+        prevJumpInputSent = false;
+        ticksSinceJumpRelease = 0;
+      } else if (ticksSinceJumpRelease < 1000) {
+        ticksSinceJumpRelease++;
+      }
+    }
+    boolean jump = gf.jump();
     boolean shift =
-        (input.keyPresses != null && input.keyPresses.shift()) || cmd.sneak() || cmd.flyDescend();
+        (input.keyPresses != null && input.keyPresses.shift()) || cmd.sneak() || gf.descend();
     boolean sprint = cmd.sprint() && forward && !shift;
     input.keyPresses =
         new net.minecraft.world.entity.player.Input(

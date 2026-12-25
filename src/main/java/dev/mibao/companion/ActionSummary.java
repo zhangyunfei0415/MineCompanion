@@ -7,6 +7,8 @@ public final class ActionSummary {
   public static String step(String tool) {
     return switch (tool) {
       case "craft_batch" -> "制作并核对材料";
+      case "craft_grid" -> "手摆合成并核对产物";
+      case "configure_pipe" -> "配置管道端面并核验";
       case "smelt_batch" -> "熔炼并等待产物";
       case "open_inventory" -> "准备背包界面";
       case "open_container" -> "打开工作站并同步";

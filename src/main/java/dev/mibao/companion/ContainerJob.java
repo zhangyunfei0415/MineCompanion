@@ -346,23 +346,26 @@ final class ContainerJob extends Actions.Job {
     int fromId = -1, toId = -1, amount = 0;
     for (int i = 0; i < menu.slots.size() && from == null; i++) {
       Slot s = menu.slots.get(i);
-      boolean player = s.container == mc().player.getInventory();
+      boolean player = PlayerSlots.isPlayer(s, mc().player.getInventory());
       ItemStack stack = s.getItem();
       if (player != deposit || !s.mayPickup(mc().player) || !Actions.match(stack, filter)) continue;
-      if (player && s.getContainerSlot() >= 36) continue;
+      if (player && PlayerSlots.slotIndex(s, mc().player.getInventory()) >= 36) continue;
       if (deposit
           && (filter.isBlank() || filter.equals("*"))
           && (NeoItemCompat.hasTag(stack) || stack.isDamageableItem())) continue;
       for (int j = 0; j < menu.slots.size(); j++) {
         Slot dest = menu.slots.get(j);
-        boolean destPlayer = dest.container == mc().player.getInventory();
+        boolean destPlayer = PlayerSlots.isPlayer(dest, mc().player.getInventory());
         if (destPlayer == deposit
-            || destPlayer && dest.getContainerSlot() >= 36
+            || destPlayer && PlayerSlots.slotIndex(dest, mc().player.getInventory()) >= 36
             || !dest.mayPlace(stack)) continue;
         ItemStack other = dest.getItem();
         if (!other.isEmpty() && !NeoItemCompat.isSameItemSameTags(stack, other)) continue;
-        int space =
-            Math.min(dest.getMaxStackSize(stack), stack.getMaxStackSize()) - other.getCount();
+        int maxCap =
+            !destPlayer && ModMenuReceipts.isSophisticatedMenuClass(menu.getClass())
+                ? dest.getMaxStackSize(stack)
+                : Math.min(dest.getMaxStackSize(stack), stack.getMaxStackSize());
+        int space = maxCap - other.getCount();
         if (space <= 0) continue;
         from = s;
         fromId = i;
@@ -376,14 +379,22 @@ final class ContainerJob extends Actions.Job {
           menu.slots.stream()
               .anyMatch(
                   s ->
-                      (s.container == mc().player.getInventory()) == deposit
+                      PlayerSlots.isPlayer(s, mc().player.getInventory()) == deposit
                           && s.mayPickup(mc().player)
                           && Actions.match(s.getItem(), filter));
       shortage = available ? (deposit ? "目标容器已满或没有允许放入的兼容槽位" : "背包已满或没有兼容槽位") : "源库存缺货：没有更多匹配物品";
       if (planned == 0) {
+        int cSlots = 0, cEmpty = 0;
+        for (var s : menu.slots) {
+          if (!PlayerSlots.isPlayer(s, mc().player.getInventory())) {
+            cSlots++;
+            if (!s.hasItem()) cEmpty++;
+          }
+        }
+        String targetKey = WorldMemory.key(dimension, pos.getX(), pos.getY(), pos.getZ());
         Actions.lastTransfer =
             new TransferReceipt(
-                WorldMemory.key(dimension, pos.getX(), pos.getY(), pos.getZ()),
+                targetKey,
                 filter,
                 deposit,
                 0,
@@ -391,7 +402,11 @@ final class ContainerJob extends Actions.Job {
                 epoch);
         Store.save();
         mc().player.closeContainer();
-        finish("未转移：" + shortage + "；已确认本步转移0个，已更新容器记录。");
+        String fullHint =
+            deposit && cSlots > 0 && cEmpty == 0
+                ? " [CONTAINER_FULL] 容器剩余空槽 0/" + cSlots
+                : "（容器剩余空槽 " + cEmpty + "/" + cSlots + "）";
+        finish("未转移：" + shortage + fullHint + "；已确认本步转移0个，已更新容器记录。");
       } else beginVerify();
       return;
     }
@@ -416,8 +431,8 @@ final class ContainerJob extends Actions.Job {
   private Map<String, Integer> counts(boolean player) {
     Map<String, Integer> result = new HashMap<>();
     for (var slot : mc().player.containerMenu.slots) {
-      if ((slot.container == mc().player.getInventory()) != player
-          || player && slot.getContainerSlot() >= 36) continue;
+      if (PlayerSlots.isPlayer(slot, mc().player.getInventory()) != player
+          || player && PlayerSlots.slotIndex(slot, mc().player.getInventory()) >= 36) continue;
       var s = slot.getItem();
       if (Actions.match(s, filter))
         result.merge(WorldSense.fingerprint(s), s.getCount(), Integer::sum);
@@ -439,12 +454,12 @@ final class ContainerJob extends Actions.Job {
     // The source holds a foreign stack: return to another empty slot on the same side instead.
     cursorAnomaly = true;
     if (!WorldSense.fingerprint(cursor).equals(batchVariant)) return;
-    boolean sourcePlayer = menu.slots.get(sourceSlot).container == mc().player.getInventory();
+    boolean sourcePlayer = PlayerSlots.isPlayer(menu.slots.get(sourceSlot), mc().player.getInventory());
     for (int i = 0; i < menu.slots.size(); i++) {
       var s = menu.slots.get(i);
-      boolean player = s.container == mc().player.getInventory();
+      boolean player = PlayerSlots.isPlayer(s, mc().player.getInventory());
       if (player != sourcePlayer
-          || player && s.getContainerSlot() >= 36
+          || player && PlayerSlots.slotIndex(s, mc().player.getInventory()) >= 36
           || s.hasItem()
           || !s.mayPlace(cursor)
           || Math.min(s.getMaxStackSize(cursor), cursor.getMaxStackSize()) < cursor.getCount())
@@ -492,6 +507,18 @@ final class ContainerJob extends Actions.Job {
       issued.values().forEach(MaterialTransferOperation::confirm);
       WorldSense.rememberInventory(pos);
     }
+    int cSlots = -1, cEmpty = -1;
+    var activeMenu = mc().player != null ? mc().player.containerMenu : null;
+    if (activeMenu != null) {
+      cSlots = 0;
+      cEmpty = 0;
+      for (var s : activeMenu.slots) {
+        if (!PlayerSlots.isPlayer(s, mc().player.getInventory())) {
+          cSlots++;
+          if (!s.hasItem()) cEmpty++;
+        }
+      }
+    }
     mc().player.closeContainer();
     Store.save();
     finish(
@@ -504,7 +531,9 @@ final class ContainerJob extends Actions.Job {
             wanted,
             filter,
             targetKey,
-            shortage));
+            shortage,
+            cSlots,
+            cEmpty));
   }
 
   private MaterialTransferOperation operation(String variant) {

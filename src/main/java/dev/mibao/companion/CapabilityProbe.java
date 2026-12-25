@@ -56,13 +56,20 @@ public final class CapabilityProbe {
             if (!mc.level.hasChunkAt(p)) denial = "[UNLOADED_TARGET] 目标尚未加载";
             else {
               var state = mc.level.getBlockState(p);
+              boolean emptyStorage = state.hasBlockEntity() && MiningJob.freshEmpty(p);
+              boolean emptyMachine =
+                  emptyStorage
+                      || (state.hasBlockEntity() && MiningJob.isVerifiedEmptyMachine(p, state));
               denial =
                   BreakPolicy.denial(
                       BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),
                       state.hasBlockEntity(),
                       true,
                       args.has("confirm") && args.get("confirm").getAsBoolean(),
-                      MiningJob.freshEmpty(p));
+                      emptyStorage,
+                      emptyStorage && MiningJob.isObservedGenericStorage(p),
+                      state.is(net.minecraft.tags.BlockTags.LEAVES),
+                      emptyMachine);
               if (denial.isBlank() && state.isAir()) denial = "[TARGET_ABSENT] 当前没有待拆方块";
             }
           } else if (tool.equals("write_sign")) {

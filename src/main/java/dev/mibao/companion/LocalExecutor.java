@@ -105,13 +105,17 @@ public final class LocalExecutor {
       return;
     }
     SoundReflex.sampleDamage();
-    if (SoundReflex.deferringWrites() && SoundReflex.tick()) {
+    if (SoundReflex.deferringWrites()
+        && !(Actions.job instanceof EatJob)
+        && SoundReflex.tick()) {
       lane = ExecutionPolicy.Lane.RECOVERY;
       Perception.tick();
       return;
     }
     if (HealthRecovery.tick()) {
-      interruptInput("输入已释放：进入恢复流程，请重新观察。");
+      if (!HealthRecovery.preservesActiveJob(Actions.job)) {
+        interruptInput("输入已释放：进入恢复流程，请重新观察。");
+      }
       lane = ExecutionPolicy.Lane.RECOVERY;
       Perception.tick();
       return;

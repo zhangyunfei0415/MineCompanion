@@ -238,9 +238,7 @@ public final class GuiProfileActions {
         int blockedByExisting = 0;
         for (int i = 0; i < m.slots.size(); i++) {
           var s = m.getSlot(i);
-          if (s.container != player.getInventory()
-              || s.getContainerSlot() < 0
-              || s.getContainerSlot() >= 36
+          if (!PlayerSlots.isPlayerMainOrHotbar(s, player.getInventory())
               || !s.mayPickup(player)) continue;
           ItemStack stack = s.getItem();
           if (!matchesItemFilter(stack, item)) continue;

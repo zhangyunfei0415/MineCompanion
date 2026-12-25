@@ -2,6 +2,17 @@
 
 这里记录公开发行和影响下一版的重要开发节点。贡献按可核对的工程、测试和产品决策分工记录。自动化测试和实机验收在各版本内分别说明。
 
+## 0.9.3rc10 · 2026-12-25
+
+- 发布页与标签：[v0.9.3rc10](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10)（GitHub Pre-release，仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为 `Latest`）；附注标签 `v0.9.3rc10`（`main` Forge 1.20.1）、`v0.9.3rc10-neoforge-1.21.1-neonav`（`neoforge-1.21.1`）、`v0.9.3rc10-neoforge-26.1.2-neonav`（`neoforge-26.1.2`）、`v0.9.3rc10-neoforge-26.2-neonav`（`neoforge-26.2`）。
+- 构建产物（汇总 `0.9.3rc5 → 0.9.3rc10` 累计修复）：
+  - **Forge 1.20.1 · Java 17 · Baritone 1.10.1**（`forge-1.20.1-0.9.3rc10-01`）：`logistics-companion-0.9.3rc10.jar`（`18,164,039` 字节，SHA-256 `0b06a4b7339c974aed3d11e1e1e255c78515ebd55199c3a9cb0b56793ce8fede`）；源码包 `logistics-companion-0.9.3rc10-sources.jar`（`15,392,928` 字节，SHA-256 `b13557767480fa6dcd9ab05e8f852f23cf45675247600387898665b843683546`）。
+  - **NeoForge 1.21.1 · Java 21 · NeoNavigator v2**（`neoforge-1.21.1-0.9.3rc10-neonav-01`）：`logistics-companion-neoforge-1.21.1-neonav-0.9.3rc10.jar`（`14,611,720` 字节，SHA-256 `f3ee26f9265a23ae533d8341cbc24fc9989297f9d046f8366af35d59ce368d80`）；源码包 `logistics-companion-neoforge-1.21.1-neonav-0.9.3rc10-sources.jar`（`12,031,211` 字节，SHA-256 `7aed9f6a14c4a465ddaf9630115a95829c9654737068b078f130b075fd192a3f`）。
+  - **NeoForge 26.1.2 · Java 25 · NeoNavigator v2**（`neoforge-26.1.2-0.9.3rc10-neonav-01`）：`logistics-companion-neoforge-26.1.2-neonav-0.9.3rc10.jar`（`14,618,570` 字节，SHA-256 `c82fabcef64b80686c8ecd4a474c158337967ba221bffd49194b336cc96cd722`）；源码包 `logistics-companion-neoforge-26.1.2-neonav-0.9.3rc10-sources.jar`（`12,035,101` 字节，SHA-256 `4404795b83e46551271248221adb62f908856a77e256549ba495f42902eda462`）。
+  - **NeoForge 26.2 · Java 25 · NeoNavigator v2**（`neoforge-26.2-0.9.3rc10-neonav-01`）：`logistics-companion-neoforge-26.2-neonav-0.9.3rc10.jar`（`14,623,477` 字节，SHA-256 `d3e088abfa6b75f5f23225b4d3dc933187b5dd9bd707fa7d4a5e96eb272a63a0`）；源码包 `logistics-companion-neoforge-26.2-neonav-0.9.3rc10-sources.jar`（`12,034,804` 字节，SHA-256 `e5a8026e5dbfd168d7ffb7f66f56c54d76f59a6e2e8df0d5018e9889c2416c55`）。
+- 离线验证（`2026-12-25`，全部 `0` 失败 / `0` 错误 / `0` 跳过）：Forge 1.20.1 `216` 套件 / `1,201` 项（含 SRG 重混淆与 Baritone `1.10.1` 审计）；NeoForge 1.21.1 `63` 套件 / `369` 项；NeoForge 26.1.2 `64` 套件 / `373` 项；NeoForge 26.2 `64` 套件 / `373` 项。`NeoForge 1.21.1` 的 `rc5–rc9` 已有空岛与大型工业整合包实机测验，而 `rc10` 七项热修与 `1.20.1 / 26.1.2 / 26.2` 客户端实机运行尚待验收。
+- 协作分工：项目维护者确定问题优先级与后续 1.0 路线（含 1.20.1 统一迁移 `NeoNavigator`）；GPT-6.3 Astra & Codex 完成 `rc6–rc7` 物理振荡会诊与双轮签核；Gemini（Neon / Hydrogen / Helium）完成实机复盘、四平台工程施工、同步验证与发布。详见 [0.9.3rc10 发布说明](docs/releases/RELEASE-0.9.3rc10.md)。
+
 ## 0.9.3rc4 · 2026-12-21（NeoNavigator v2 与 26.1.2 / 26.2 增补）
 
 - 发布页与标签：[v0.9.3rc4](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc4)（GitHub Pre-release，仍保留 [`v0.9.2`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.2) 为 `Latest`）；新增标签 `v0.9.3rc4-neoforge-1.21.1-neonav`（`neoforge-1.21.1`）、`v0.9.3rc4-neoforge-26.1.2-neonav`（`neoforge-26.1.2`）、`v0.9.3rc4-neoforge-26.2-neonav`（`neoforge-26.2`）。

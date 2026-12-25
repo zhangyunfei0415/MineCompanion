@@ -63,8 +63,8 @@ final class GenericMachineJob extends Actions.Job {
 
     for (int i = 0; i < menu.slots.size(); i++) {
       var s = menu.slots.get(i);
-      boolean isPlayer = s.container == playerInv;
-      int cSlot = s.getContainerSlot();
+      boolean isPlayer = PlayerSlots.isPlayer(s, playerInv);
+      int cSlot = isPlayer ? PlayerSlots.slotIndex(s, playerInv) : s.getContainerSlot();
       var stack = s.getItem();
       boolean mayPickup = s.mayPickup(player);
       boolean mayPlace =

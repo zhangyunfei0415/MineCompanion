@@ -415,6 +415,97 @@ public final class QuestBookBridge {
    * One-step open: read the current quest tree, resolve the query to a unique visible quest button,
    * and open its detail. No prior quest_view is required.
    */
+  public static boolean canOpenBookScreen() {
+    var mc = Minecraft.getInstance();
+    if (mc == null || mc.player == null) return false;
+    for (String clsName :
+        new String[] {
+          "dev.ftb.mods.ftbquests.client.FTBQuestsClient",
+          "dev.ftb.mods.ftbquests.client.ClientQuestFile"
+        }) {
+      try {
+        Class<?> cls = Class.forName(clsName);
+        cls.getMethod("openGui");
+        return true;
+      } catch (ReflectiveOperationException | LinkageError ignored) {
+      }
+    }
+    if (mc.options != null) {
+      for (var key : mc.options.keyMappings) {
+        if (key != null && key.getName().startsWith("key.ftbquests.quests") && !key.isUnbound()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  public static boolean openBookScreen() {
+    if (available()) return true;
+    var mc = Minecraft.getInstance();
+    if (mc == null || mc.player == null || mc.gui.screen() != null) return false;
+    for (String clsName :
+        new String[] {
+          "dev.ftb.mods.ftbquests.client.FTBQuestsClient",
+          "dev.ftb.mods.ftbquests.client.ClientQuestFile"
+        }) {
+      try {
+        Class<?> cls = Class.forName(clsName);
+        var m = cls.getMethod("openGui");
+        if (java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+          m.invoke(null);
+          return true;
+        }
+      } catch (ReflectiveOperationException | LinkageError ignored) {
+      }
+    }
+    if (mc.options != null) {
+      for (var key : mc.options.keyMappings) {
+        if (key != null && key.getName().startsWith("key.ftbquests.quests") && !key.isUnbound()) {
+          try {
+            return PlayerControls.pressMod(key.getName(), "");
+          } catch (RuntimeException ignored) {
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  public static Actions.Job openBookAndThen(
+      String query, int offset, int limit, boolean inspectOnly, Consumer<String> done) {
+    return new Actions.Job(done) {
+      private boolean dispatched;
+      private int waitTicks;
+
+      @Override
+      void tick() {
+        if (!dispatched) {
+          dispatched = true;
+          if (!available() && !openBookScreen()) {
+            finish("[QUEST_SCREEN_REQUIRED] 尝试自动打开FTB任务书失败，请确认已安装FTB Quests或手动打开后重试");
+            return;
+          }
+        }
+        if (!available()) {
+          if (++waitTicks > 24) {
+            finish("[QUEST_SCREEN_REQUIRED] 等待FTB任务书界面打开超时，请手动打开后重试");
+          }
+          return;
+        }
+        try {
+          if (inspectOnly || query == null || query.isBlank()) {
+            finish(inspect(offset, limit, query == null ? "" : query).toString());
+          } else {
+            finish(open(query));
+          }
+        } catch (RuntimeException e) {
+          finish(e.getMessage() == null ? "失败：任务书查询异常" : e.getMessage());
+        }
+      }
+    };
+  }
+
   public static String open(String query) {
     if (!available()) throw new IllegalArgumentException("[QUEST_SCREEN_REQUIRED] 请先打开FTB任务书主界面");
     refresh();

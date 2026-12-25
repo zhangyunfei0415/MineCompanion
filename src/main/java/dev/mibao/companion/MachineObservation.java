@@ -69,6 +69,52 @@ public final class MachineObservation {
     }
   }
 
+  static final Set<String> PRIORITY_NBT_KEYS =
+      Set.of(
+          "progress",
+          "mesh",
+          "contents",
+          "tank",
+          "tanks",
+          "fluid",
+          "fluids",
+          "fluidname",
+          "amount",
+          "fluidamount",
+          "volume",
+          "item",
+          "items",
+          "inventory",
+          "stored",
+          "energy",
+          "burn",
+          "heat",
+          "solid",
+          "liquid",
+          "compost");
+
+  static boolean isSignificantNbtKey(String key) {
+    if (key == null || key.isBlank()) return false;
+    return PRIORITY_NBT_KEYS.contains(key.strip().toLowerCase(Locale.ROOT));
+  }
+
+  static boolean isTransientNbtKey(String key) {
+    if (key == null || key.isBlank()) return true;
+    String lower = key.strip().toLowerCase(Locale.ROOT);
+    return Set.of("x", "y", "z", "id", "forgecaps").contains(lower)
+        || lower.contains("tick")
+        || lower.contains("time")
+        || lower.contains("anim")
+        || lower.contains("uuid")
+        || lower.contains("owner")
+        || lower.contains("seed")
+        || lower.contains("last")
+        || lower.contains("cooldown")
+        || lower.contains("bob")
+        || lower.contains("render")
+        || lower.equals("age");
+  }
+
   public static boolean changed(BlockPos pos, String before, long since) {
     if (before == null) return false;
     var r = receipts.get(pos);
@@ -77,12 +123,10 @@ public final class MachineObservation {
       var now = sampled(pos, r.revision);
       if (Objects.equals(r.state, now) && !before.equals(now)) return true;
     }
-    // StorageDrawers & custom packet-synced workstations update slot/stored counts directly.
-    if (isCustomPacketSyncedDrawer(pos) || isCustomPacketSyncedWorkstation(pos)) {
-      String now = state(pos);
-      return now != null && !before.equals(now);
-    }
-    return false;
+    // Custom packet-synced workstations/drawers/sieves/barrels/crucibles/tanks update client BE
+    // fields directly (transient keys like tick/time/anim/render are already filtered in observe).
+    String now = sampled(pos, r == null ? since : r.revision);
+    return now != null && !before.equals(now);
   }
 
   /** {@link #state} cached per position, receipt revision and client game tick. */
@@ -215,18 +259,22 @@ public final class MachineObservation {
         JsonArray keys = new JsonArray();
         JsonObject fields = new JsonObject();
         int totalChars = 0;
+        List<String> priorityKeys = new ArrayList<>();
+        List<String> otherKeys = new ArrayList<>();
         for (String key : tag.keySet()) {
-          if (keys.size() >= 16) break;
-          String lower = key.toLowerCase(Locale.ROOT);
-          if (Set.of("x", "y", "z", "id", "forgecaps").contains(lower)
-              || lower.contains("tick")
-              || lower.contains("time")
-              || lower.contains("anim")
-              || lower.contains("uuid")
-              || lower.contains("owner")
-              || lower.contains("seed")) continue;
-          String cleaned = Rules.clean(tag.get(key).toString(), 300);
-          if (totalChars + cleaned.length() > 3000) break;
+          if (isTransientNbtKey(key)) continue;
+          if (isSignificantNbtKey(key)) priorityKeys.add(key);
+          else otherKeys.add(key);
+        }
+        Collections.sort(priorityKeys);
+        Collections.sort(otherKeys);
+        List<String> orderedKeys = new ArrayList<>(priorityKeys.size() + otherKeys.size());
+        orderedKeys.addAll(priorityKeys);
+        orderedKeys.addAll(otherKeys);
+        for (String key : orderedKeys) {
+          if (keys.size() >= 24) break;
+          String cleaned = Rules.clean(tag.get(key).toString(), 400);
+          if (totalChars + cleaned.length() > 4500) break;
           keys.add(key);
           fields.addProperty(key, cleaned);
           totalChars += cleaned.length();

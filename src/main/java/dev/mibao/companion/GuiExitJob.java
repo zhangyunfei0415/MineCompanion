@@ -13,9 +13,9 @@ import net.minecraft.world.item.ItemStack;
  */
 final class GuiExitJob extends Actions.Job {
   private final boolean back;
-  private boolean stowIssued, stowed, refreshRequested;
+  private boolean stowIssued, stowed, refreshRequested, closeResyncRequested;
   private long stowBefore;
-  private int stowTarget = -1, waitTicks;
+  private int stowTarget = -1, waitTicks, closeResyncTicks;
   private String stowNote = "";
 
   GuiExitJob(boolean back, Consumer<String> done) {
@@ -80,6 +80,19 @@ final class GuiExitJob extends Actions.Job {
         return;
       }
     }
+    if (!back
+        && mc.gui.screen()
+            instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>
+        && !MenuContext.synchronizedNow()
+        && MenuRefresh.supported()
+        && closeResyncTicks < 25) {
+      if (!closeResyncRequested || closeResyncTicks == 12) {
+        closeResyncRequested = MenuRefresh.request() || closeResyncRequested;
+      }
+      closeResyncTicks++;
+      Actions.status = "GUI退出 · 等待菜单重同步";
+      return;
+    }
     Actions.status = "GUI退出 · 发送关闭";
     if (back) finish(stowNote + ScreenInput.back());
     else finish(stowNote + close());
@@ -121,7 +134,7 @@ final class GuiExitJob extends Actions.Job {
     boolean inputsHold = !InventorySession.canClose();
     if (returnsOnClose)
       for (var slot : menu.slots)
-        if (slot.container != inventory
+        if (!PlayerSlots.isPlayer(slot, inventory)
             && !(slot.container instanceof net.minecraft.world.inventory.ResultContainer)
             && !(slot instanceof net.minecraft.world.inventory.MerchantResultSlot)
             && !slot.getItem().isEmpty()) pending++;

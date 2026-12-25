@@ -81,7 +81,7 @@ final class MaterialTransferOperation {
       after = AeTerminalBridge.amount(fp);
     } else if ("CONTAINER".equals(adapter) && record.has("source") && verifiedStorageAt(pos)) {
       for (var slot : menu.slots)
-        if (slot.container != mc.player.getInventory() && !slot.getItem().isEmpty()
+        if (!PlayerSlots.isPlayer(slot, mc.player.getInventory()) && !slot.getItem().isEmpty()
             && fp.equals(WorldSense.fingerprint(slot.getItem()))) after += slot.getItem().getCount();
     } else return 0;
     int stepCount = intField(record, "step_count", 0);
@@ -270,6 +270,39 @@ final class MaterialTransferOperation {
     updated.addProperty("player_confirmed_total", playerConfirmedTotal);
     updated.addProperty("confirmed_count", sourceVerifiedTotal);
     if (receiptJson != null) updated.add("receipt", receiptJson.deepCopy());
+    updated.addProperty("updated", java.time.Instant.now().toString());
+    var previous = Store.data.checkpoints.put(fullKey, updated);
+    if (!Store.saveWorld()) {
+      if (previous == null) Store.data.checkpoints.remove(fullKey);
+      else Store.data.checkpoints.put(fullKey, previous);
+      return false;
+    }
+    var live = liveOperations.get(Minecraft.getInstance().player.containerMenu);
+    String opId = Agent.str(existing, "operation", "");
+    pendingByOperation.remove(opId);
+    if (live != null) {
+      live.remove(opId);
+      live.remove(PREFIX + fingerprint);
+    }
+    return true;
+  }
+
+  boolean settleStaleRecovery(String phase, String note) {
+    var existing = pending();
+    if (existing == null) return false;
+    String fullKey = dimension + "|" + kind();
+    var updated = existing.deepCopy();
+    updated.addProperty("phase", phase);
+    updated.addProperty("uncertain", !"auto_reconciled".equals(phase));
+    updated.addProperty("action_lock_released", true);
+    updated.addProperty("original_write_replay_allowed", false);
+    if ("settled_dynamic_unattributed".equals(phase)) {
+      updated.addProperty(
+          "possession_state", TransferAttribution.PossessionState.SETTLED_IN_HAND.name());
+      updated.addProperty(
+          "source_attribution", TransferAttribution.SourceAttribution.DYNAMIC_UNATTRIBUTED.name());
+    }
+    updated.addProperty("recovery_note", note == null ? "" : note);
     updated.addProperty("updated", java.time.Instant.now().toString());
     var previous = Store.data.checkpoints.put(fullKey, updated);
     if (!Store.saveWorld()) {

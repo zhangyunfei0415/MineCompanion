@@ -156,13 +156,15 @@ public final class MenuContext {
       if (menuId == -2) inventorySlot = slot;
       else if (slot >= 0 && slot < p.inventoryMenu.slots.size()) {
         var original = p.inventoryMenu.getSlot(slot);
-        if (original.container == p.getInventory()) inventorySlot = original.getContainerSlot();
+        if (PlayerSlots.isPlayer(original, p.getInventory())) {
+          inventorySlot = PlayerSlots.slotIndex(original, p.getInventory());
+        }
       }
       if (inventorySlot >= 0)
         for (int i = 0; i < bound.slots.size(); i++) {
           var candidate = bound.getSlot(i);
-          if (candidate.container == p.getInventory()
-              && candidate.getContainerSlot() == inventorySlot)
+          if (PlayerSlots.isPlayer(candidate, p.getInventory())
+              && PlayerSlots.slotIndex(candidate, p.getInventory()) == inventorySlot)
             sync.slot(bound, bound.containerId, sync.state(), i, value, System.currentTimeMillis());
         }
     } else sync.slot(bound, menuId, state, slot, value, System.currentTimeMillis());
@@ -214,6 +216,35 @@ public final class MenuContext {
     return sync.revision();
   }
 
+  public static long contentRevision() {
+    return sync.contentRevision();
+  }
+
+  public static long bindGeneration() {
+    return sync.bindGeneration();
+  }
+
+  public static long cursorRevision() {
+    return sync.cursorRevision();
+  }
+
+  public static long slotRevision(int slot) {
+    return sync.slotRevision(slot);
+  }
+
+  public static int coveredSlotCount() {
+    return sync.size();
+  }
+
+  public static List<ItemStack> serverSnapshotSlots() {
+    return sync.snapshotSlots().stream().map(s -> s == null ? ItemStack.EMPTY : s.copy()).toList();
+  }
+
+  public static ItemStack serverSnapshotCursor() {
+    ItemStack c = sync.snapshotCursor();
+    return c == null ? ItemStack.EMPTY : c.copy();
+  }
+
   public static int serverState() {
     return sync.state();
   }
@@ -263,8 +294,16 @@ public final class MenuContext {
         hasResultOrSpecial = true;
         break;
       }
-      if (slot.container == mc.player.getInventory()) playerSlots++;
+      if (PlayerSlots.isPlayer(slot, mc.player.getInventory())) playerSlots++;
       else containerSlots++;
+    }
+    for (Class<?> c = m.getClass().getSuperclass();
+        c != null && c != AbstractContainerMenu.class;
+        c = c.getSuperclass()) {
+      if (c.getSimpleName().toLowerCase(Locale.ROOT).contains("machine")) {
+        hasResultOrSpecial = true;
+        break;
+      }
     }
     boolean hasWidgets = false;
     if (mc.gui.screen() != null) {
@@ -335,25 +374,41 @@ public final class MenuContext {
    * cursor or menu state moved. Failures carry a distinct reason code.
    */
   public static void validate(int expectedId, int expectedState, long view, int target) {
-    require(expectedId, expectedState, view, target, false);
+    require(expectedId, expectedState, view, target, false, true);
   }
 
   public static void validate(
       int expectedId, int expectedState, long view, int target, boolean requireEmptyCursor) {
-    require(expectedId, expectedState, view, target, requireEmptyCursor);
+    require(expectedId, expectedState, view, target, requireEmptyCursor, true);
   }
 
   /**
-   * Same validation for jobs that already received a fresh menu view; ids come from the capture.
+   * Validates menu identity, state id, view id, expiration, layout, slot and optional empty cursor
+   * without failing on transient {@code !synchronizedNow()} so stale views are rejected BEFORE any
+   * preSync or autoStow side effect.
    */
+  public static void validateNonSync(
+      int expectedId, int expectedState, long view, int target, boolean requireEmptyCursor) {
+    require(expectedId, expectedState, view, target, requireEmptyCursor, false);
+  }
+
   public static void validateStored(long view, int target) {
-    require(observedMenuId, observedState, view, target, false);
+    require(observedMenuId, observedState, view, target, false, true);
+  }
+
+  public static void validateStoredNonSync(long view, int target) {
+    require(observedMenuId, observedState, view, target, false, false);
   }
 
   private static void require(
-      int expectedId, int expectedState, long view, int target, boolean requireEmptyCursor) {
+      int expectedId,
+      int expectedState,
+      long view,
+      int target,
+      boolean requireEmptyCursor,
+      boolean checkSync) {
     tick();
-    boolean sync = synchronizedNow();
+    boolean sync = !checkSync || synchronizedNow();
     var m = Minecraft.getInstance().player.containerMenu;
     Map<Integer, ItemStack> current = new HashMap<>();
     for (int i : observedSlots) if (i < m.slots.size()) current.put(i, m.slots.get(i).getItem());

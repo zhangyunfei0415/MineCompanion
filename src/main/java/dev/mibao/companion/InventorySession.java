@@ -194,7 +194,7 @@ public final class InventorySession {
     var inventory = mc().player.getInventory();
     int pending = 0;
     for (var slot : m.slots) {
-      if (slot.container == inventory
+      if (PlayerSlots.isPlayer(slot, inventory)
           || slot.container instanceof net.minecraft.world.inventory.ResultContainer
           || slot instanceof net.minecraft.world.inventory.MerchantResultSlot
           || slot.getItem().isEmpty()) continue;

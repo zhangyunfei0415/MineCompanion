@@ -1,3 +1,11 @@
+# 0.9.3rc10 · 2026-12-25
+
+- 四平台统一预发布版（Pre-release [`v0.9.3rc10`](https://github.com/zhangyunfei0415/MineCompanion/releases/tag/v0.9.3rc10)，仍保留 `v0.9.2` 为公开 `Latest`），汇总 `0.9.3rc5 → 0.9.3rc10` 全部改动并同步至 **Forge 1.20.1（Baritone 1.10.1）** 与 **NeoForge 1.21.1 / 26.1.2 / 26.2（零 Baritone · NeoNavigator v2）**：
+  - **虚空搭桥与半砖平台闭环（`rc6–rc7`）**：潜行探边回看侧面与防振荡物理模型、`WAIT_RECEIPT` 与 `SAFE_RETREAT` 解耦、单格硬超时诊断；修复 FastBench / 双箱 `QUICK_MOVE` 核验与瓷桶/木桶 `tank` 流体变化核验；`AutoActionJob` 豁免 `refillMove` 背包并完成筛底排空；新增破损工具 `[TOOL_BROKEN]` 保护。
+  - **合成同步与大包标签配方（`rc8`）**：FastBench 中间配方与清格失配自动重同步；`RecipePlanner` 单配方直达快路径与循环剪枝（严格保留 `FEWEST_BATCHES` / `LEAST_INITIAL_STOCK`、`limits.maxStates()` 与零剩余键）；容器背包槽兜底 `slot.container instanceof Inventory` 与整理背包中键兼容。
+  - **耐久、生存、管线与拆机补全（`rc9–rc10`）**：`status()` 透出 `damage/max_damage/remaining/durability_pct` 及 `day_time/is_night/can_sleep_now/ticks_since_rest/phantom_risk`（修复午夜判定）；双阈值防碎与压缩锤空转磨损检测；低血 `HEALTH_GUARD` 允许 `eat_food` 原子切槽进食；新增 `craft_grid` 与 `configure_pipe`（含遮挡面自动切换 `edge_<side>`），`inspect_block` 透出 `pipez.sides`；`craft_item` 满格优先快返 `[BAG_FULL]` 与精准缺料诊断；扩展科技方块空检拆机（含 `exmachinis:flux_hammer`/`flux_sieve`）与精妙堆叠箱 `>64` 兼容。
+  - **离线验证（`0/0/0`）**：Forge 1.20.1 `216` 套件 / `1,201` 项；NeoForge 1.21.1 `63` 套件 / `369` 项；NeoForge 26.1.2 / 26.2 各 `64` 套件 / `373` 项。详见 [0.9.3rc10 发布说明](docs/releases/RELEASE-0.9.3rc10.md) 与 [版本与贡献记录](VERSION-HISTORY.md)。
+
 # 0.9.3rc4 · 2026-12-21（NeoNavigator v2 & 26.1.2 / 26.2 增补）
 
 - 在 `0.9.3rc4` Pre-release（仍保留 `v0.9.2` 为 `Latest`）中增补三个零 Baritone 的 **NeoNavigator v2** 构建：

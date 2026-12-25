@@ -99,7 +99,11 @@ public final class Perception {
 
   public static void tick() {
     var mc = Minecraft.getInstance();
-    if (mc.level == null || mc.player == null) return;
+    if (mc.level == null || mc.player == null) {
+      WorldTimeTracker.reset();
+      return;
+    }
+    WorldTimeTracker.tick();
     long now = System.currentTimeMillis();
     if (!Agent.enabled && now > wantedUntil) return;
     String dim = mc.level.dimension().identifier().toString();

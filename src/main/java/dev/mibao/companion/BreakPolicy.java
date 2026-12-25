@@ -53,19 +53,49 @@ public final class BreakPolicy {
       boolean confirm,
       boolean freshEmpty,
       boolean verifiedGenericStorage) {
-    if (id.equals("minecraft:spawner")
-        || id.equals("minecraft:end_portal_frame")
-        || id.equals("minecraft:bedrock")) return "[BLOCK_PROTECTED] 该目标不可由通用拆除执行器处理";
+    return denial(id, blockEntity, targeted, confirm, freshEmpty, verifiedGenericStorage, false);
+  }
+
+  public static String denial(
+      String id,
+      boolean blockEntity,
+      boolean targeted,
+      boolean confirm,
+      boolean freshEmpty,
+      boolean verifiedGenericStorage,
+      boolean isLeavesBlock) {
+    return denial(
+        id, blockEntity, targeted, confirm, freshEmpty, verifiedGenericStorage, isLeavesBlock, false);
+  }
+
+  public static String denial(
+      String id,
+      boolean blockEntity,
+      boolean targeted,
+      boolean confirm,
+      boolean freshEmpty,
+      boolean verifiedGenericStorage,
+      boolean isLeavesBlock,
+      boolean verifiedEmptyMachine) {
+    if (DismantleCatalog.isHardRefused(id))
+      return "[BLOCK_PROTECTED] 该目标属永久保护方块，不可由通用拆除执行器处理";
     if (!blockEntity || simpleDecoration(id)) return "";
-    if (!targeted) return "[BLOCK_ENTITY_PROTECTED] 批量采集不拆存储/机器；使用定点break_block";
+    if (!targeted) {
+      if (isLeavesBlock && DismantleCatalog.allows(id)) return "";
+      return "[BLOCK_ENTITY_PROTECTED] 批量采集不拆存储/机器；使用定点break_block";
+    }
     if (isSelfRetainingPortableContainer(id)) {
       return confirm ? "" : "[CONFIRM_REQUIRED] 拆收便携背包/潜影盒需要confirm=true";
     }
     if (!CONTAINERS.contains(id) && !verifiedGenericStorage) {
-      if (!DismantleCatalog.allows(id))
-        return "[UNSUPPORTED_MACHINE] 未识别机器的内容与拆除掉落，请使用已验证技能或人工处理"
-            + DismantleCatalog.hint(id);
-      return confirm ? "" : "[CONFIRM_REQUIRED] 拆除已登记的机器组件仍需confirm=true";
+      if (DismantleCatalog.allows(id)) {
+        return confirm ? "" : "[CONFIRM_REQUIRED] 拆除已登记的机器组件仍需confirm=true";
+      }
+      if (verifiedEmptyMachine) {
+        return confirm ? "" : "[CONFIRM_REQUIRED] 机器已核实内部物品为空，拆除仍需confirm=true";
+      }
+      return "[UNSUPPORTED_MACHINE] 未登记机器可能含内部物品；请先 open_container 清空并核实槽位为空后再带 confirm=true 执行定点 break_block"
+          + DismantleCatalog.hint(id);
     }
     if (!confirm) return "[CONFIRM_REQUIRED] 拆容器需要confirm=true与刚打开核实的空库存";
     return freshEmpty ? "" : "[CONTAINER_OBSERVATION_REQUIRED] 先实际打开并核实空容器，再明确拆除；历史库存不能证明现在为空";
